@@ -1,5 +1,7 @@
 # dosya for iPhone and Android
 
+dosya.dev is cloud storage for photographers, video editors and small teams who work with large files, with no download fees.
+
 The [dosya.dev](https://dosya.dev) app for phones and tablets. It backs up your
 photos, videos and contacts automatically, and it gives you all your dosya
 files on the go: browse, preview, share, play and work offline.
