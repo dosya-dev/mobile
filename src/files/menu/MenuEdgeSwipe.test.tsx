@@ -3,10 +3,13 @@ import { Text } from "react-native";
 import { State } from "react-native-gesture-handler";
 import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
 import { useSharedValue } from "react-native-reanimated";
-import { MenuEdgeSwipe } from "./MenuEdgeSwipe";
+import { BackHandler, Platform } from "react-native";
+import { EDGE_BACK_WINDOW_MS, MenuEdgeSwipe, __setEdgeTouchForTest, backOpensMenu } from "./MenuEdgeSwipe";
 import { FilesMenuProgressContext } from "./menuMotion";
 import { useFilesMenu } from "./menuStore";
 import { useFilesInteraction } from "./interactionStore";
+
+jest.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
 
 function Harness() {
   const progress = useSharedValue(0);
@@ -28,6 +31,7 @@ const swipe = (dx: number, vx = 0) =>
   });
 
 beforeEach(() => {
+  __setEdgeTouchForTest(0);
   useFilesMenu.setState({ open: false, dragging: false });
   useFilesInteraction.setState({ busy: false });
 });
@@ -72,5 +76,62 @@ describe("MenuEdgeSwipe", () => {
       ]);
     });
     expect(useFilesMenu.getState()).toMatchObject({ open: false, dragging: false });
+  });
+});
+
+// With gesture navigation the system takes an edge swipe as "back", and back
+// on the Files root leaves the app: pulling the menu out closed the app.
+describe("back after a touch in the edge strip", () => {
+  it("opens the menu instead of leaving, once", () => {
+    __setEdgeTouchForTest(1000);
+    expect(backOpensMenu(1000 + 300)).toBe(true);
+    expect(useFilesMenu.getState().open).toBe(true);
+    useFilesMenu.setState({ open: false });
+    // The touch is spent: the next back is an ordinary one.
+    expect(backOpensMenu(1000 + 400)).toBe(false);
+    expect(useFilesMenu.getState().open).toBe(false);
+  });
+
+  it("leaves an ordinary back alone: no edge touch, or one too long ago", () => {
+    expect(backOpensMenu(5000)).toBe(false);
+    __setEdgeTouchForTest(1000);
+    expect(backOpensMenu(1000 + EDGE_BACK_WINDOW_MS + 1)).toBe(false);
+    expect(useFilesMenu.getState().open).toBe(false);
+  });
+
+  describe("on Android", () => {
+    const os = Platform.OS;
+    let back: (() => boolean | null | undefined) | undefined;
+    beforeEach(() => {
+      Platform.OS = "android";
+      back = undefined;
+      jest.spyOn(BackHandler, "addEventListener").mockImplementation(((_e: string, fn: () => boolean) => { back = fn; return { remove: () => { back = undefined; } }; }) as never);
+    });
+    afterEach(() => { Platform.OS = os; jest.restoreAllMocks(); });
+
+    // The gesture test utilities always carry a pan through to active, so the
+    // touch the system takes away is set through the seam; the real sequence
+    // was checked on a phone with gesture navigation.
+    it("a finger down in the strip, then back, opens the menu and spends the back", () => {
+      render(<Harness />);
+      __setEdgeTouchForTest(Date.now());
+      let handled: boolean | null | undefined;
+      act(() => { handled = back?.(); });
+      expect(handled).toBe(true);
+      expect(useFilesMenu.getState().open).toBe(true);
+    });
+
+    it("a swipe the pan completed itself leaves nothing behind for a later back", () => {
+      render(<Harness />);
+      swipe(200);
+      act(() => { useFilesMenu.setState({ open: false }); });
+      expect(back?.()).toBe(false);
+    });
+
+    it("does not listen while the menu is open or the browser is busy", () => {
+      useFilesMenu.setState({ open: true });
+      render(<Harness />);
+      expect(back).toBeUndefined();
+    });
   });
 });

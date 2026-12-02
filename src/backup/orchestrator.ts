@@ -6,7 +6,7 @@ import { getWatermark, advanceWatermark, WATERMARK_OVERLAP_S, FULL_RECONCILE_AFT
 import { computeFingerprint } from "./fingerprint";
 import { checkFingerprints, recordFingerprint } from "./api";
 import { queueDeleteAfterBackup, flushDeleteAfterBackup, clearDeleteQueue } from "./cleanup";
-import { startBackupService, updateBackupService, stopBackupService } from "./foregroundService";
+import { startBackupServiceSoon, updateBackupService, stopBackupService } from "./foregroundService";
 import { useBackupSettings } from "./settings";
 import { ensureAlbumDefaults } from "./albumDefaults";
 import { mimeForFilename } from "./mime";
@@ -242,7 +242,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   await ensureAlbumDefaults();
   const filters = useBackupSettings.getState().settings.filters;
   // Android only: keeps the run alive once the screen locks. No-op elsewhere.
-  startBackupService(t("backup.label.lookingForNewPhotos"));
+  // Not at once: a check that finds nothing is over before it would show.
+  startBackupServiceSoon(t("backup.label.lookingForNewPhotos"));
   useBackupRun.getState().startScan(workspaceName ?? null, workspaceId);
   ensureBackupCompletionSubscribed();
   // iOS with the background transport on: uploads are handed to the OS, which

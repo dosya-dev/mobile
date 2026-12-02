@@ -87,31 +87,45 @@ export function SystemLine({ message: m }: { message: ChatMessage }) {
 
 const MAX_COMMENT = 500;
 
-/** Stars, "was it solved" and an optional note once a conversation ended; read-only after the 7-day window. */
-export function RatingCard({ name, rating, closed, onRate }: {
+/**
+ * A one-line "how was it" ask under an ended conversation: stars and Skip.
+ * Picking stars opens "was it solved" and an optional note. A saved rating
+ * shows as a short thanks line; an unrated conversation past the 7-day window
+ * shows nothing.
+ */
+export function RatingCard({ name, rating, closed, onRate, onSkip }: {
   name: string | null;
   rating: Rating | null;
   closed: boolean;
   onRate: (stars: number, solved: boolean, comment: string) => Promise<void>;
+  /** Hides the ask for this conversation (the active one only). */
+  onSkip?: () => void;
 }) {
   const t = useT();
   const { tokens } = useColorTheme();
-  const [stars, setStars] = useState(rating?.stars ?? 0);
-  const [solved, setSolved] = useState<boolean | null>(rating?.solved ?? null);
-  const [comment, setComment] = useState(rating?.comment ?? "");
+  const [stars, setStars] = useState(0);
+  const [solved, setSolved] = useState<boolean | null>(null);
+  const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
+  const starLabel = (n: number) => t("support-chat.label.starsOutOfFive", { count: n });
 
-  useEffect(() => {
-    if (!rating) return;
-    setStars(rating.stars);
-    setSolved(rating.solved);
-    setComment(rating.comment ?? "");
-  }, [rating?.stars, rating?.solved, rating?.comment]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (rating) {
+    return (
+      <View testID="support-chat-rating" className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+        <View className="flex-row items-center gap-0.5" accessible accessibilityRole="image" accessibilityLabel={starLabel(rating.stars)}>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <Icon key={n} name={n <= rating.stars ? "star" : "star-outline"} size={14} color={n <= rating.stars ? "#fbbf24" : tokens.mutedForeground} />
+          ))}
+        </View>
+        <Text className="text-xs text-muted-foreground">{rating.solved ? t("support-chat.label.solved") : t("support-chat.label.notSolved")}</Text>
+        <Text className="text-xs text-muted-foreground">{t("support-chat.feedback.thanksForYourFeedback")}</Text>
+      </View>
+    );
+  }
+  if (closed) return null;
 
   const heading = name ? t("support-chat.heading.howWasYourChatWithName", { name }) : t("support-chat.heading.howWasYourChat");
-  const shown = rating && closed ? rating.stars : stars;
-  const unchanged = rating !== null && stars === rating.stars && solved === rating.solved && comment.trim() === (rating.comment ?? "");
-  const canSend = !closed && !!stars && solved !== null && !busy && !unchanged;
+  const canSend = !!stars && solved !== null && !busy;
   const submit = async () => {
     if (!canSend) return;
     setBusy(true);
@@ -120,30 +134,34 @@ export function RatingCard({ name, rating, closed, onRate }: {
   const pill = (active: boolean) => "rounded-full border px-3 py-1.5 " + (active ? "border-primary bg-primary" : "border-border");
 
   return (
-    <View testID="support-chat-rating" className="gap-2.5 rounded-xl border border-border p-3">
-      <Text className="text-sm text-foreground" style={{ fontFamily: fonts.medium }}>{heading}</Text>
-      <View className="flex-row gap-1" accessibilityRole={closed ? "image" : "radiogroup"} accessibilityLabel={t("support-chat.label.starsOutOfFive", { count: shown })}>
-        {[1, 2, 3, 4, 5].map((n) => (
-          <Pressable
-            key={n}
-            disabled={closed}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: stars === n }}
-            accessibilityLabel={t("support-chat.label.starsOutOfFive", { count: n })}
-            hitSlop={4}
-            onPress={() => setStars(n)}
-          >
-            <Icon name={n <= shown ? "star" : "star-outline"} size={24} color={n <= shown ? "#fbbf24" : tokens.mutedForeground} />
+    <View testID="support-chat-rating" className="gap-2">
+      <View className="flex-row items-center gap-2">
+        <Text className="flex-1 text-xs text-foreground" style={{ fontFamily: fonts.medium }} numberOfLines={1}>{heading}</Text>
+        <View className="flex-row" accessibilityRole="radiogroup" accessibilityLabel={heading}>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <Pressable
+              key={n}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: stars === n }}
+              accessibilityLabel={starLabel(n)}
+              hitSlop={4}
+              className="px-0.5"
+              onPress={() => setStars(n)}
+            >
+              <Icon name={n <= stars ? "star" : "star-outline"} size={20} color={n <= stars ? "#fbbf24" : tokens.mutedForeground} />
+            </Pressable>
+          ))}
+        </View>
+        {onSkip ? (
+          <Pressable testID="support-chat-rating-skip" accessibilityRole="button" hitSlop={8} className="px-1" onPress={onSkip}>
+            <Text className="text-xs text-muted-foreground">{t("support-chat.action.skip")}</Text>
           </Pressable>
-        ))}
+        ) : null}
       </View>
-      {rating ? <Text className="text-xs text-muted-foreground">{t("support-chat.feedback.thanksForYourFeedback")}</Text> : null}
-      {closed ? (
-        rating ? <Text className="text-xs text-muted-foreground">{rating.solved ? t("support-chat.label.solved") : t("support-chat.label.notSolved")}</Text> : null
-      ) : (
+      {stars > 0 ? (
         <>
-          <Text className="text-xs text-muted-foreground">{t("support-chat.label.wasYourIssueSolved")}</Text>
-          <View className="flex-row gap-2">
+          <View className="flex-row items-center gap-2">
+            <Text className="flex-1 text-xs text-muted-foreground">{t("support-chat.label.wasYourIssueSolved")}</Text>
             <Pressable accessibilityRole="button" accessibilityState={{ selected: solved === true }} className={pill(solved === true)} onPress={() => setSolved(true)}>
               <Text className={"text-xs " + (solved === true ? "text-primary-foreground" : "text-foreground")}>{t("common.yes")}</Text>
             </Pressable>
@@ -152,6 +170,7 @@ export function RatingCard({ name, rating, closed, onRate }: {
             </Pressable>
           </View>
           <TextInput
+            testID="support-chat-rating-comment"
             value={comment}
             onChangeText={setComment}
             maxLength={MAX_COMMENT}
@@ -174,7 +193,7 @@ export function RatingCard({ name, rating, closed, onRate }: {
             </Text>
           </Pressable>
         </>
-      )}
+      ) : null}
     </View>
   );
 }

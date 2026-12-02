@@ -9,6 +9,7 @@ import { isAutoWorkHeld } from "@/perf/heatHold";
 import { runBackup, isManuallyStopped } from "./orchestrator";
 import { settleFinishedJobs, reconcileQueuedRows, queuedJobCount, sweepStagedOrphans } from "./transport/backgroundTransport";
 import { useBackupRun } from "./runState";
+import { flushPendingBackupService } from "./foregroundService";
 import type { ScannedAsset } from "./scanner";
 import { backgroundUploadNative } from "../../modules/dosya-background-upload";
 import { ensureI18n } from "@/lib/i18n";
@@ -289,7 +290,9 @@ export function startAutoBackupTriggers(): () => void {
   const disposeMedia = startMediaChangeListener();
   const disposeEvents = startBackgroundUploadEvents();
   const sub = AppState.addEventListener("change", (state) => {
-    if (state !== "active") return;
+    // Leaving the foreground with a check still running: start its service
+    // now, while Android still allows it, so the run survives a locked screen.
+    if (state !== "active") { flushPendingBackupService(); return; }
     // Settle first: while the app was away iOS may have finished jobs, and the
     // catch-up must plan against what is actually left.
     void settleBackgroundUploads().then(() => runBackupIfAllowed()).catch(() => {});

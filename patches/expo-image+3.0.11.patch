@@ -1,0 +1,57 @@
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
+index 5735515..ef91d11 100644
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import android.util.Log
+ import com.bumptech.glide.GlideBuilder
+ import com.bumptech.glide.annotation.GlideModule
++import com.bumptech.glide.load.engine.executor.GlideExecutor
+ import com.bumptech.glide.module.AppGlideModule
+ 
+ /**
+@@ -15,6 +16,15 @@ class ExpoImageAppGlideModule : AppGlideModule() {
+   override fun applyOptions(context: Context, builder: GlideBuilder) {
+     super.applyOptions(context, builder)
+ 
++    // dosya: Glide's source pool is min(4, cores) threads, sized for decoding.
++    // Thumbnail loads here are network-bound (see ExpoImageOkHttpClientGlideModule),
++    // so a few more workers keep the wider dispatcher fed.
++    builder.setSourceExecutor(
++      GlideExecutor.newSourceBuilder()
++        .setThreadCount(Runtime.getRuntime().availableProcessors().coerceIn(4, 8))
++        .build()
++    )
++
+     builder.setLogLevel(
+       if (BuildConfig.ALLOW_GLIDE_LOGS) {
+         Log.VERBOSE
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/okhttp/ExpoImageOkHttpClientGlideModule.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/okhttp/ExpoImageOkHttpClientGlideModule.kt
+index 071907c..d0d4cdd 100644
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/okhttp/ExpoImageOkHttpClientGlideModule.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/okhttp/ExpoImageOkHttpClientGlideModule.kt
+@@ -9,6 +9,7 @@ import com.bumptech.glide.load.model.GlideUrl
+ import com.bumptech.glide.load.model.Headers
+ import com.bumptech.glide.module.LibraryGlideModule
+ import expo.modules.image.events.OkHttpProgressListener
++import okhttp3.Dispatcher
+ import okhttp3.OkHttpClient
+ import java.io.InputStream
+ 
+@@ -71,7 +72,15 @@ data class GlideUrlWrapper(val glideUrl: GlideUrl) {
+ @GlideModule
+ class ExpoImageOkHttpClientGlideModule : LibraryGlideModule() {
+   override fun registerComponents(context: Context, glide: Glide, registry: Registry) {
+-    val client = OkHttpClient()
++    // dosya: OkHttp's default Dispatcher runs 5 requests per host. Every
++    // thumbnail comes from one host (api.dosya.dev, HTTP/2, one connection),
++    // and each mostly waits on the server, so a photo grid drained at ~4-5
++    // images a second (measured on a Galaxy A06, 11-26). Allow more in flight.
++    val dispatcher = Dispatcher().apply {
++      maxRequests = 64
++      maxRequestsPerHost = 16
++    }
++    val client = OkHttpClient.Builder().dispatcher(dispatcher).build()
+     // We don't use the `GlideUrl` directly but we want to replace the default okhttp loader anyway
+     // to make sure that the app will use only one client.
+     registry.replace(GlideUrl::class.java, InputStream::class.java, OkHttpUrlLoader.Factory(client))

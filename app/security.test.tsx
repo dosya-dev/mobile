@@ -82,19 +82,36 @@ it("offers both 2FA methods when 2FA is off", () => {
   expect(screen.queryByTestId("tfa-disable")).toBeNull();
 });
 
-it("shows the QR + secret after starting TOTP setup, then recovery codes after verifying", async () => {
-  jest.spyOn(api, "setupTotp").mockResolvedValue({ secret: "ABC123", uri: "otpauth://totp/x" });
-  jest.spyOn(api, "verifyTotp").mockResolvedValue(["AAAA-BBBB", "CCCC-DDDD"]);
+// The API verifies the password on setup and again on verify (bug bounty
+// 2026-11-28, report 10), so the screen asks once and sends it to both.
+it("asks for the password, shows the QR + secret, then recovery codes after verifying", async () => {
+  const setup = jest.spyOn(api, "setupTotp").mockResolvedValue({ secret: "ABC123", uri: "otpauth://totp/x" });
+  const verify = jest.spyOn(api, "verifyTotp").mockResolvedValue(["AAAA-BBBB", "CCCC-DDDD"]);
   render(<SecurityScreen />);
 
   fireEvent.press(screen.getByTestId("tfa-totp"));
+  expect(setup).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByTestId("prompt-input"), "pw");
+  fireEvent.press(screen.getByTestId("submit"));
   await waitFor(() => expect(screen.getByTestId("totp-qr")).toBeTruthy());
+  expect(setup).toHaveBeenCalledWith("pw");
   expect(screen.getByText("ABC123")).toBeTruthy();
 
   fireEvent.changeText(screen.getByTestId("totp-code"), "123456");
   fireEvent.press(screen.getByTestId("totp-verify"));
   await waitFor(() => expect(screen.getByTestId("recovery-codes")).toBeTruthy());
+  expect(verify).toHaveBeenCalledWith("123456", "pw");
   expect(screen.getByText("AAAA-BBBB")).toBeTruthy();
+});
+
+it("asks for the password before turning on email 2FA", async () => {
+  const enable = jest.spyOn(api, "enableEmail2fa").mockResolvedValue(undefined);
+  render(<SecurityScreen />);
+  fireEvent.press(screen.getByTestId("tfa-email"));
+  expect(enable).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByTestId("prompt-input"), "pw");
+  fireEvent.press(screen.getByTestId("submit"));
+  await waitFor(() => expect(enable).toHaveBeenCalledWith("pw"));
 });
 
 it("shows disable + recovery-code count when TOTP is on", () => {
@@ -127,7 +144,7 @@ describe("accounts with no password (OAuth signup)", () => {
     expect(screen.queryByTestId("pw-save")).toBeNull();
   });
 
-  it("blocks 2FA enrolment - enabling needs no password but disabling does", () => {
+  it("blocks 2FA enrolment - enabling and disabling both need a password", () => {
     render(<SecurityScreen />);
     expect(screen.getByTestId("tfa-needs-password")).toBeTruthy();
     expect(screen.queryByTestId("tfa-totp")).toBeNull();

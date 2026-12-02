@@ -12,6 +12,7 @@ jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 // What matters here is that the local alert and the report fire on the SAME
 // transition and neither fires on a merely restored one.
 jest.mock("./alertReport", () => ({ reportPause: jest.fn(async () => {}) }));
+jest.mock("@/lib/reviewPrompt", () => ({ noteBackupSuccess: jest.fn(async () => false) }));
 
 const secureStore: Record<string, string> = {};
 jest.mock("expo-secure-store", () => ({
@@ -25,6 +26,7 @@ import * as Notifications from "expo-notifications";
 import { startBackupAlerts, __resetBackupAlerts } from "./alerts";
 import { useUploadBlock, __resetUploadBlockHydration, hydrateUploadBlock, UPLOAD_BLOCK_KEY } from "@/upload/uploadBlock";
 import { reportPause } from "./alertReport";
+import { noteBackupSuccess } from "@/lib/reviewPrompt";
 import { useBackupRun } from "./runState";
 import { useBackupSettings, DEFAULT_BACKUP_SETTINGS } from "./settings";
 import { useUploadStore } from "@/upload/store";
@@ -94,6 +96,34 @@ describe("backup alerts", () => {
     useBackupRun.setState({ phase: "idle", workspaceName: null, startedAt: null });
     await flush();
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
+
+  it("offers the rating sheet only after a clean run that uploaded something in the foreground", async () => {
+    startBackupAlerts();
+    const run = () => {
+      useBackupRun.setState({ phase: "uploading", workspaceName: "P", startedAt: 1 });
+      useBackupRun.setState({ phase: "idle", workspaceName: null, startedAt: null });
+    };
+
+    // Background, clean, uploaded: nobody is looking.
+    useUploadStore.setState({ items: [], settledBk: { count: 3, bytes: 3 } });
+    run();
+    // Foreground, nothing uploaded.
+    (AppState as { currentState: string }).currentState = "active";
+    useUploadStore.setState({ items: [], settledBk: { count: 0, bytes: 0 } });
+    run();
+    // Foreground, uploaded, one failure.
+    useUploadStore.setState({ items: [errItem("bk_1")], settledBk: { count: 3, bytes: 3 } });
+    run();
+    // Foreground, uploaded, clean, but backup is paused.
+    useUploadStore.setState({ items: [], settledBk: { count: 3, bytes: 3 } });
+    useUploadBlock.setState({ reason: "quota" });
+    run();
+    expect(noteBackupSuccess).not.toHaveBeenCalled();
+
+    useUploadBlock.setState({ reason: null });
+    run();
+    expect(noteBackupSuccess).toHaveBeenCalledTimes(1);
   });
 
   it("suppresses the run summary when a fatal notification already covered it", async () => {

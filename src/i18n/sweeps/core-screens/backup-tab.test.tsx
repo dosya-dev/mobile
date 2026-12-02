@@ -46,6 +46,7 @@ jest.mock("@/backup/orchestrator", () => ({
   runBackup: jest.fn(async () => ({})),
   stopBackup: jest.fn(),
   clearManualStop: jest.fn(),
+  isManuallyStopped: jest.fn(() => false),
 }));
 jest.mock("@/backup/history", () => ({
   getBackupHistory: jest.fn(async () => [

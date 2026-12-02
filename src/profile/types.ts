@@ -26,7 +26,7 @@ export interface MeUser {
   has_password: boolean;
   workspace_count: number;
   /** Server-decided feature flags (live chat: paid plan + rollout). Absent on older servers. */
-  features?: { support_chat?: boolean };
+  features?: { support_chat?: boolean; feedback?: boolean };
   /**
    * The effective (lapse-aware) plan - the same answer the API's
    * isUserEffectivelyFree gives. For a family member it is the payer's plan.

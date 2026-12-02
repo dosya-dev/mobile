@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
@@ -22,6 +22,8 @@ import {
   classifyDeleteError,
 } from "@/account/deletion";
 import { localDigits } from "@/lib/format-locale";
+import { ExitReasonStep, type ExitReasonAnswer } from "@/feedback/ExitReasonStep";
+import { sendExitReason } from "@/feedback/api";
 import { useStoreStatus } from "@/billing/hooks";
 import { storeBillingAvailable } from "@/billing/revenuecat";
 import { storeDisplayName } from "@/billing/paywallModel";
@@ -38,7 +40,7 @@ function StoreSubscriptionNote() {
   );
 }
 
-type Step = "preview" | "password" | "code" | "done";
+type Step = "preview" | "reason" | "password" | "code" | "done";
 
 /**
  * Account deletion. Required in-app by both app stores for any app that supports
@@ -74,6 +76,7 @@ export default function DeleteAccountScreen() {
   const [scheduledFor, setScheduledFor] = useState<number | null>(null);
   const [sentAt, setSentAt] = useState<number | null>(null);
   const [remaining, setRemaining] = useState(0);
+  const [exit, setExit] = useState<ExitReasonAnswer | null>(null);
 
   const q = useQuery({ queryKey: ["account", "delete-preview"], queryFn: fetchDeletePreview });
 
@@ -97,7 +100,15 @@ export default function DeleteAccountScreen() {
   const blockers = preview?.blockers ?? [];
   const nowSeconds = Math.floor(Date.now() / 1000);
 
-  const onContinue = async () => {
+  // Preview -> the optional reason -> the proof step. The reason is only
+  // collected here; it is sent once the delete has succeeded.
+  const onContinue = () => {
+    setError(null);
+    setStep("reason");
+  };
+
+  const onReason = async (answer: ExitReasonAnswer | null) => {
+    setExit(answer);
     setError(null);
     if (hasPassword) {
       setStep("password");
@@ -128,6 +139,8 @@ export default function DeleteAccountScreen() {
       setScheduledFor(when);
       setPassword("");
       setStep("done");
+      // Optional and after the fact: nothing here can fail or slow the delete.
+      try { if (exit) sendExitReason({ context: "delete_account", ...exit }); } catch { /* optional */ }
     } catch (e) {
       const f = classifyDeleteError(e);
       if (f.kind === "code_burned") setCode("");
@@ -277,6 +290,11 @@ export default function DeleteAccountScreen() {
                   : t("delete-account.description.weWillEmailYouACodeToConfirm")}
             </Text>
           </View>
+        ) : step === "reason" ? (
+          /* ── Step 1b: why are you leaving (optional) ──────── */
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <ExitReasonStep onContinue={onReason} busy={busy} />
+          </ScrollView>
         ) : step === "password" ? (
           /* ── Step 2a: confirm with the password ───────────── */
           <View testID="password-state">

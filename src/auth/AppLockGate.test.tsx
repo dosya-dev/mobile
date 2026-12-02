@@ -23,7 +23,7 @@ jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
 import { AppLockGate } from "./AppLockGate";
 import { finishSheetDismissal } from "@/ui/sheetTesting";
 import { authenticateBiometric } from "./biometric";
-import { hasPin, setLockAfter, setPin } from "./appLock";
+import { hasPin, setLockAfter, setPin, PIN_KDF } from "./appLock";
 
 const auth = authenticateBiometric as jest.Mock;
 
@@ -46,6 +46,9 @@ function background(ms: number) {
 describe("AppLockGate", () => {
   beforeEach(() => {
     mockMem.clear();
+    // Argon2id runs in WASM under jest; the real 64 MiB tier would make the
+    // ten-wrong-tries test take seconds. appLock.test covers the real tier.
+    Object.assign(PIN_KDF, { opslimit: 1, memlimit: 1024 * 1024 });
     jest.clearAllMocks();
     jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "setInterval", "queueMicrotask"] });
     auth.mockResolvedValue(false);

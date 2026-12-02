@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { FlatList, Pressable, View } from "react-native";
 import { Text } from "@/ui/Text";
 import { useT } from "@/lib/i18n";
 import { fonts } from "@/theme/fonts";
@@ -26,6 +26,10 @@ function SectionLabel({ children }: { children: string }) {
  * FileItem type just never declared them, so they arrived and were discarded.
  * No endpoint changed to build this panel.
  */
+/** A filmstrip tile and the gap after it, in points. */
+const STRIP_TILE = 50;
+const STRIP_GAP = 8;
+
 export function ViewerDetails(props: {
   rows: DetailRow[];
   neighbours: FileItem[];
@@ -41,6 +45,7 @@ export function ViewerDetails(props: {
 }) {
   const t = useT();
   const showStrip = props.neighbours.length > 1;
+  const currentIndex = Math.max(0, props.neighbours.findIndex((f) => f.id === props.currentId));
 
   return (
     <View testID="viewer-details" className="mt-4 border-t border-border pt-3.5">
@@ -60,22 +65,35 @@ export function ViewerDetails(props: {
       {showStrip ? (
         <View className="mt-3.5">
           <SectionLabel>{t("files.heading.inThisFolder")}</SectionLabel>
-          <ScrollView
+          {/* A list, not a ScrollView with a map: opened from the photo library
+              the neighbours are every loaded photo, and mounting them all meant
+              a thumbnail request and a decoded bitmap for each one - about 900
+              tiles, 6,000 views and 400 MB on a Galaxy A06 (measured 11-27).
+              Only the tiles near the current one exist now. */}
+          <FlatList
             testID="viewer-filmstrip"
             horizontal
+            data={props.neighbours}
+            keyExtractor={(f) => f.id}
+            extraData={props.currentId}
             showsHorizontalScrollIndicator={false}
-            contentContainerClassName="gap-2 pe-4"
-          >
-            {props.neighbours.map((f) => {
+            getItemLayout={(_d, i) => ({ length: STRIP_TILE + STRIP_GAP, offset: (STRIP_TILE + STRIP_GAP) * i, index: i })}
+            // Start a couple of tiles before the current one, so it is in view with some context.
+            initialScrollIndex={Math.max(0, currentIndex - 2)}
+            initialNumToRender={10}
+            maxToRenderPerBatch={8}
+            windowSize={3}
+            contentContainerStyle={{ paddingEnd: 16 }}
+            renderItem={({ item: f }) => {
               const current = f.id === props.currentId;
               return (
                 <Pressable
-                  key={f.id}
                   testID={`filmstrip-${f.id}`}
                   accessibilityRole="button"
                   accessibilityLabel={f.name}
                   accessibilityState={{ selected: current }}
                   onPress={() => props.onSelect(f)}
+                  style={{ marginEnd: STRIP_GAP }}
                   className={
                     "h-[50px] w-[50px] overflow-hidden rounded-lg border-2 " +
                     (current ? "border-primary" : "border-transparent")
@@ -84,8 +102,8 @@ export function ViewerDetails(props: {
                   <FileThumb file={f} variant="grid" />
                 </Pressable>
               );
-            })}
-          </ScrollView>
+            }}
+          />
         </View>
       ) : null}
     </View>

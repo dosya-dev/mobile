@@ -1,5 +1,7 @@
 import { isHeic, viewerImagePlaceholder, viewerImageSource } from "./imageSource";
+import { Dimensions, PixelRatio } from "react-native";
 import { fileRawUrl } from "@/files/fileUrl";
+import { thumbCandidates } from "@/files/thumbSource";
 import type { FileDetail } from "@/files/types";
 
 jest.mock("@/auth/authStore", () => ({ getAccessToken: () => "tok_live" }));
@@ -64,21 +66,36 @@ describe("viewerImageSource", () => {
 });
 
 describe("viewerImagePlaceholder", () => {
-  it("offers the list's small derivative under a HEIC", () => {
-    const p = viewerImagePlaceholder(makeFile({ mime_type: "image/heic", extension: ".heic" }));
-    expect(p?.uri).toContain("w=512");
+  const screen = (width: number, scale: number) => {
+    jest.spyOn(Dimensions, "get").mockReturnValue({ width, height: 800, scale, fontScale: 1 });
+    jest.spyOn(PixelRatio, "getPixelSizeForLayoutSize").mockImplementation((n: number) => Math.round(n * scale));
+  };
+  afterEach(() => jest.restoreAllMocks());
+
+  // The placeholder is only instant when it is byte-for-byte the URL a grid
+  // tile already fetched, so it has to follow the grid's own sizing rule.
+  it.each([
+    ["a small phone, where tiles ask for 256", 360, 2, 256],
+    ["a dense phone, where tiles ask for 512", 412, 3, 512],
+  ])("is the URL a grid tile requested on %s", (_name, width, scale, size) => {
+    screen(width, scale);
+    for (const over of [{}, { mime_type: "image/heic", extension: ".heic" }, { mime_type: "image/png", extension: ".png" }]) {
+      const file = makeFile(over);
+      const tile = thumbCandidates(file, "grid", Math.round((width / 3) * scale))[0];
+      expect(viewerImagePlaceholder(file)).toEqual(tile);
+      expect(tile.uri).toContain(`w=${size}`);
+    }
   });
 
-  // A JPEG's embedded preview is what the LIST fetched, so it is already on
-  // disk and the photo appears instantly instead of on an empty stage.
-  it("reuses the list's embedded preview for a JPEG, at the same width", () => {
-    const p = viewerImagePlaceholder(makeFile());
-    expect(p?.uri).toContain("w=128");
+  it("carries the unlock token of a locked file", () => {
+    screen(360, 2);
+    expect(viewerImagePlaceholder(makeFile(), "ut_1")?.uri).toContain("ut_1");
   });
 
-  // For these the list cached the SAME bytes the viewer wants, so there is
-  // nothing smaller to show and nothing to wait for.
-  it("offers nothing for a format with no smaller derivative", () => {
-    expect(viewerImagePlaceholder(makeFile({ mime_type: "image/png", extension: ".png" }))).toBeNull();
+  // The server derives nothing for these, so there is nothing smaller to show.
+  it("offers nothing for a format with no derivative", () => {
+    screen(360, 2);
+    expect(viewerImagePlaceholder(makeFile({ mime_type: "image/webp", extension: ".webp" }))).toBeNull();
+    expect(viewerImagePlaceholder(makeFile({ mime_type: "image/gif", extension: ".gif" }))).toBeNull();
   });
 });

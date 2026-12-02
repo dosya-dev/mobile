@@ -155,6 +155,8 @@ describe.each(SWEEP_LOCALES)("Security in %s", (locale) => {
     expect(r.leftover({ allow: MOCK_DATA })).toEqual([]);
     jest.spyOn(api, "setupTotp").mockResolvedValue({ secret: "ABC123", uri: "otpauth://totp/x" });
     fireEvent.press(screen.getByTestId("tfa-totp"));
+    fireEvent.changeText(screen.getByTestId("prompt-input"), "pw");
+    fireEvent.press(screen.getByTestId("submit"));
     await waitFor(() => expect(screen.getByTestId("totp-qr")).toBeTruthy());
     expect(r.leftover({ allow: MOCK_DATA })).toEqual([]);
     fireEvent.press(screen.getByTestId("totp-secret"));

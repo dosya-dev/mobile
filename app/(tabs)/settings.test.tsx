@@ -33,7 +33,7 @@ jest.mock("@/files/cacheControl", () => ({
 }));
 // Billing entry points are covered by settings.upgrade.test; here they just stay out of the way.
 jest.mock("@/billing/revenuecat", () => ({ storeBillingAvailable: () => false }));
-jest.mock("@/billing/hooks", () => ({ useEligibility: () => ({ data: undefined }), useStoreStatus: () => ({ data: null }) }));
+jest.mock("@/billing/hooks", () => ({ useEligibility: () => ({ data: undefined }), useStoreStatus: () => ({ data: null }), useBillingSummary: () => ({ data: undefined, isError: false }) }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
 import { getCacheSizeBytes, clearCaches } from "@/files/cacheControl";
 import { useUploadStore } from "@/upload/store";

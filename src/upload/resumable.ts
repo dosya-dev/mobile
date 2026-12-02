@@ -5,6 +5,7 @@ import type { UploadItem } from "@/upload/types";
 import { sourceTimeHeaders } from "@/upload/sourceTime";
 import { UploadHttpError } from "@/upload/uploadError";
 import { t } from "@/lib/i18n";
+import { copyRange } from "../../modules/dosya-media-extras";
 
 const B64 = FileSystem.EncodingType.Base64;
 
@@ -110,9 +111,14 @@ export async function uploadResumable(
   const tmpKey = item.id.replace(/[^a-zA-Z0-9]/g, "_");
 
   for (const part of remaining) {
-    const b64 = await FileSystem.readAsStringAsync(item.uri, { encoding: B64, position: part.position, length: part.length });
     const tmp = `${FileSystem.cacheDirectory}bk_part_${tmpKey}_${part.partNumber}`;
-    await FileSystem.writeAsStringAsync(tmp, b64, { encoding: B64 });
+    // Natively where the build can (see copyRange): the part goes from file
+    // to file. Otherwise as a base64 string through JavaScript, which costs
+    // several times the part's size in memory while it passes.
+    if (!(await copyRange(item.uri, part.position, part.length, tmp))) {
+      const b64 = await FileSystem.readAsStringAsync(item.uri, { encoding: B64, position: part.position, length: part.length });
+      await FileSystem.writeAsStringAsync(tmp, b64, { encoding: B64 });
+    }
     try {
       const res = await FileSystem.uploadAsync(`${API_BASE_URL}${partUploadUrl}/${part.partNumber}`, tmp, {
         httpMethod: "PUT",

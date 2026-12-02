@@ -24,6 +24,18 @@ jest.mock("expo-file-system/legacy", () => ({
   }),
   deleteAsync: jest.fn(async () => {}),
 }));
+// The platform's own count (one call). `mockNativeSize` is what it answers:
+// a number, null for a directory it cannot read, or an Error to throw.
+let mockNativeSize: number | null | Error = new Error("no native count");
+jest.mock("expo-file-system", () => ({
+  Paths: { cache: "file:///cache/" },
+  Directory: class {
+    get size() {
+      if (mockNativeSize instanceof Error) throw mockNativeSize;
+      return mockNativeSize;
+    }
+  },
+}));
 // Referenced lazily inside the factory: babel hoists jest.mock above the
 // imports, so an eager `{ Image: mockImage }` would capture `undefined`.
 const mockImage = { clearDiskCache: jest.fn(async () => true), clearMemoryCache: jest.fn(async () => true) };
@@ -48,10 +60,27 @@ import { clearLivePhotoTemp } from "@/backup/livePhoto";
 import { sweepTransient } from "./byteStore";
 import { wipeVaultCache } from "@/vault/cache";
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockNativeSize = new Error("no native count");
+});
 
 describe("getCacheSizeBytes", () => {
-  it("sums every file under the cache directory, recursing into subdirectories", async () => {
+  // One request per file took about nine seconds of processor time on a
+  // Galaxy A06 each time Settings opened.
+  it("asks the platform for the total in one call and walks nothing", async () => {
+    mockNativeSize = 48_300_000;
+    await expect(getCacheSizeBytes()).resolves.toBe(48_300_000);
+    expect(FileSystem.readDirectoryAsync).not.toHaveBeenCalled();
+    expect(FileSystem.getInfoAsync).not.toHaveBeenCalled();
+  });
+
+  it("counts by hand when the platform has no answer", async () => {
+    mockNativeSize = null;
+    await expect(getCacheSizeBytes()).resolves.toBe(1120);
+  });
+
+  it("by hand, sums every file under the cache directory, recursing into subdirectories", async () => {
     await expect(getCacheSizeBytes()).resolves.toBe(1120);
   });
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { VideoView } from "expo-video";
+import { useAsyncVideoPlayer } from "../useAsyncVideoPlayer";
 import { useT } from "@/lib/i18n";
 import { BUFFER_TIMEOUT_MS, containerName, videoPlayable } from "../videoSupport";
 import { isVlcAvailable } from "../vlcPlayer";
@@ -46,8 +47,9 @@ export function VideoStage(props: {
       : props.uri
     : null;
   // Hooks must run unconditionally, so the player is created either way and
-  // simply given nothing to open when the container is undecodable.
-  const player = useVideoPlayer(decodable ? source : null);
+  // simply given nothing to open when the container is undecodable. The
+  // source is loaded off the main thread (see useAsyncVideoPlayer).
+  const player = useAsyncVideoPlayer(decodable ? source : null);
 
   useEffect(() => {
     const onDuration = props.onDuration;
@@ -129,7 +131,7 @@ export function VideoStage(props: {
         style={{ width: "100%", height: "100%" }}
         contentFit="contain"
         nativeControls
-        allowsFullscreen
+        fullscreenOptions={{ enable: true }}
         allowsPictureInPicture
       />
     </View>

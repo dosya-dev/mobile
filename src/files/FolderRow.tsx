@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import { Text } from "@/ui/Text";
 import { Icon } from "@/ui/Icon";
+import { MoreDots } from "@/ui/MoreDots";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { FolderIcon } from "./FolderIcon";
 import type { FolderItem } from "./types";
@@ -54,7 +55,7 @@ export const FolderRow = memo(function FolderRow({ folder, onPress, onMore, sele
         {folder.is_hidden ? <Icon name="eye-off" size={16} color={tokens.mutedForeground} testID={`hidden-folder-${folder.id}`} /> : null}
         {onMore && !selectable ? (
           <Pressable accessibilityRole="button" hitSlop={8} onPress={onMore} testID={`more-folder-${folder.id}`}>
-            <Icon name="ellipsis-horizontal" size={20} color={tokens.mutedForeground} />
+            <MoreDots size={20} color={tokens.mutedForeground} />
           </Pressable>
         ) : null}
         <Icon name="chevron-forward" size={18} color={tokens.mutedForeground} />

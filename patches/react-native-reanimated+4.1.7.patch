@@ -1,0 +1,29 @@
+diff --git a/node_modules/react-native-reanimated/Common/cpp/reanimated/Fabric/updates/UpdatesRegistry.cpp b/node_modules/react-native-reanimated/Common/cpp/reanimated/Fabric/updates/UpdatesRegistry.cpp
+index bd8d43a..cf172e6 100644
+--- a/node_modules/react-native-reanimated/Common/cpp/reanimated/Fabric/updates/UpdatesRegistry.cpp
++++ b/node_modules/react-native-reanimated/Common/cpp/reanimated/Fabric/updates/UpdatesRegistry.cpp
+@@ -36,10 +36,21 @@ UpdatesBatch UpdatesRegistry::getPendingUpdates() {
+   auto lock = std::lock_guard<std::mutex>{mutex_};
+   flushUpdatesToRegistry(updatesBatch_);
+ 
++  // dosya patch, backported from react-native-reanimated 4.8: only the views
++  // updated since the last flush, each once with its merged registry props.
++  // Returning the whole registry re-applied every animated view in the app on
++  // every scroll event dispatched during a draw pass.
+   UpdatesBatch updatesBatch;
+-  for (const auto &[tag, pair] : updatesRegistry_) {
+-    const auto &[shadowNode, props] = pair;
+-    updatesBatch.emplace_back(shadowNode, props);
++  std::unordered_set<Tag> collectedTags;
++  for (const auto &[pendingShadowNode, _] : updatesBatch_) {
++    const auto tag = pendingShadowNode->getTag();
++    if (!collectedTags.insert(tag).second) {
++      continue;
++    }
++    const auto it = updatesRegistry_.find(tag);
++    if (it != updatesRegistry_.end()) {
++      updatesBatch.emplace_back(it->second.first, it->second.second);
++    }
+   }
+   return updatesBatch;
+ }

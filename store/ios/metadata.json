@@ -1,0 +1,279 @@
+{
+  "comment": "App Store listing texts for the iOS app. Applied by scripts/asc-metadata.mjs; never submits. description, whatsNew and screenshots are not managed here.",
+  "marketingUrl": "https://dosya.dev/",
+  "locales": {
+    "ar-SA": {
+      "name": "dosya: تخزين سحابي",
+      "subtitle": "نسخ الصور ومشاركة الملفات",
+      "keywords": "سحابة,احتياطي,فيديو,مستندات,مزامنة,معرض,ألبوم,مجلدات,خزنة,تشفير,آمن,نقل,أرشيف,ماسح,مساحة,حفظ,كلاود",
+      "promotionalText": "احتفظ بنسخة احتياطية من صورك ومقاطع الفيديو بجودتها الأصلية، وشارك الملفات بكلمة مرور وتاريخ انتهاء الصلاحية، واحفظ ملفاتك الخاصة في Vault المشفّر من طرف إلى طرف.",
+      "notes": "Name kept: adding 'backup' (ونسخ احتياطي) does not fit in 30. Subtitle kept (5 unused). Keywords rebuilt from 44 to 98 chars: dropped رفع and تنزيل, added معرض, ألبوم, مجلدات, خزنة, تشفير, آمن, نقل, أرشيف, ماسح, مساحة, حفظ and the transliteration كلاود. Left out صور/ملفات/مشاركة/نسخ because the subtitle has them (with a prefix)."
+    },
+    "ca": {
+      "name": "dosya: Emmagatzematge al núvol",
+      "subtitle": "Còpia de seguretat de fotos",
+      "keywords": "fitxers,compartir,sincronitzar,documents,vídeos,carpetes,galeria,àlbum,xifrat,privat,backup,cloud",
+      "promotionalText": "Còpia de seguretat de fotos i vídeos en qualitat original, fitxers compartits amb contrasenya i data de caducitat i Vault xifrat d’extrem a extrem per als privats.",
+      "notes": "Subtitle changed from 'Còpia de fotos i fitxers' (24, six characters unused) to 'Còpia de seguretat de fotos' (27), the phrase people search; 'fitxers' moved to keywords. Keywords: added galeria, àlbum, xifrat, privat, cloud; 'seguretat' (now in the subtitle) and 'disc' removed. No Catalan glossary: terms taken from the current description. Promo text is a noun list to fit 170."
+    },
+    "cs": {
+      "name": "dosya: Cloudové úložiště",
+      "subtitle": "Záloha fotek a sdílení souborů",
+      "keywords": "zálohování,fotky,soubory,video,galerie,album,dokumenty,složky,synchronizace,disk,přenos,trezor,cloud",
+      "promotionalText": "Zálohujte fotky a videa v původní kvalitě, sdílejte soubory s heslem a datem vypršení a soukromé soubory ukládejte do úložiště Vault s koncovým šifrováním.",
+      "notes": "Name and subtitle kept (30/30). Keywords refilled: added fotky, soubory (nominatives), galerie, album, trezor, cloud; dropped online. Doubt: fotky/soubory/cloud are other forms of subtitle/name words (fotek/souborů/cloudové)."
+    },
+    "da": {
+      "name": "dosya: Lagerplads i skyen",
+      "subtitle": "Backup af fotos og fildeling",
+      "keywords": "cloud,skylagring,billeder,video,galleri,filer,dokumenter,mapper,synkronisering,krypteret,scanner",
+      "promotionalText": "Sikkerhedskopiér dine billeder og videoer i original kvalitet, del filer med adgangskode og udløbsdato, og gem private filer i en end-to-end-krypteret Vault.",
+      "notes": "Name (25) and subtitle (28) kept. Keywords rebuilt: added skylagring, billeder (the everyday word; subtitle has fotos), galleri, filer, krypteret, scanner; dropped upload/lagring/sikkerhedskopi duplicates of shown ideas. Vault treated as common gender (din/en Vault) as in the app strings."
+    },
+    "de-DE": {
+      "name": "dosya: Cloud-Speicher",
+      "subtitle": "Fotos sichern, Dateien teilen",
+      "keywords": "backup,sicherung,video,bilder,galerie,album,dokumente,ordner,hochladen,verschlüsselt,tresor,scanner",
+      "promotionalText": "Fotos und Videos in Originalqualität sichern, Dateien mit Passwort und begrenzter Gültigkeit teilen und private Dateien im Ende-zu-Ende-verschlüsselten Vault aufbewahren.",
+      "notes": "Name (21) and subtitle (29) kept. Keywords rebuilt: added sicherung, bilder, galerie, album, verschlüsselt, tresor, scanner; dropped weak online/download/festplatte. Promo is pronoun-free on purpose: glossary fixes Sie, but the live description uses du, so infinitives avoid a clash. 'Expiry date' rendered as 'begrenzte Gültigkeit' because the glossary rejects Ablauf; a native reviewer may prefer 'Ablaufdatum'."
+    },
+    "el": {
+      "name": "dosya: Αποθήκευση στο cloud",
+      "subtitle": "Αντίγραφα φωτογραφιών & βίντεο",
+      "keywords": "αρχεία,κοινή χρήση,συγχρονισμός,έγγραφα,backup,φωτογραφίες,άλμπουμ,φάκελοι,μεταφορά,ασφαλείας,χώρος",
+      "promotionalText": "Αντίγραφα φωτογραφιών και βίντεο στην αρχική ποιότητα, κοινοποίηση αρχείων με κωδικό και ημερομηνία λήξης, Vault με κρυπτογράφηση από άκρο σε άκρο για προσωπικά αρχεία.",
+      "notes": "Subtitle extended from 21 to 30 chars (adds video). Keywords grew from 39 chars: backup, φωτογραφίες, άλμπουμ, φάκελοι, μεταφορά, ασφαλείας, χώρος. Promo is noun-phrase style and says Αντίγραφα without ασφαλείας (as the live description heading does) to fit 170. Doubt: φωτογραφίες is the nominative of the subtitle's φωτογραφιών."
+    },
+    "en-AU": {
+      "name": "dosya: Cloud Storage & Backup",
+      "subtitle": "Photo Vault, File Sync & Share",
+      "keywords": "online,archive,automatic,album,camera,roll,restore,space,phone,memory,disk,safe,locker,manager,scan",
+      "promotionalText": "Back up your photos and videos in original quality, share files with a password and an expiry date, and keep private files in an end-to-end encrypted Vault.",
+      "notes": "Different keyword set from en-GB on purpose: the UK and Australian stores are believed to index both locales, so the two fields add up."
+    },
+    "en-CA": {
+      "name": "dosya: Cloud Storage & Backup",
+      "subtitle": "Photo Vault, File Sync & Share",
+      "keywords": "encrypted,private,secure,drive,video,document,folder,transfer,upload,gallery,picture,nas,sftp,webdav",
+      "promotionalText": "Back up your photos and videos in original quality, share files with a password and an expiry date, and keep private files in an end-to-end encrypted Vault.",
+      "notes": "Same as en-US."
+    },
+    "en-GB": {
+      "name": "dosya: Cloud Storage & Backup",
+      "subtitle": "Photo Vault, File Sync & Share",
+      "keywords": "encrypted,private,secure,drive,video,document,folder,transfer,upload,gallery,picture,nas,sftp,webdav",
+      "promotionalText": "Back up your photos and videos in original quality, share files with a password and an expiry date, and keep private files in an end-to-end encrypted Vault.",
+      "notes": "Same as en-US."
+    },
+    "en-US": {
+      "name": "dosya: Cloud Storage & Backup",
+      "subtitle": "Photo Vault, File Sync & Share",
+      "keywords": "encrypted,private,secure,drive,video,document,folder,transfer,upload,gallery,picture,nas,sftp,webdav",
+      "promotionalText": "Back up your photos and videos in original quality, share files with a password and an expiry date, and keep private files in an end-to-end encrypted Vault.",
+      "notes": "Subtitle and keywords rewritten toward privacy and long-tail terms; promotional text added."
+    },
+    "es-ES": {
+      "name": "dosya: Archivos en la nube",
+      "subtitle": "Copia de seguridad de fotos",
+      "keywords": "almacenamiento,compartir,vídeos,documentos,carpetas,sincronizar,transferir,galería,álbum,cifrado",
+      "promotionalText": "Copia de seguridad de fotos y vídeos en calidad original, archivos compartidos con contraseña y fecha de caducidad y Vault cifrado de extremo a extremo para los privados.",
+      "notes": "Name and subtitle kept (the subtitle has no 'share' word, so 'compartir' stays in keywords). Keywords: added galería, álbum, cifrado; 'disco' dropped. Promo text is a noun list, not tú imperatives: the imperative version only fit in 170 by dropping 'fecha de' from 'fecha de caducidad'."
+    },
+    "es-MX": {
+      "name": "dosya: Nube y archivos",
+      "subtitle": "Respaldo de fotos y videos",
+      "keywords": "almacenamiento,compartir,copia,seguridad,documentos,carpetas,sincronizar,galería,álbum,cloud,backup",
+      "promotionalText": "Respalda tus fotos y videos en calidad original, comparte archivos con contraseña y fecha de caducidad y guarda los privados en el Vault, cifrado de extremo a extremo.",
+      "notes": "Name and subtitle kept. Keywords keep 'copia,seguridad' (many users type 'copia de seguridad' rather than 'respaldo'), add galería and álbum, and add the loanwords 'cloud' and 'backup', which Mexican users type and which also match English searches in the US store; 'transferir' dropped for room. Unsure: the glossary fixes expiry as 'caducidad' but the current description says 'fecha de vencimiento'; I followed the glossary."
+    },
+    "fi": {
+      "name": "dosya: Pilvitallennus",
+      "subtitle": "Varmuuskopioi ja jaa kuvat",
+      "keywords": "pilvi,tallennustila,valokuva,video,galleria,albumi,tiedostot,asiakirjat,kansiot,synkronointi,salattu",
+      "promotionalText": "Varmuuskopioi kuvat ja videot alkuperäislaatuisina, jaa tiedostoja salasanalla ja vanhenemispäivällä ja säilytä yksityiset tiedostot päästä päähän salatussa Vaultissa.",
+      "notes": "Name (21) and subtitle (26) kept; the subtitle has 4 spare chars, under the 6-char threshold. Keywords rebuilt: added pilvi, valokuva, galleria, albumi, salattu; pilvipalvelu dropped for space (pilvi covers it). Unsure: 'vanhenemispäivä' for expiry date (app strings use vanhenee / voimassa); a native reviewer may prefer 'voimassaoloaika'."
+    },
+    "fr-CA": {
+      "name": "dosya : Stockage infonuagique",
+      "subtitle": "Sauvegarde photo et partage",
+      "keywords": "cloud,nuage,fichier,vidéo,document,dossier,galerie,album,transfert,synchronisation,coffre-fort,privé",
+      "promotionalText": "Sauvegarde des photos et vidéos en qualité d’origine, partage de fichiers avec mot de passe et date d’expiration, Vault chiffré de bout en bout pour vos fichiers privés.",
+      "notes": "Name and subtitle kept. Keywords keep 'cloud' and 'nuage' (the name only has 'infonuagique', and Quebec users type both) and add galerie, album, coffre-fort, privé. Promo text is the same sentence as fr-FR: nothing in it differs between France and Quebec."
+    },
+    "fr-FR": {
+      "name": "dosya : Stockage cloud",
+      "subtitle": "Sauvegarde photo et partage",
+      "keywords": "fichier,vidéo,document,dossier,galerie,album,transfert,synchronisation,coffre-fort,chiffré,privé",
+      "promotionalText": "Sauvegarde des photos et vidéos en qualité d’origine, partage de fichiers avec mot de passe et date d’expiration, Vault chiffré de bout en bout pour vos fichiers privés.",
+      "notes": "Name and subtitle kept (22 and 27 chars, both already carry the main terms). Keywords rewritten from 72 to 96: added galerie, album, coffre-fort, chiffré, privé; dropped 'disque' and 'en ligne' (weak). 'partager' left out because 'partage' is in the subtitle. Promo text is a noun list because the imperative version ran to 179 characters."
+    },
+    "he": {
+      "name": "dosya: אחסון בענן",
+      "subtitle": "גיבוי תמונות ושיתוף קבצים",
+      "keywords": "סנכרון,מסמכים,סרטונים,וידאו,תיקיות,גלריה,אלבום,כספת,הצפנה,מאובטח,סורק,ארכיון,העברה,כונן,זיכרון,פרטי",
+      "promotionalText": "גבו את התמונות והסרטונים שלכם באיכות המקורית, שתפו קבצים עם סיסמה ותאריך תפוגה, ושמרו את הקבצים הפרטיים שלכם ב-Vault שמוצפן מקצה לקצה.",
+      "notes": "Name and subtitle kept. 'dosya: אחסון וגיבוי בענן' fits, but it would force גיבוי out of the subtitle and leave it only in prefixed form (וגיבוי), which may not match a search for the bare word. Keywords rebuilt from 40 to 99 chars: dropped הורדה and העלאה, added וידאו, גלריה, אלבום, כספת, הצפנה, מאובטח, סורק, ארכיון, העברה, כונן, זיכרון, פרטי. Promo uses plural imperative like the current description and 'תאריך תפוגה' for expiry date (glossary label word is תוקף). Promo is 134 chars: Hebrew is compact and padding it would add words, not facts."
+    },
+    "hi": {
+      "name": "dosya: क्लाउड स्टोरेज",
+      "subtitle": "फ़ोटो बैकअप और फ़ाइल शेयरिंग",
+      "keywords": "cloud,storage,backup,photo,video,file,share,gallery,sync,vault,scanner,वीडियो,गैलरी,दस्तावेज़,एल्बम",
+      "promotionalText": "अपनी फ़ोटो और वीडियो का मूल गुणवत्ता में बैकअप लें, पासवर्ड और समाप्ति तिथि के साथ फ़ाइलें शेयर करें और निजी फ़ाइलें एंड-टू-एंड एन्क्रिप्टेड Vault में रखें।",
+      "notes": "Name and subtitle kept. Keywords rebuilt from 21 to 99 chars: Latin terms Indian users type (cloud, storage, backup, photo, video, file, share, gallery, sync, vault, scanner) plus Devanagari वीडियो, गैलरी, दस्तावेज़, एल्बम. No glossary for hi: register and terms taken from the current description. Promo is 156 code points; Devanagari combining marks count as characters."
+    },
+    "hr": {
+      "name": "dosya: Pohrana u oblaku",
+      "subtitle": "Sigurnosne kopije fotografija",
+      "keywords": "datoteke,dijeljenje,slike,video,galerija,album,dokumenti,mape,sinkronizacija,backup,prijenos,sef",
+      "promotionalText": "Sigurnosno kopirajte fotografije i videozapise u izvornoj kvaliteti, dijelite datoteke uz lozinku i datum isteka, a privatne čuvajte u Vaultu, šifriranom s kraja na kraj.",
+      "notes": "Name and subtitle kept (29/30; sharing is covered by the keyword dijeljenje). Keywords add slike, galerija, album, sef."
+    },
+    "hu": {
+      "name": "dosya: Felhőtárhely",
+      "subtitle": "Fotómentés és fájlmegosztás",
+      "keywords": "felhő,tárhely,biztonsági mentés,backup,fotó,kép,videó,galéria,fájl,dokumentum,mappa,titkosított,széf",
+      "promotionalText": "Mentsd fotóidat és videóidat eredeti minőségben, ossz meg fájlokat jelszóval és lejárati dátummal, privát fájljaidat pedig őrizd a végpontok között titkosított Vaultban.",
+      "notes": "Name kept (19): a natural addition ('és mentés', 'fotóknak') would repeat the subtitle's fotómentés. Subtitle kept (27). Keywords rebuilt: felhő and tárhely as separate words, 'biztonsági mentés' as the phrase people type, plus fotó, kép, galéria, fájl, titkosított, széf. Unsure whether Apple already indexes felhő/tárhely/fotó/fájl out of the compounds; if so they are redundant."
+    },
+    "id": {
+      "name": "dosya: Penyimpanan Cloud",
+      "subtitle": "Cadangkan foto, bagikan file",
+      "keywords": "backup,galeri,album,video,dokumen,folder,sinkronisasi,simpan,memori,aman,enkripsi,brankas,scan,arsip",
+      "promotionalText": "Cadangkan foto dan video dalam kualitas asli, bagikan file dengan sandi dan tanggal kedaluwarsa, serta simpan file pribadi di Vault yang dienkripsi ujung ke ujung.",
+      "notes": "Name and subtitle kept. Keywords from 74 to 100 chars: dropped awan, unggah, unduh, berkas, transfer; added galeri, album, simpan, memori, aman, enkripsi, brankas, scan, arsip. Left out 'cadangan' and 'berbagi' because they share a root with Cadangkan/bagikan in the subtitle; they could replace weaker terms if Apple does not stem Indonesian. Promo uses glossary 'sandi' (the current description says 'kata sandi')."
+    },
+    "it": {
+      "name": "dosya: Archivio Cloud",
+      "subtitle": "Backup foto e condivisione",
+      "keywords": "spazio,archiviazione,file,documenti,video,cartelle,sincronizzazione,galleria,album,cassaforte,sicuro",
+      "promotionalText": "Fai copie di sicurezza di foto e video in qualità originale, condividi file con password e data di scadenza e tieni quelli privati nel Vault, con cifratura end-to-end.",
+      "notes": "Name and subtitle kept. Keywords: added video, galleria, album, cassaforte, sicuro; 'trasferire' and 'online' dropped for room. Unsure: the glossary fixes backup as 'copia di sicurezza' and encryption as 'cifratura end-to-end', so the promo text uses those, while the subtitle and description say 'backup' and 'crittografia end-to-end'."
+    },
+    "ja": {
+      "name": "dosya: 写真・動画バックアップとクラウドストレージ",
+      "subtitle": "ファイル共有・自動アップロード・暗号化して安全に保管",
+      "keywords": "オンライン,ドライブ,保存,同期,転送,ビデオ,アルバム,ギャラリー,画像,書類,文書,フォルダ,容量,データ,管理,整理,スキャン,PDF,連絡先,金庫,ロック,秘密,プライベート,セキュリティ",
+      "promotionalText": "写真と動画を元の画質のままバックアップできます。ファイルの共有にはパスワードと有効期限を設定でき、プライベートなファイルはエンドツーエンド暗号化のVaultに保管できます。",
+      "notes": "Name 16->28 (added 写真・動画バックアップ, the top search intent in Japan); subtitle 15->26 with new terms only (自動アップロード, 暗号化, 安全, 保管). Keywords rebuilt as short distinct terms, none repeating name/subtitle. Keyword uses フォルダ (the form most people type) although UI copy uses フォルダー; 暗号化 in the subtitle refers to encryption in general (AES-256 at rest, Vault E2EE), not a claim that everything is end-to-end encrypted."
+    },
+    "ko": {
+      "name": "dosya: 사진·동영상 백업 클라우드 저장공간",
+      "subtitle": "파일 공유와 자동 업로드, 안전한 암호화 보관",
+      "keywords": "드라이브,동기화,문서,폴더,스토리지,웹하드,갤러리,앨범,비디오,영상,이미지,저장소,용량,데이터,전송,보안,비밀,금고,잠금,스캔,스캐너,PDF,연락처,관리,다운로드,링크,비공개",
+      "promotionalText": "사진과 동영상을 원본 품질 그대로 백업하세요. 파일은 비밀번호와 만료일을 설정해 공유하고, 개인 파일은 종단 간 암호화되는 Vault에 보관할 수 있습니다.",
+      "notes": "Name 16->27 (added 사진·동영상 백업); subtitle 12->25 with new terms (자동 업로드, 안전, 암호화, 보관). Name keeps the current 저장공간 spelling (glossary writes 저장 공간 in UI); 스토리지 and 웹하드 (generic Korean term for online disk) moved to keywords. 암호화 in the subtitle is general encryption, not an everything-is-E2EE claim."
+    },
+    "ms": {
+      "name": "dosya: Storan Awan",
+      "subtitle": "Sandaran foto, kongsi fail",
+      "keywords": "cloud,backup,storage,gambar,galeri,album,video,dokumen,folder,simpan,sync,selamat,scan,arkib,memori",
+      "promotionalText": "Sandarkan foto dan video dalam kualiti asal, kongsi fail dengan kata laluan dan tarikh luput, dan simpan fail peribadi dalam Vault yang disulitkan hujung ke hujung.",
+      "notes": "Name kept (18 chars): the natural additions, Sandaran and Foto, are already in the subtitle. Subtitle kept. Keywords from 69 to 99 chars: dropped penyegerakan, 'muat naik', ruang; added storage, gambar, galeri, album, sync, selamat, scan, arkib, memori. No glossary for ms: terms taken from the current description, except 'disulitkan hujung ke hujung' without 'secara' to fit 170."
+    },
+    "nl-NL": {
+      "name": "dosya: Cloudopslag",
+      "subtitle": "Fotoback-up en bestanden delen",
+      "keywords": "cloud,opslag,backup,foto,video,galerij,album,documenten,mappen,sync,versleuteld,kluis,scanner,privé",
+      "promotionalText": "Maak een back-up van foto’s en video’s in originele kwaliteit, deel bestanden met wachtwoord en vervaldatum en bewaar privébestanden in een end-to-end-versleutelde Vault.",
+      "notes": "Name kept (18): adding 'back-up' or 'foto's' would repeat the subtitle, which is already 30/30 and natural. Keywords rebuilt: added cloud, opslag, backup (the spelling people type), foto, galerij, album, versleuteld, kluis, scanner, privé; dropped online/uploaden/downloaden/opslagruimte. Promo drops 'je' and one article to fit 170. Unsure whether Apple already splits 'Cloudopslag' and 'Fotoback-up' into parts; if it does, cloud/opslag/backup are redundant."
+    },
+    "no": {
+      "name": "dosya: Skylagring og backup",
+      "subtitle": "Sikkerhetskopier og del bilder",
+      "keywords": "sky,lagring,foto,video,galleri,album,filer,dokumenter,mapper,synkronisering,kryptert,hvelv,skanner",
+      "promotionalText": "Sikkerhetskopier bildene og videoene dine i original kvalitet, del filer med passord og utløpsdato, og oppbevar private filer i et ende-til-ende-kryptert Vault.",
+      "notes": "Name extended from 17 to 27 chars with 'backup', a strong Norwegian search term. Subtitle kept (30). Keywords rebuilt: sky, lagring, foto, galleri, album, kryptert, hvelv, skanner added; backup moved to the name; 'sikkerhetskopi' left out because its plural equals the subtitle's verb form. Unsure: 'og' now appears in both name and subtitle (harmless for search, slightly repetitive to read)."
+    },
+    "pl": {
+      "name": "dosya: Dysk w chmurze",
+      "subtitle": "Kopia zdjęć i udostępnianie",
+      "keywords": "pliki,backup,chmura,zdjęcia,filmy,galeria,album,dokumenty,folder,synchronizacja,transfer,sejf,skaner",
+      "promotionalText": "Twórz kopie zapasowe zdjęć i filmów w oryginalnej jakości, udostępniaj pliki z hasłem i datą wygaśnięcia, a prywatne pliki trzymaj w Vault z szyfrowaniem end-to-end.",
+      "notes": "Name and subtitle kept. Keywords refilled with base forms people type (chmura, zdjęcia, galeria, album, sejf, skaner). Doubt: chmura/zdjęcia are nominative forms of chmurze/zdjęć shown in name/subtitle; kept because Apple is not known to stem Polish cases."
+    },
+    "pt-BR": {
+      "name": "dosya: Nuvem e Backup",
+      "subtitle": "Guarde fotos, compartilhe tudo",
+      "keywords": "armazenamento,arquivos,vídeos,documentos,pastas,sincronizar,galeria,álbum,cofre,compartilhar,cloud",
+      "promotionalText": "Faça backup de fotos e vídeos em qualidade original, compartilhe arquivos com senha e data de validade e guarde os privados no Vault, com criptografia de ponta a ponta.",
+      "notes": "Name and subtitle kept (subtitle uses all 30). Keywords: added galeria, álbum, cofre, cloud; 'transferir' and 'disco' dropped for room. Unsure: 'compartilhar' is kept although the subtitle has the imperative 'compartilhe'; App Store search does not reliably match verb forms and 'compartilhar arquivos' is a common search in Brazil. Remove it for the strict rule. Expiry follows the glossary ('validade'); the current description says 'data de expiração'."
+    },
+    "pt-PT": {
+      "name": "dosya: Ficheiros na Nuvem",
+      "subtitle": "Fotos e cópias de segurança",
+      "keywords": "armazenamento,backup,partilhar,sincronizar,documentos,vídeos,pastas,transferir,galeria,álbum,cofre",
+      "promotionalText": "Cópia de segurança de fotos e vídeos na qualidade original, partilha de ficheiros com palavra-passe e data de validade e Vault encriptado ponto a ponto para os privados.",
+      "notes": "Name and subtitle kept. Keywords: added transferir, galeria, álbum, cofre; 'disco' dropped. Promo text is a noun list (fits the impersonal pt-PT register and 170 characters). Unsure: the glossary has 'encriptação de ponta a ponta' (noun) and 'encriptado ponto a ponto' (adjective); I used the adjective, which matches the current description."
+    },
+    "ro": {
+      "name": "dosya: Stocare în cloud",
+      "subtitle": "Backup foto, partajare fișiere",
+      "keywords": "poze,fotografii,video,galerie,album,documente,foldere,sincronizare,transfer,spațiu,salvare,seif,disc",
+      "promotionalText": "Copii de rezervă foto și video la calitatea originală. Distribuiți fișiere cu parolă și dată de expirare și păstrați-le pe cele private în Vault, criptat end-to-end.",
+      "notes": "Subtitle extended from 24 to 30 chars (adds fișiere, so it left the keywords). Keywords add poze, fotografii, galerie, album, seif, disc. Promo opens with a noun phrase to fit 170. Doubt: promo uses the glossary's formal register (dumneavoastră) while the live description addresses the reader with tu; subtitle keeps the searched words Backup/partajare although the glossary prefers copie de rezervă/distribuire."
+    },
+    "ru": {
+      "name": "dosya: Облачное хранилище",
+      "subtitle": "Копии фото и обмен файлами",
+      "keywords": "облако,диск,бэкап,резервное,видео,галерея,альбом,документы,папка,синхронизация,сейф,сканер,архив",
+      "promotionalText": "Создавайте резервные копии фото и видео в исходном качестве, делитесь файлами, задавая пароль и срок действия, и храните личные файлы в Vault со сквозным шифрованием.",
+      "notes": "Name and subtitle kept (25 and 26 chars). Keywords rebuilt from 41 to 96 chars: added облако, бэкап, резервное, галерея, альбом, папка, сейф, сканер, архив; Latin 'backup' gave way to 'бэкап' for space. Unsure: 'облако' vs 'Облачное' in the name are different word forms, kept because it is the top search word."
+    },
+    "sk": {
+      "name": "dosya: Cloudové úložisko",
+      "subtitle": "Záloha fotiek a zdieľanie",
+      "keywords": "súbory,zálohovanie,fotky,video,galéria,album,dokumenty,priečinky,synchronizácia,prenos,trezor,cloud",
+      "promotionalText": "Zálohujte fotografie a videá v pôvodnej kvalite, zdieľajte súbory s heslom a dátumom platnosti a súkromné súbory ukladajte do úložiska Vault s koncovým šifrovaním.",
+      "notes": "Name and subtitle kept (subtitle leaves 5). Keywords refilled: added fotky, galéria, album, trezor, cloud. Doubt: fotky/cloud are other forms of fotiek/cloudové."
+    },
+    "sv": {
+      "name": "dosya: Molnlagring och backup",
+      "subtitle": "Säkerhetskopiera, dela foton",
+      "keywords": "moln,lagring,bilder,video,galleri,album,filer,dokument,mappar,synk,ladda upp,krypterad,valv,skanner",
+      "promotionalText": "Säkerhetskopiera dina foton och videor i originalkvalitet, dela filer med lösenord och utgångsdatum och förvara privata filer i ett totalsträckskrypterat Vault.",
+      "notes": "Name extended from 18 to 29 chars with 'backup', the loanword Swedes search with (glossary UI term stays säkerhetskopia; this is a search term only). Subtitle kept (28). Keywords rebuilt: moln, lagring, bilder, galleri, album, krypterad, valv, skanner added; backup moved to the name. Unsure: name + subtitle now say backup twice in two words; revert the name if that reads heavy."
+    },
+    "th": {
+      "name": "dosya: พื้นที่เก็บข้อมูลคลาวด์",
+      "subtitle": "สำรองรูปภาพ วิดีโอ และแชร์ไฟล์",
+      "keywords": "ซิงค์,เอกสาร,อัปโหลด,โฟลเดอร์,อัลบั้ม,แกลเลอรี่,ไดรฟ์,backup,cloud,ปลอดภัย,เข้ารหัส,ส่วนตัว,สแกน",
+      "promotionalText": "สำรองรูปภาพและวิดีโอของคุณด้วยคุณภาพต้นฉบับ แชร์ไฟล์พร้อมตั้งรหัสผ่านและวันหมดอายุ และเก็บไฟล์ส่วนตัวไว้ใน Vault ที่เข้ารหัสจากต้นทางถึงปลายทาง",
+      "notes": "Name kept (already 30/30). Subtitle 22->30: added วิดีโอ, so วิดีโอ left the keyword field. Keywords add what Thais type: อัลบั้ม, แกลเลอรี่, ไดรฟ์, plus English backup/cloud."
+    },
+    "tr": {
+      "name": "dosya: Bulut Depolama",
+      "subtitle": "Fotoğraf Yedekle, Dosya Paylaş",
+      "keywords": "yedekleme,paylaşım,galeri,albüm,video,resim,belge,klasör,disk,aktarma,yöneticisi,şifreli,kasa,tarama",
+      "promotionalText": "Fotoğraf ve videolarınızı özgün kalitede yedekleyin, dosyalarınızı parola ve geçerlilik süresiyle paylaşın, özel dosyalarınızı uçtan uca şifreli Vault’ta saklayın.",
+      "notes": "Name and subtitle kept (30/30). Keywords spend no characters on dosya: second words of the compounds (yöneticisi, aktarma, paylaşım) plus galeri, albüm, resim, şifreli, kasa, tarama; drive removed (brand). Doubt: yedekleme and paylaşım are derived from the subtitle's Yedekle/Paylaş; kept as the noun forms people type."
+    },
+    "uk": {
+      "name": "dosya: Хмарне сховище",
+      "subtitle": "Копії фото та обмін файлами",
+      "keywords": "хмара,диск,бекап,резервне,відео,галерея,альбом,документи,папка,синхронізація,сейф,сканер,архів,cloud",
+      "promotionalText": "Робіть бекап фото й відео в оригінальній якості, діліться файлами, додаючи пароль і термін дії, а особисті файли зберігайте у Vault із наскрізним шифруванням.",
+      "notes": "Name and subtitle kept. Keywords rebuilt from 41 to 100 chars with хмара, бекап, резервне, галерея, альбом, папка, сейф, сканер, архів, cloud; Latin 'backup' gave way to 'бекап'. Promo uses the glossary term 'бекап' (the current description says 'резервні копії'). 'хмара' vs 'Хмарне' in the name are different word forms."
+    },
+    "vi": {
+      "name": "dosya: Lưu trữ đám mây",
+      "subtitle": "Sao lưu ảnh và chia sẻ tệp",
+      "keywords": "đồng bộ,tài liệu,video,thư mục,tải lên,ổ đĩa,backup,cloud,hình,album,file,bảo mật,mã hóa,riêng tư",
+      "promotionalText": "Sao lưu ảnh và video với chất lượng gốc, chia sẻ tệp kèm mật khẩu và ngày hết hạn, đồng thời giữ các tệp riêng tư trong Vault được mã hóa đầu cuối.",
+      "notes": "Name (22) and subtitle (26) kept per the rules. Keywords 51->~98: added cloud, hình, album, file (the loanword people type), bảo mật, mã hóa, riêng tư; no syllable from name/subtitle is repeated. Promo uses ngày hết hạn (as the current description does) for expiry date."
+    },
+    "zh-Hans": {
+      "name": "dosya 云盘：照片视频原画质自动备份与云存储",
+      "subtitle": "文件同步共享、相册保存、私密资料加密保管",
+      "keywords": "网盘,云端,上传,下载,文档,文件夹,图片,相片,图库,分享,传输,安全,隐私,保险箱,扫描,PDF,通讯录,联系人,管理器,整理,数据,储存,空间,硬盘,链接,密码,人脸,地图,容量,离线,归档",
+      "promotionalText": "用 dosya 以原画质备份你的照片和视频。共享文件时可以设置密码和有效期，私密文件可以存入端到端加密的 Vault。",
+      "notes": "Name 17->24 (added 视频, 原画质, 自动); subtitle 12->20, now uses glossary 共享 and adds 相册/私密/加密; 分享 moved to keywords so both forms are covered. 文件夹 kept as a keyword although 文件 is in the subtitle (it is a separate word). 保险箱 is a generic search term for the Vault idea, used only in the hidden keyword field. Promo is 59 characters, natural length for Chinese."
+    },
+    "zh-Hant": {
+      "name": "dosya 雲端空間：照片影片原畫質自動備份",
+      "subtitle": "檔案儲存同步共用、相簿保存、私密資料加密",
+      "keywords": "雲碟,硬碟,上傳,下載,文件,資料夾,圖片,相片,圖庫,分享,傳輸,傳檔,安全,隱私,保險箱,掃描,PDF,通訊錄,聯絡人,管理,整理,連結,密碼,人臉,地圖,封存,容量,離線,傳送,影音,網路,存放",
+      "promotionalText": "用 dosya 以原始畫質備份您的照片和影片。共用檔案時可以設定密碼和有效期限，私密檔案可以存入端對端加密的 Vault。",
+      "notes": "Name 15->22 (added 影片, 原畫質, 自動); subtitle 12->20, switched 分享 to glossary 共用 and moved 分享 to keywords so both are searchable; added 相簿/私密/加密. 資料夾 kept as a keyword although 資料 is in the subtitle (separate word). 硬碟 is the generic word for drive. Promo uses the 您 register from the voice file."
+    }
+  }
+}

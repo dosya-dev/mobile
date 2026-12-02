@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, SectionList, View, type ViewToken } from "react-native";
+import { usePullRefresh } from "@/lib/usePullRefresh";
+import { ActivityIndicator, Pressable, RefreshControl, View } from "react-native";
+import { FlashList } from "@shopify/flash-list";
 import Animated from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { Icon, type IconName } from "@/ui/Icon";
@@ -14,7 +16,7 @@ import { fileOpenPath } from "@/files/file-open";
 import { isFullLock, isKnownLocked } from "@/files/lock";
 import { useViewerList } from "@/viewer/viewerStore";
 import { useLibrary } from "./hooks";
-import { mergeLibraryPages, chunkRows } from "./grouping";
+import { mergeLibraryPages, type Library } from "./grouping";
 import { LIBRARY_PAGE_SIZE, KIND_KEYS, plural, type LibraryItem, type LibraryKind, type LibrarySort } from "./api";
 import { useT } from "@/lib/i18n";
 import { byteCount } from "@/lib/format-locale";
@@ -36,10 +38,41 @@ const EMPTY_ICON: Record<LibraryKind, IconName> = {
   documents: "document-outline",
 };
 
-/** `rowStart`: the flat index of the section's first row across all sections, for the check circles' wave. */
-type Section = { key: string; title: string; count: number; loaded: number; rowStart: number; data: LibraryItem[][] };
+/**
+ * What the list is made of. One flat run of cells instead of sections of rows:
+ * a month header (full width), then its files one cell each, then blanks that
+ * fill the month's last row so the next header starts on a fresh one.
+ *
+ * `row` is the file's row counted across every month, for the check circles'
+ * entrance wave; `col` its column.
+ */
+export type LibraryCell =
+  | { t: "header"; key: string; title: string; count: number; loaded: number }
+  | { t: "file"; file: LibraryItem; row: number; col: number }
+  | { t: "pad"; key: string };
+
+/** Lay a library out as cells for a grid `columns` wide. Also returns where the headers sit, for sticking them. */
+export function libraryCells(months: Library["months"], columns: number): { cells: LibraryCell[]; headers: number[] } {
+  const cells: LibraryCell[] = [];
+  const headers: number[] = [];
+  let row = 0;
+  for (const m of months) {
+    headers.push(cells.length);
+    cells.push({ t: "header", key: m.key, title: m.label, count: m.count, loaded: m.files.length });
+    m.files.forEach((file, i) => cells.push({ t: "file", file, row: row + Math.floor(i / columns), col: i % columns }));
+    const tail = m.files.length % columns;
+    for (let i = tail === 0 ? columns : tail; i < columns; i++) cells.push({ t: "pad", key: `${m.key}:${i}` });
+    row += Math.ceil(m.files.length / columns);
+  }
+  return { cells, headers };
+}
 
 const NO_SELECTION: ReadonlySet<string> = new Set();
+const CELL_ROW = { flexDirection: "row" } as const;
+/** A photo or video tile's cell: half a gutter all round (the list adds the other half at the edges). */
+const TILE_CELL = { flexDirection: "row", padding: GUTTER / 2 } as const;
+/** A plain style on the hottest tile in the app; see FileThumb. */
+const PHOTO_CLIP = { overflow: "hidden" } as const;
 
 type TileProps = {
   file: LibraryItem;
@@ -61,7 +94,7 @@ type TileProps = {
  * selected tile shrinks and rounds (useSelectedScale).
  */
 const PhotoTile = memo(function PhotoTile({ file, selectable, selected, checks, row, col, onOpen, onToggle, onMore }: TileProps) {
-  const scaleStyle = useSelectedScale(selected, 0);
+  const scaleStyle = useSelectedScale(selected, 0, file.id);
   return (
     <Pressable
       testID={`photo-${file.id}`}
@@ -72,7 +105,7 @@ const PhotoTile = memo(function PhotoTile({ file, selectable, selected, checks, 
       onLongPress={selectable ? undefined : onMore}
       style={{ flex: 1 }}
     >
-      <Animated.View className="relative overflow-hidden" style={scaleStyle}>
+      <Animated.View style={[PHOTO_CLIP, scaleStyle]}>
         <FileThumb file={file} variant="photo" live={isLiveStill(file)} />
         {isKnownLocked(file) ? (
           <View className="absolute end-1 top-1 rounded-full bg-black/50 p-1">
@@ -120,14 +153,9 @@ const VideoTile = memo(function VideoTile({ file, selectable, selected, checks, 
   );
 });
 
-/**
- * A row's key: its files' ids. With onViewableItemsChanged set, SectionList
- * also runs the key extractor on the visible section headers and footers,
- * passing the section object in place of a row - it must not assume an array
- * (calling .map on a section crashed the app, 1.0.9 build 47).
- */
-export function libraryRowKey(row: LibraryItem[] | { title?: string }, index: number): string {
-  return Array.isArray(row) ? row.map((f) => f.id).join("|") : `section:${row.title ?? index}`;
+/** A cell's key: the file's id, or the month for a header and its blanks. */
+export function libraryCellKey(cell: LibraryCell): string {
+  return cell.t === "file" ? cell.file.id : cell.t === "header" ? `section:${cell.key}` : `pad:${cell.key}`;
 }
 
 /**
@@ -135,8 +163,16 @@ export function libraryRowKey(row: LibraryItem[] | { title?: string }, index: nu
  * by month, newest first, with a full-width Load more button instead of
  * pages.
  *
- * Rows, not cells, are the SectionList items - it lays out one column, so a
- * multi-up grid is a list of rows. Tap opens the viewer with the whole loaded
+ * The list is a recycling grid (FlashList), one cell per file. It used to be
+ * a SectionList of rows, which built every tile from nothing as it scrolled
+ * in and threw it away as it scrolled out: on a Galaxy A06 that kept the JS
+ * thread about 95% busy during a scroll and four frames in ten arrived late
+ * (measured 11-27). A recycling list keeps a pool of tiles and re-points them
+ * at the next photos instead. Photo tiles are recycled as they are (PhotoTile
+ * and FileThumb hold nothing that belongs to one file); the other tiles are
+ * keyed by file, so they remount, which is what they did before.
+ *
+ * Tap opens the viewer with the whole loaded
  * library as its context; long-press hands the item to the caller's actions
  * sheet, which already knows how to move / share / delete a file.
  *
@@ -167,24 +203,16 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
   const router = useRouter();
   const setViewerList = useViewerList((s) => s.setViewerList);
   const q = useLibrary(workspaceId, kind, sort);
+  // The spinner is for a pull only, not for the app's own refetches (usePullRefresh).
+  const pull = usePullRefresh(() => q.refetch());
   const lib = useMemo(() => mergeLibraryPages(q.data?.pages ?? []), [q.data]);
   const t = useT();
   const keys = KIND_KEYS[kind];
 
-  const rowsFor = (files: LibraryItem[]) => {
-    if (layout === "list") return chunkRows(files, 1);
-    if (kind === "photos") return chunkRows(files, PHOTO_COLUMNS);
-    if (kind === "videos") return chunkRows(files, VIDEO_COLUMNS);
-    return chunkRows(files, DOC_COLUMNS);
-  };
-
-  let rowStart = 0;
-  const sections: Section[] = lib.months.map((m) => {
-    const data = rowsFor(m.files);
-    const section = { key: m.key, title: m.label, count: m.count, loaded: m.files.length, rowStart, data };
-    rowStart += data.length;
-    return section;
-  });
+  const columns = layout === "list" ? 1 : kind === "videos" ? VIDEO_COLUMNS : kind === "photos" ? PHOTO_COLUMNS : DOC_COLUMNS;
+  // Memoised: a render of this component (a fetch flag flipping, the parent
+  // re-rendering) must not hand the list new data when nothing in it changed.
+  const { cells, headers } = useMemo(() => libraryCells(lib.months, columns), [lib, columns]);
 
   const openFile = (f: LibraryItem) => {
     setViewerList(lib.files, t(keys.title));
@@ -195,16 +223,15 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
   onLoadedRef.current = onLoadedFiles;
   useEffect(() => { onLoadedRef.current?.(lib.files); }, [lib.files]);
 
-  // A SectionList refuses a new onViewableItemsChanged after mount, so the
-  // handler is stable and reads the latest motion through a ref. Section
-  // headers have no index; a row's flat index is its section's start + index.
+  // The list keeps the onViewableItemsChanged it was mounted with, so the
+  // callback is stable and reads the motion through a ref.
   const motion = useSelectionMotion();
   const reportRef = useRef(motion.reportVisibleRows);
   reportRef.current = motion.reportVisibleRows;
-  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { item: LibraryCell }[] }) => {
     const rows = viewableItems
-      .filter((v) => v.index !== null && v.index !== undefined && v.section)
-      .map((v) => ({ index: (v.section as Section).rowStart + (v.index as number) }));
+      .filter((v) => v.item && v.item.t === "file")
+      .map((v) => ({ index: (v.item as Extract<LibraryCell, { t: "file" }>).row }));
     const { first, count } = visibleRowsOf(rows, 1);
     reportRef.current(first, count);
   }, []);
@@ -212,7 +239,7 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
   // Tiles are memoised, so their callbacks keep their identity across renders.
   const cb = useKeyedCallbacks();
   const showChecks = checks ?? selectable;
-  const extraData = useMemo(() => [selectable, showChecks, selected], [selectable, showChecks, selected]);
+  const extraData = useMemo(() => [selectable, showChecks, selected, layout, kind], [selectable, showChecks, selected, layout, kind]);
   const tileProps = (f: LibraryItem, row: number, col: number): TileProps => ({
     file: f, selectable, selected: selected.has(f.id), checks: showChecks, row, col,
     onOpen: cb(`open:${f.id}`, () => openFile(f)),
@@ -242,66 +269,70 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
   const pct = lib.total > 0 ? Math.max(2, Math.round((lib.loaded / lib.total) * 100)) : 100;
 
   return (
-    <SectionList
-      sections={sections}
-      keyExtractor={libraryRowKey}
-      stickySectionHeadersEnabled
-      contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 }}
-      renderSectionHeader={({ section }) => (
-        <View className="flex-row items-baseline gap-2 bg-background px-4 pb-1.5 pt-3">
-          <Text className="text-sm font-semibold text-foreground">{section.title}</Text>
-          <Text className="text-xs text-muted-foreground">{plural(kind, section.count, t)}</Text>
-          {section.loaded < section.count ? <Text className="text-xs text-muted-foreground">{t("files.label.filecountLoaded", { fileCount: byteCount(section.loaded) })}</Text> : null}
-        </View>
-      )}
+    <FlashList
+      testID="library-list"
+      data={cells}
+      keyExtractor={libraryCellKey}
+      numColumns={columns}
+      // Tiles are only swapped with tiles: a header or a blank is never
+      // re-pointed at a photo, nor one kind of tile at another.
+      getItemType={(cell) => (cell.t === "file" ? `${layout}:${kind}` : cell.t)}
+      overrideItemLayout={(l, cell) => { if (cell.t === "header") l.span = columns; }}
+      stickyHeaderIndices={headers}
+      // The next page loads by itself a screen and a half before the end, so
+      // scrolling a library of thousands never stops at a button every 60
+      // photos. The Load more button below stays: it is the visible state
+      // while a page is on its way, and the way on if a fetch fails.
+      onEndReachedThreshold={1.5}
+      onEndReached={() => { if (q.hasNextPage && !q.isFetchingNextPage) void q.fetchNextPage(); }}
+      contentContainerStyle={{
+        paddingBottom: 24,
+        // The grids' edge inset: half a gutter here plus half around each tile
+        // makes a full gutter at the edges and between tiles. Documents match
+        // the All grid's inset (FileBrowser.tsx).
+        paddingHorizontal: layout === "list" ? 0 : kind === "documents" ? 8 : GUTTER / 2,
+      }}
       extraData={extraData}
       onViewableItemsChanged={onViewableItemsChanged}
-      renderItem={({ item, index, section }) => {
-        const row = section.rowStart + index;
+      renderItem={({ item: cell }) => {
+        if (cell.t === "pad") return null;
+        if (cell.t === "header") {
+          return (
+            <View className="flex-row items-baseline gap-2 bg-background px-4 pb-1.5 pt-3">
+              <Text className="text-sm font-semibold text-foreground">{cell.title}</Text>
+              <Text className="text-xs text-muted-foreground">{plural(kind, cell.count, t)}</Text>
+              {cell.loaded < cell.count ? <Text className="text-xs text-muted-foreground">{t("files.label.filecountLoaded", { fileCount: byteCount(cell.loaded) })}</Text> : null}
+            </View>
+          );
+        }
+        const p = tileProps(cell.file, cell.row, cell.col);
         if (layout === "list") {
-          const p = tileProps(item[0], row, 0);
           return (
             <FileRow
+              key={p.file.id}
               file={p.file} onPress={p.onOpen} onMore={p.onMore}
-              selectable={selectable} checks={showChecks} selected={p.selected} onToggleSelect={p.onToggle} row={row}
+              selectable={selectable} checks={showChecks} selected={p.selected} onToggleSelect={p.onToggle} row={cell.row}
             />
           );
         }
+        // Each tile sits in a one-item row, so `flex: 1` on the tile means
+        // "fill the column", as it did when a row held the whole line.
         if (kind === "documents") {
           return (
-            // paddingHorizontal: 8 matches the All grid's contentContainerStyle
-            // (FileBrowser.tsx), so document tiles sit at the same edge inset.
-            <View style={{ flexDirection: "row", paddingHorizontal: 8 }}>
-              {item.map((f, col) => {
-                const p = tileProps(f, row, col);
-                return (
-                  <FileCard
-                    key={f.id} file={f} onPress={p.onOpen} onMore={p.onMore}
-                    selectable={selectable} checks={showChecks} selected={p.selected} onToggleSelect={p.onToggle} row={row} col={col}
-                  />
-                );
-              })}
-              {Array.from({ length: DOC_COLUMNS - item.length }, (_, i) => <View key={`pad-${i}`} className="flex-1 p-1.5" />)}
+            <View style={CELL_ROW}>
+              <FileCard
+                key={p.file.id} file={p.file} onPress={p.onOpen} onMore={p.onMore}
+                selectable={selectable} checks={showChecks} selected={p.selected} onToggleSelect={p.onToggle} row={cell.row} col={cell.col}
+              />
             </View>
           );
         }
-        if (kind === "videos") {
-          return (
-            <View style={{ flexDirection: "row", gap: GUTTER, paddingHorizontal: GUTTER, marginBottom: GUTTER }}>
-              {item.map((f, col) => <VideoTile key={f.id} {...tileProps(f, row, col)} />)}
-              {Array.from({ length: VIDEO_COLUMNS - item.length }, (_, i) => <View key={`pad-${i}`} style={{ flex: 1 }} />)}
-            </View>
-          );
-        }
-        return (
-          <View style={{ flexDirection: "row", gap: GUTTER, paddingHorizontal: GUTTER, marginBottom: GUTTER }}>
-            {item.map((f, col) => <PhotoTile key={f.id} {...tileProps(f, row, col)} />)}
-            {Array.from({ length: PHOTO_COLUMNS - item.length }, (_, i) => <View key={`pad-${i}`} style={{ flex: 1 }} />)}
-          </View>
-        );
+        if (kind === "videos") return <View style={TILE_CELL}><VideoTile key={p.file.id} {...p} /></View>;
+        // No key: this is the tile the pool re-points at the next photo.
+        return <View style={TILE_CELL}><PhotoTile {...p} /></View>;
       }}
       ListEmptyComponent={
-        <View testID={`${kind}-empty`} className="flex-1 items-center justify-center px-8">
+        <View testID={`${kind}-empty`} className="items-center justify-center px-8 pt-32">
           <Icon name={EMPTY_ICON[kind]} size={40} color={tokens.mutedForeground} />
           <Text className="mt-3 text-sm font-semibold text-foreground">{t(keys.emptyTitle)}</Text>
           <Text className="mt-1 text-center text-xs text-muted-foreground">{t(keys.emptyDescription)}</Text>
@@ -328,7 +359,7 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
           <View className="items-center pt-4"><Text className="text-xs text-muted-foreground">{t(keys.allLoaded, { count: lib.total })}</Text></View>
         )
       }
-      refreshControl={<RefreshControl refreshing={q.isRefetching && !q.isFetchingNextPage} onRefresh={() => q.refetch()} tintColor={tokens.primary} />}
+      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={tokens.primary} />}
     />
   );
 }

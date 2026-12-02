@@ -445,7 +445,7 @@ describe("the viewer stages", () => {
     const tx = await renderInLocale(<TextStage text={"one\ntwo"} mimeType="text/plain" extension=".txt" mutedColor="#888" />, "tr");
     expect(tx.leftover({ allow: ["one", "two"] })).toEqual([]);
     fireEvent.press(screen.getByTestId("text-stage-copy"));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(moduleT("files.status.copiedToClipboard")));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(moduleT("files.status.copiedToClipboard"), "copied"));
     __resetI18nForTests();
     const p = await renderInLocale(<PdfStage uri="u" palette={palette} />, "tr");
     const Pdf = require("react-native-pdf");

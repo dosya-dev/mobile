@@ -118,7 +118,7 @@ const SCREENS: [string, () => React.ReactElement, string][] = [
 const texts = () => collectTexts().filter((x) => !/^· \d/.test(x));
 
 const BASE_EN: Record<string, string[]> = {
-  profile: ["Profile","Change avatar","JD","Jane Doe","a@b.com","Member since November 2023 · 2 workspaces","Identity","Full name","Full name","Jane Doe","Save","Email","Verified","name@example.com","Account","Password & 2FA","Notification settings","Appearance","Sessions","My workspaces","Report a problem","Tell us about a bug. Device details travel with it.","Delete account"],
+  profile: ["Profile","Change avatar","JD","Jane Doe","a@b.com","Member since November 2023 · 2 workspaces","Identity","Full name","Full name","Jane Doe","Save","Email","Verified","name@example.com","Account","Password & 2FA","Notification settings","Appearance","Sessions","My workspaces","Report a problem","Tell us about a bug. Device details travel with it.","Send feedback","We read every message.","Delete account"],
   comments: ["report.pdf","Today","You","hello","Reply","Reply","Edit","Edit","Delete","Delete","Write a comment…","Send comment"],
   shares: ["Shared by me","Shared with me","Filter by name or person","1","Active","2","Views","0","Expiring","1","Total","All","Active","Expiring","Expired","Revoked","a.txt, Never expires","TXT","a.txt","Never expires","2","1 dl","Copy link","Revoke share"],
 };

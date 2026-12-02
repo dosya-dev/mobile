@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, TextInput, View } from "react-native";
+import { FlatList, Pressable, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useKeyboardLift } from "@/ui/useKeyboardLift";
 import { Stack } from "expo-router";
@@ -64,6 +64,9 @@ export default function SupportChatScreen() {
   const rate = useSupportChat((s) => s.rate);
   const viewConversation = useSupportChat((s) => s.viewConversation);
   const clearError = useSupportChat((s) => s.clearError);
+  const justEnded = useSupportChat((s) => s.justEnded);
+  const ratingSkipped = useSupportChat((s) => s.ratingSkipped);
+  const skipRating = useSupportChat((s) => s.skipRating);
 
   const [text, setText] = useState("");
   const [images, setImages] = useState<ChatImage[]>([]);
@@ -95,9 +98,13 @@ export default function SupportChatScreen() {
   const pastView = viewing !== null && viewing !== conversation?.id;
   const pastItem = pastView ? history.find((h) => h.id === viewing) ?? null : null;
   const shown = pastView ? historyMessages : messages;
-  const ended = conversation?.status === "ended";
+  // Coming back after a conversation ended (or before anyone wrote) opens as a new chat;
+  // the ended thread and its rating ask only show when it ended while the screen was showing.
+  const conversationEnded = conversation?.status === "ended";
+  const fresh = !pastView && (conversationEnded ? !justEnded : messages.length === 0 && !typing);
+  const ended = conversationEnded && !fresh;
   const somethingSaid = messages.some((m) => m.author_type !== "system");
-  const canEnd = !ended && !!conversation && somethingSaid && !pastView;
+  const canEnd = !conversationEnded && !!conversation && somethingSaid && !pastView;
   const lastOwn = [...shown].reverse().find((m) => m.author_type === "user");
 
   const status = ended
@@ -208,9 +215,12 @@ export default function SupportChatScreen() {
       </View>
     );
   } else if (ended) {
+    const rating = conversation?.rating ?? null;
     footer = (
       <View className="gap-2 border-t border-border p-3">
-        <RatingCard name={persona?.name ?? null} rating={conversation?.rating ?? null} closed={ratingClosed(conversation)} onRate={rate} />
+        {rating || !ratingSkipped ? (
+          <RatingCard key={conversation?.id} name={persona?.name ?? null} rating={rating} closed={ratingClosed(conversation)} onRate={rate} onSkip={skipRating} />
+        ) : null}
         {lastError === "too_many_conversations" ? (
           <Text className="text-xs text-muted-foreground">{t("support-chat.description.youHaveStartedTooManyConversationsToday")}</Text>
         ) : null}
@@ -306,30 +316,48 @@ export default function SupportChatScreen() {
         <Text className="bg-secondary px-4 py-1 text-center text-xs text-muted-foreground">{t("support-chat.status.reconnecting")}</Text>
       ) : null}
       <View testID="support-chat-body" className="flex-1" style={{ paddingBottom: keyboardLift }}>
-        <FlatList
-          ref={listRef}
-          testID="support-chat-thread"
-          data={rows}
-          keyExtractor={(r) => r.key}
-          contentContainerClassName="gap-2 px-4 pb-3 pt-2"
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
-          renderItem={({ item }) =>
-            item.kind === "day" ? (
-              <Text className="my-2 text-center text-[11px] text-muted-foreground">{item.label}</Text>
-            ) : item.message.author_type === "system" ? (
-              <SystemLine message={item.message} />
-            ) : (
-              <Bubble message={item.message} status={item.message.id === lastOwn?.id ? ownStatus(item.message) : null} />
-            )
-          }
-          ListFooterComponent={
-            typing && !pastView ? (
-              <Text className="mt-1 text-xs text-muted-foreground">
-                {t("support-chat.status.personaIsTyping", { name: typingName || t("support-chat.heading.dosyaSupport") })}
+        {fresh ? (
+          <ScrollView
+            testID="support-chat-new"
+            className="flex-1"
+            contentContainerClassName="flex-grow items-center justify-center gap-2 p-6"
+            keyboardShouldPersistTaps="handled"
+          >
+            <SupportAvatar persona={persona} size={48} />
+            <Text className="mt-1 text-center text-base text-foreground" style={{ fontFamily: fonts.medium }}>{t("support-chat.heading.howCanWeHelp")}</Text>
+            <Text className="max-w-64 text-center text-sm text-muted-foreground">{t("support-chat.description.askAnythingAboutYourFilesPlanOrApps")}</Text>
+            {lastError === "too_many_conversations" ? (
+              <Text accessibilityRole="alert" className="max-w-64 text-center text-xs text-muted-foreground">
+                {t("support-chat.description.youHaveStartedTooManyConversationsToday")}
               </Text>
-            ) : null
-          }
-        />
+            ) : null}
+          </ScrollView>
+        ) : (
+          <FlatList
+            ref={listRef}
+            testID="support-chat-thread"
+            data={rows}
+            keyExtractor={(r) => r.key}
+            contentContainerClassName="gap-2 px-4 pb-3 pt-2"
+            onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+            renderItem={({ item }) =>
+              item.kind === "day" ? (
+                <Text className="my-2 text-center text-[11px] text-muted-foreground">{item.label}</Text>
+              ) : item.message.author_type === "system" ? (
+                <SystemLine message={item.message} />
+              ) : (
+                <Bubble message={item.message} status={item.message.id === lastOwn?.id ? ownStatus(item.message) : null} />
+              )
+            }
+            ListFooterComponent={
+              typing && !pastView ? (
+                <Text className="mt-1 text-xs text-muted-foreground">
+                  {t("support-chat.status.personaIsTyping", { name: typingName || t("support-chat.heading.dosyaSupport") })}
+                </Text>
+              ) : null
+            }
+          />
+        )}
         {footer}
       </View>
       <ConversationList visible={listOpen} onClose={() => setListOpen(false)} />

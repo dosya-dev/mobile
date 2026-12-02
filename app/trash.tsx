@@ -218,6 +218,13 @@ export default function TrashScreen() {
       <FlatList
         testID="trash-list"
         data={rows}
+        // A screen and a bit, then two screens either side. The defaults
+        // (ten rows, then twenty-one screens) built about 1,700 views when a
+        // full trash opened: 400 CPU ticks and 150 to 200 ms frames on a
+        // Galaxy A06, three times the cost of the other settings pages.
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        windowSize={5}
         keyExtractor={(r) => r.type + ":" + r.item.id}
         onEndReachedThreshold={0.5}
         onEndReached={() => { if (q.hasNextPage && !q.isFetchingNextPage) void q.fetchNextPage(); }}

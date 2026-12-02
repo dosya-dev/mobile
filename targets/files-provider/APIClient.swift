@@ -37,6 +37,12 @@ actor APIClient {
     let config = URLSessionConfiguration.default
     config.timeoutIntervalForRequest = 60
     config.waitsForConnectivity = false
+    // API answers are per-user JSON read once: caching them only wrote every
+    // response (file names included) to a SQLite file on disk, thousands a
+    // minute during a big poll. File downloads gain nothing from it either:
+    // iOS keeps the file it asked for.
+    config.urlCache = nil
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
     urlSession = URLSession(configuration: config)
   }
 

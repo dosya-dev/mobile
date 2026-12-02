@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { ViewerChrome } from "./ViewerChrome";
+import { Text } from "react-native";
+import { BelowChrome, ViewerChrome } from "./ViewerChrome";
 import { stagePalette } from "./stageTheme";
 
 const palette = stagePalette("dark");
@@ -38,4 +39,18 @@ it("lets a tap fall through to the stage while hidden", () => {
 it("takes touches again once visible", () => {
   render(<ViewerChrome visible position={null} palette={palette} onBack={jest.fn()} onMore={jest.fn()} />);
   expect(screen.getByTestId("viewer-chrome").props.pointerEvents).toBe("auto");
+});
+
+// A text card has a strip of its own (wrap, copy, share). Drawn from the top
+// edge it sat under the status bar and behind the back button, and Copy could
+// not be tapped. The safe-area mock reports no inset, so the bar alone is 56.
+it("holds a stage with its own controls clear of the bar", () => {
+  render(
+    <BelowChrome>
+      <Text>card</Text>
+    </BelowChrome>,
+  );
+  const holder = screen.getByTestId("viewer-below-chrome");
+  expect(holder.props.style).toEqual(expect.objectContaining({ paddingTop: 56 }));
+  expect(screen.getByText("card")).toBeTruthy();
 });

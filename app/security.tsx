@@ -249,30 +249,23 @@ function TwoFactorSection({ status, hasPassword }: { status: TwoFaStatus; hasPas
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState<null | "disable" | "regen">(null);
+  // Every 2FA change asks for the password first. Turning TOTP on checks it
+  // twice (setup hands out the secret, verify turns it on), so it is held here
+  // until the code is confirmed or the setup is cancelled.
+  const [ask, setAsk] = useState<null | "disable" | "regen" | "totp" | "email">(null);
+  const [totpPassword, setTotpPassword] = useState("");
 
   const refresh = () => qc.invalidateQueries({ queryKey: TWO_FA_KEY });
 
-  const startTotp = async () => {
-    setBusy(true);
-    try { setSetup(await setupTotp()); } catch (e) { toast(errMessage(e, t), "error"); }
-    setBusy(false);
-  };
+  const cancelTotp = () => { setSetup(null); setCode(""); setTotpPassword(""); };
 
   const confirmTotp = async () => {
     setBusy(true);
     try {
-      setCodes(await verifyTotp(code.trim()));
-      setSetup(null); setCode("");
+      setCodes(await verifyTotp(code.trim(), totpPassword));
+      cancelTotp();
       await refresh();
     } catch (e) { toast(errMessage(e, t), "error"); }
-    setBusy(false);
-  };
-
-  const doEnableEmail = async () => {
-    setBusy(true);
-    try { await enableEmail2fa(); await refresh(); toast(t("security.status.email2FAEnabled")); }
-    catch (e) { toast(errMessage(e, t), "error"); }
     setBusy(false);
   };
 
@@ -283,7 +276,9 @@ function TwoFactorSection({ status, hasPassword }: { status: TwoFaStatus; hasPas
     setBusy(true);
     try {
       if (mode === "disable") { await disable2fa(password); await refresh(); toast(t("security.status.twoFactorAuthenticationDisabled")); }
-      else { setCodes(await regenerateRecoveryCodes(password)); await refresh(); }
+      else if (mode === "regen") { setCodes(await regenerateRecoveryCodes(password)); await refresh(); }
+      else if (mode === "totp") { setSetup(await setupTotp(password)); setTotpPassword(password); }
+      else { await enableEmail2fa(password); await refresh(); toast(t("security.status.email2FAEnabled")); }
     } catch (e) { toast(withOauthHint(e, t), "error"); }
     setBusy(false);
   };
@@ -315,13 +310,13 @@ function TwoFactorSection({ status, hasPassword }: { status: TwoFaStatus; hasPas
             testID="totp-secret"
             className="text-center text-sm text-foreground"
             style={{ fontFamily: fonts.mono }}
-            onPress={async () => { await Clipboard.setStringAsync(setup.secret); toast(t("security.status.secretCopied")); }}
+            onPress={async () => { await Clipboard.setStringAsync(setup.secret); toast(t("security.status.secretCopied"), "copied"); }}
           >
             {setup.secret}
           </Text>
           <TextField label={t("common.label.sixDigitCode")} testID="totp-code" value={code} onChangeText={setCode} keyboardType="number-pad" autoCapitalize="none" placeholder="123456" />
           <Button title={t("profile.action.verifyEnable")} testID="totp-verify" onPress={confirmTotp} loading={busy} />
-          <Button title={t("common.cancel")} variant="ghost" testID="totp-cancel" onPress={() => { setSetup(null); setCode(""); }} />
+          <Button title={t("common.cancel")} variant="ghost" testID="totp-cancel" onPress={cancelTotp} />
         </View>
       </Section>
     );
@@ -342,8 +337,8 @@ function TwoFactorSection({ status, hasPassword }: { status: TwoFaStatus; hasPas
             )}
           </View>
 
-          {/* Enrolling needs no password but disabling does - so without one you'd be
-              locked in permanently. Block enrolment rather than create that trap. */}
+          {/* Enrolling and disabling both verify the password, so an account without
+              one (OAuth sign-up) has to set it first. */}
           {!hasPassword && !enabled ? (
             <Text testID="tfa-needs-password" className="text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>
               {t("security.description.setAPasswordBeforeTurningOnTwoFactorAuthenticationTurningItOffLaterRequires")}
@@ -358,8 +353,8 @@ function TwoFactorSection({ status, hasPassword }: { status: TwoFaStatus; hasPas
             />
           ) : (
             <>
-              <Button title={t("security.action.enableAuthenticator")} testID="tfa-totp" onPress={startTotp} loading={busy} />
-              <Button title={t("security.action.enableEmail2FA")} testID="tfa-email" variant="ghost" onPress={doEnableEmail} />
+              <Button title={t("security.action.enableAuthenticator")} testID="tfa-totp" onPress={() => setAsk("totp")} loading={busy} />
+              <Button title={t("security.action.enableEmail2FA")} testID="tfa-email" variant="ghost" onPress={() => setAsk("email")} />
             </>
           )}
           {!hasPassword && enabled ? (

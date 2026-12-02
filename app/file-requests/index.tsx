@@ -145,7 +145,7 @@ export default function RequestsScreen() {
         onCopyResult={() => {
           if (resultUrl) {
             void Clipboard.setStringAsync(resultUrl);
-            toast(t("common.label.linkCopied"));
+            toast(t("common.label.linkCopied"), "copied");
           }
         }}
       />

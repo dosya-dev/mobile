@@ -81,11 +81,14 @@ it("does not spend a fallback when the load was merely cancelled", () => {
   expect(screen.getByTestId("thumb-img-f1").props.source.uri).toBe(before);
 });
 
-it("shows a pulsing placeholder until the image arrives", () => {
+// The box's tint is the loading state. A separate layer over it cost a view,
+// a state change and a second render for every tile a scrolling grid builds.
+it("holds nothing but the picture, before and after it loads", () => {
   render(<FileThumb file={{ ...base, mime_type: "image/jpeg", extension: "jpg" }} variant="grid" />);
-  expect(screen.getByTestId("thumb-skeleton")).toBeTruthy();
+  const box = screen.getByTestId("file-thumb");
+  expect(box.children).toHaveLength(1);
   fireEvent(screen.getByTestId("thumb-img-f1"), "load", { source: { width: 10, height: 10 } });
-  expect(screen.queryByTestId("thumb-skeleton")).toBeNull();
+  expect(screen.getByTestId("file-thumb").children).toHaveLength(1);
 });
 
 it("shows the Live Photo glyph when live is set", () => {
@@ -96,4 +99,27 @@ it("shows the Live Photo glyph when live is set", () => {
 it("shows no glyph when live is not set", () => {
   render(<FileThumb file={{ ...base, mime_type: "image/jpeg", extension: "jpg" }} variant="grid" />);
   expect(screen.queryByTestId("live-glyph")).toBeNull();
+});
+
+// The grid's 512 is a cold server decode; the camera preview paints first.
+it("shows the embedded preview as a placeholder in a JPEG grid tile", () => {
+  render(<FileThumb file={{ ...base, mime_type: "image/jpeg", extension: "jpg" }} variant="photo" />);
+  const img = screen.getByTestId("thumb-img-f1");
+  expect(img.props.source.uri).toContain("w=512");
+  expect(img.props.placeholder.uri).toContain("w=128");
+  expect(img.props.placeholder.uri).toContain("embedded=only");
+});
+
+// A view-only or locked file renders from memory only; it gets no extra request.
+it("gives a restricted file no placeholder", () => {
+  render(<FileThumb file={{ ...base, mime_type: "image/jpeg", extension: "jpg", lock_mode: "view_only" }} variant="grid" />);
+  expect(screen.getByTestId("thumb-img-f1").props.placeholder).toBeUndefined();
+});
+
+// Once the 512 has failed and the tile falls back to the original, the preview
+// the server already refused is not asked for again.
+it("drops the placeholder once the tile falls back", () => {
+  render(<FileThumb file={{ ...base, mime_type: "image/jpeg", extension: "jpg" }} variant="grid" />);
+  fireEvent(screen.getByTestId("thumb-img-f1"), "error", { error: "500" });
+  expect(screen.getByTestId("thumb-img-f1").props.placeholder).toBeUndefined();
 });

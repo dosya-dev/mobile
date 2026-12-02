@@ -72,7 +72,6 @@ jest.mock("expo-file-system", () => ({ File: class { delete() {} } }));
 jest.mock("@/duplicates/api", () => ({ getDuplicates: jest.fn(), deleteDuplicates: jest.fn() }));
 jest.mock("@/files/hooks", () => ({ useWorkspaces: () => ({ data: [{ id: "w1" }] }) }));
 jest.mock("@/map/api", () => ({ getMapPins: jest.fn(), hasBasemap: jest.fn() }));
-jest.mock("@/map/mapHtml.generated", () => ({ MAP_HTML: "<html></html>" }));
 jest.mock("react-native-webview", () => {
   const React = require("react");
   const WebView = React.forwardRef((_p: unknown, ref: unknown) => {
@@ -553,7 +552,7 @@ describe("Vault front screen", () => {
     await waitFor(() => expect(screen.getByTestId("vault-recovery-key-value")).toBeTruthy());
     expect(leftover("tr", ["Vault", "3f9a", "1c7e"])).toEqual([]);
     fireEvent.press(screen.getByTestId("vault-recovery-copy"));
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(moduleT("common.status.copied")));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(moduleT("common.status.copied"), "copied"));
     expect(moduleT("common.status.copied")).not.toBe("Copied");
     fireEvent.press(screen.getByTestId("vault-recovery-stored"));
     fireEvent.press(screen.getByTestId("vault-recovery-dismiss"));

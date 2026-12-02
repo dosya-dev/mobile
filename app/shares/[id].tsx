@@ -67,7 +67,7 @@ export default function ShareDetailScreen() {
             testID="copy-url"
             accessibilityRole="button"
             accessibilityLabel={t("common.action.copyLink")}
-            onPress={async () => { await Clipboard.setStringAsync(a.link.url); toast(t("common.label.linkCopied")); }}
+            onPress={async () => { await Clipboard.setStringAsync(a.link.url); toast(t("common.label.linkCopied"), "copied"); }}
             className="flex-row items-center gap-2 rounded-xl bg-muted px-3 py-2.5"
           >
             <Icon name="globe-outline" size={13} color={tokens.mutedForeground} />

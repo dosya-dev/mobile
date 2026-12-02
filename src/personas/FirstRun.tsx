@@ -187,7 +187,7 @@ function VaultHandOver({ wsId, unlockCard = false, quiet = false }: { wsId: stri
   const unlocked = vaultStatus === "unlocked";
   return (
     <View className="gap-3">
-      {!unlocked && unlockCard ? <UnlockCard /> : null}
+      {!unlocked && unlockCard ? <UnlockCard variant="card" /> : null}
       {unlocked && opening ? (
         <View className="items-center py-4"><ActivityIndicator accessibilityLabel={t("common.status.loading")} /></View>
       ) : null}

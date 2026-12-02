@@ -1,3 +1,4 @@
+import { waitFor } from "@testing-library/react-native";
 const store: Record<string, string> = {};
 jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(async (k: string, v: string) => { store[k] = v; }),
@@ -88,6 +89,52 @@ describe("authStore", () => {
     await useAuthStore.getState().hydrate();
     expect(useAuthStore.getState().status).toBe("signedIn");
     expect(useAuthStore.getState().user).toEqual(USER);
+  });
+
+  // The launch spinner was this wait: the app is usable on the saved profile
+  // while the server is still being asked.
+  it("hydrate opens on the saved profile before the server has answered", async () => {
+    await saveTokens({ access: "dosm_a", refresh: "dosr_b" });
+    store["dosya.user"] = JSON.stringify(USER);
+    let answer: (u: typeof USER) => void = () => {};
+    (authApi.fetchMe as jest.Mock).mockReturnValue(new Promise((r) => { answer = r; }));
+
+    const done = useAuthStore.getState().hydrate();
+    await waitFor(() => expect(useAuthStore.getState().status).toBe("signedIn"));
+    expect(useAuthStore.getState().user).toEqual(USER);
+
+    answer({ ...USER, name: "Renamed" });
+    await done;
+    expect(useAuthStore.getState().user?.name).toBe("Renamed");
+  });
+
+  it("hydrate waits for the server when no profile was saved", async () => {
+    await saveTokens({ access: "dosm_a", refresh: "dosr_b" });
+    let answer: (u: typeof USER) => void = () => {};
+    (authApi.fetchMe as jest.Mock).mockReturnValue(new Promise((r) => { answer = r; }));
+
+    const done = useAuthStore.getState().hydrate();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useAuthStore.getState().status).toBe("loading");
+    answer(USER);
+    await done;
+    expect(useAuthStore.getState().status).toBe("signedIn");
+  });
+
+  // The background check must not bring back a session the user has left.
+  it("hydrate's late answer does not undo a sign-out made meanwhile", async () => {
+    await saveTokens({ access: "dosm_a", refresh: "dosr_b" });
+    store["dosya.user"] = JSON.stringify(USER);
+    let answer: (u: typeof USER) => void = () => {};
+    (authApi.fetchMe as jest.Mock).mockReturnValue(new Promise((r) => { answer = r; }));
+
+    const done = useAuthStore.getState().hydrate();
+    await waitFor(() => expect(useAuthStore.getState().status).toBe("signedIn"));
+    useAuthStore.setState({ status: "signedOut", user: null });
+    answer(USER);
+    await done;
+    expect(useAuthStore.getState().status).toBe("signedOut");
+    expect(useAuthStore.getState().user).toBeNull();
   });
 
   it("hydrate with no stored tokens becomes signedOut", async () => {

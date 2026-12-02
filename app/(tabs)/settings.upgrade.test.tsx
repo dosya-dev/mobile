@@ -15,7 +15,8 @@ jest.mock("expo-application", () => ({ __esModule: true, nativeApplicationVersio
 jest.mock("@/files/cacheControl", () => ({ getCacheSizeBytes: jest.fn(async () => 0), clearCaches: jest.fn(async () => {}) }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
 jest.mock("@/billing/revenuecat", () => ({ storeBillingAvailable: jest.fn() }));
-jest.mock("@/billing/hooks", () => ({ useEligibility: jest.fn(), useStoreStatus: jest.fn() }));
+jest.mock("@/billing/hooks", () => ({ useEligibility: jest.fn(), useStoreStatus: jest.fn(), useBillingSummary: jest.fn(() => ({ data: undefined, isError: false })) }));
+jest.mock("@/ui/afterDismiss", () => ({ useAfterDismiss: () => ({ queue: (a: () => void) => a(), onDismiss: () => {} }) }));
 
 const available = storeBillingAvailable as jest.Mock;
 const eligibility = useEligibility as jest.Mock;
@@ -44,10 +45,36 @@ describe("Settings upgrade entry points", () => {
     expect(screen.getByTestId("settings-upgrade")).toBeTruthy();
   });
 
-  it("hides the row when the account cannot purchase", () => {
-    eligibility.mockReturnValue({ data: { can_purchase: false } });
+  it("replaces Get more space with Your plan when the plan is billed on the web", () => {
+    eligibility.mockReturnValue({ data: { can_purchase: false, reason: "web_subscription" } });
     render(<SettingsScreen />);
     expect(screen.queryByTestId("settings-upgrade")).toBeNull();
+    expect(screen.getByText("Your plan")).toBeTruthy();
+    expect(screen.getByText("Billed on the web, not through App Store.")).toBeTruthy();
+  });
+
+  it("opens the plan sheet from the row, and Contact us opens live chat", () => {
+    eligibility.mockReturnValue({ data: { can_purchase: false, reason: "web_subscription" } });
+    render(<SettingsScreen />);
+    expect(screen.queryByTestId("plan-sheet")).toBeNull();
+    fireEvent.press(screen.getByTestId("settings-plan-elsewhere"));
+    expect(screen.getByTestId("plan-sheet")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("plan-sheet-contact"));
+    expect(mockPush).toHaveBeenCalledWith("/support-chat");
+  });
+
+  it("shows Your plan above Manage subscription for a plan from the other store", () => {
+    eligibility.mockReturnValue({ data: { can_purchase: false, reason: "store_other_platform" } });
+    storeStatus.mockReturnValue({ data: { provider: "google", manage_url: "https://play.google.com/store/account/subscriptions" } });
+    render(<SettingsScreen />);
+    expect(screen.getByText("Billed through Google Play.")).toBeTruthy();
+    expect(screen.getByTestId("settings-manage-subscription")).toBeTruthy();
+  });
+
+  it("shows the family line for a family member", () => {
+    eligibility.mockReturnValue({ data: { can_purchase: false, reason: "family_member" } });
+    render(<SettingsScreen />);
+    expect(screen.getByText("Included in a family plan.")).toBeTruthy();
   });
 
   it("hides the row when store billing is unavailable", () => {

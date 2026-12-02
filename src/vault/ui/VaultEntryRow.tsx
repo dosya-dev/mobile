@@ -1,6 +1,7 @@
 import { Pressable, View } from "react-native";
 import { Text } from "@/ui/Text";
 import { Icon } from "@/ui/Icon";
+import { MoreDots } from "@/ui/MoreDots";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { formatBytes } from "@/files/format";
 import type { VaultEntry } from "@/vault/engine";
@@ -37,7 +38,7 @@ export function VaultEntryRow({ entry, onPress, onMore }: { entry: VaultEntry; o
         hitSlop={8}
         onPress={onMore}
       >
-        <Icon name="ellipsis-horizontal" size={20} color={tokens.mutedForeground} />
+        <MoreDots size={20} color={tokens.mutedForeground} />
       </Pressable>
     </Pressable>
   );

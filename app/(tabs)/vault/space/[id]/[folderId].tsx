@@ -154,7 +154,7 @@ export default function VaultSpaceFolderScreen() {
   // re-opens the Space and re-lists through the focus effect above.
   if (status !== "unlocked") {
     return (
-      <View className="flex-1 bg-background px-5 pt-5">
+      <View className="flex-1 bg-background px-5">
         <Stack.Screen options={{ headerShown: true, title }} />
         <UnlockCard />
       </View>

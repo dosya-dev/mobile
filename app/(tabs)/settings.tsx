@@ -17,6 +17,7 @@ import { useAuthStore } from "@/auth/authStore";
 import { useMe } from "@/profile/hooks";
 import { useEligibility, useStoreStatus } from "@/billing/hooks";
 import { storeBillingAvailable } from "@/billing/revenuecat";
+import { PlanBilledElsewhereRow, PlanDetailSheet, type BlockedReason } from "@/billing/PlanBilledElsewhere";
 import { useSupportChat } from "@/support-chat/store";
 import { avatarUrl } from "@/profile/api";
 import { WorkspaceHeader } from "@/files/WorkspaceHeader";
@@ -49,15 +50,22 @@ const SHORTCUTS = [
 
 /**
  * The upgrade / manage-subscription rows. Its own component so the billing queries only
- * mount on builds that can sell through a store.
+ * mount on builds that can sell through a store. An account that cannot buy here (paid on
+ * the web, through a family plan, or in the other store) gets a "Your plan" row in place of
+ * Get more space, which opens a sheet saying where the plan is billed.
  */
-function StoreBillingRows(props: { planName?: string; onUpgrade: () => void }) {
+function StoreBillingRows(props: { planName?: string; onUpgrade: () => void; onContact: () => void }) {
   const t = useT();
   // Unknown eligibility (loading / error) still shows the row; the paywall itself explains any block.
   const { data: eligibility } = useEligibility();
   const { data: store } = useStoreStatus();
+  const [sheet, setSheet] = useState<BlockedReason | null>(null);
   const showUpgrade = eligibility?.can_purchase !== false;
-  if (!showUpgrade && !store) return null;
+  // "ok" never pairs with can_purchase=false; the web line is the safe fallback, as on the paywall.
+  const blocked: BlockedReason | null = showUpgrade || !eligibility
+    ? null
+    : eligibility.reason === "ok" ? "web_subscription" : eligibility.reason;
+  if (!showUpgrade && !blocked && !store) return null;
   return (
     <View className="mb-6 overflow-hidden rounded-lg border border-border bg-card">
       {showUpgrade ? (
@@ -70,6 +78,14 @@ function StoreBillingRows(props: { planName?: string; onUpgrade: () => void }) {
           onPress={props.onUpgrade}
         />
       ) : null}
+      {blocked ? (
+        <PlanBilledElsewhereRow
+          reason={blocked}
+          planName={props.planName}
+          border={!!store}
+          onPress={() => setSheet(blocked)}
+        />
+      ) : null}
       {store ? (
         <SettingsRow
           icon="settings-outline"
@@ -78,6 +94,7 @@ function StoreBillingRows(props: { planName?: string; onUpgrade: () => void }) {
           onPress={() => { void Linking.openURL(store.manage_url); }}
         />
       ) : null}
+      <PlanDetailSheet reason={sheet} planName={props.planName} onClose={() => setSheet(null)} onContact={props.onContact} />
     </View>
   );
 }
@@ -187,7 +204,7 @@ export default function SettingsScreen() {
           <Icon name="chevron-forward" size={18} color={tokens.mutedForeground} />
         </Pressable>
 
-        {storeBillingAvailable() ? <StoreBillingRows planName={me?.plan?.name} onUpgrade={() => router.push("/upgrade")} /> : null}
+        {storeBillingAvailable() ? <StoreBillingRows planName={me?.plan?.name} onUpgrade={() => router.push("/upgrade")} onContact={() => router.push("/support-chat")} /> : null}
 
         <View className="mb-6 flex-row flex-wrap justify-between" style={{ rowGap: 8 }}>
           {SHORTCUTS.map((s) => (

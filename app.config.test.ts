@@ -216,6 +216,23 @@ describe("version", () => {
 });
 
 /**
+ * The App Store lists the languages the bundle declares. The catalogs are JS,
+ * so without CFBundleLocalizations the store shows "English" alone, whatever
+ * the app ships.
+ */
+describe("store languages", () => {
+  const config = loadConfig(undefined) as { ios?: { infoPlist?: { CFBundleLocalizations?: string[] } } };
+  const declared = config.ios?.infoPlist?.CFBundleLocalizations ?? [];
+
+  it("declares every shipped left-to-right language, and no right-to-left one", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- the generated locale list
+    const { LOCALES, RTL_LOCALES } = require("./src/i18n/locales") as { LOCALES: string[]; RTL_LOCALES: string[] };
+    const expected = LOCALES.filter((l) => !RTL_LOCALES.includes(l));
+    expect([...declared].sort()).toEqual([...expected].sort());
+  });
+});
+
+/**
  * App Review rejected 1.0.2 under guideline 5.1.1(ii): a purpose string must
  * say what the app does with the resource AND give a concrete example. Their
  * published fail cases are the bare "App needs microphone access" shape, which

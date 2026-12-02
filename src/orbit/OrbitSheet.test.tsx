@@ -278,3 +278,23 @@ describe("the Vault's line", () => {
     expect(mockRouter.push).toHaveBeenCalledWith("/vault");
   });
 });
+
+// Field report 11-30: in the dark theme "Uploading · 50%" was black on the
+// dark sheet. The row passed `color: undefined` in its style, and on the
+// phone that did not fall back to the class colour but to the platform's.
+describe("a transfer row's caption colour", () => {
+  const flat = (node: { props: { style?: unknown } }) => Object.assign({}, ...[node.props.style].flat(3).filter(Boolean));
+
+  it("sets no colour of its own while a file is uploading, so the theme's applies", () => {
+    useUploadStore.setState({ items: [up()] });
+    mount();
+    const caption = screen.getByText(/50/);
+    expect("color" in flat(caption)).toBe(false);
+  });
+
+  it("still paints a failed row's caption in the error colour", () => {
+    useUploadStore.setState({ items: [up({ status: "error", error: "Network lost" })] });
+    mount();
+    expect(flat(screen.getByText("Network lost")).color).toBeTruthy();
+  });
+});

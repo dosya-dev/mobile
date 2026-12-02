@@ -65,6 +65,19 @@ export function validateCode(code: string): Promise<CouponCheck> {
   });
 }
 
+/** The parts of /api/billing/status the Settings plan sheet shows. Unix seconds. */
+export type BillingSummary = {
+  store?: StoreStatus;
+  plan?: { id: string; name: string; storage_label?: string };
+  interval?: "month" | "year";
+  usage?: { used_label: string; limit_label: string };
+  subscription?: { has_subscription: boolean; current_period_end: number | null; cancel_at_period_end: boolean };
+};
+
+export function getBillingSummary(): Promise<BillingSummary> {
+  return apiRequest<BillingSummary>("/api/billing/status");
+}
+
 export async function getStoreStatus(): Promise<StoreStatus> {
   const res = await apiRequest<{ store?: StoreStatus }>("/api/billing/status");
   return res.store ?? null;

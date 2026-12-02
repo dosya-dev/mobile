@@ -1,6 +1,7 @@
 import type { PasskeyGetRequest } from "react-native-passkey";
 import { apiRequest } from "@/api";
 import type { PasskeyAssertionJson } from "./passkey";
+import { getDeviceSignal } from "./device-signal";
 
 export interface AuthUser {
   id: string;
@@ -158,12 +159,18 @@ export async function fetchEmailSignupOpen(signal?: AbortSignal): Promise<boolea
 }
 
 export async function mobileSignup(name: string, email: string, password: string): Promise<{ email: string }> {
+  // `device_id` feeds the API's sign-up cooldown (./device-signal.ts).
+  const deviceId = await getDeviceSignal();
   const res = await apiRequest<{ ok: true; requires_verification: true; email: string }>(
     "/api/auth/mobile/signup",
     // `terms` is required by the endpoint, which records the acceptance against
     // the new user row. The sign-up screen gates submission on its checkbox, so
     // reaching here means the box was ticked.
-    { method: "POST", body: { name, email, password, terms: true }, skipRefresh: true },
+    {
+      method: "POST",
+      body: { name, email, password, terms: true, ...(deviceId ? { device_id: deviceId } : {}) },
+      skipRefresh: true,
+    },
   );
   return { email: res.email };
 }

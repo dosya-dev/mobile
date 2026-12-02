@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import { Text } from "@/ui/Text";
 import { Icon } from "@/ui/Icon";
+import { MoreDots } from "@/ui/MoreDots";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { formatBytes, formatDate } from "./format";
 import { FileThumb } from "./FileThumb";
@@ -64,7 +65,7 @@ export const FileRow = memo(function FileRow({ file, onPress, onMore, selectable
           <FileThumb file={file} variant="list" />
         ) : (
           <View className="h-10 w-10 items-center justify-center">
-            <DownloadRing entry={download} size={40} />
+            <DownloadRing key={file.id} entry={download} size={40} />
           </View>
         )}
         <View className="flex-1">
@@ -94,7 +95,7 @@ export const FileRow = memo(function FileRow({ file, onPress, onMore, selectable
         {file.share_count > 0 ? <Icon name="link" size={16} color={tokens.mutedForeground} /> : null}
         {onMore && !selectable ? (
           <Pressable accessibilityRole="button" hitSlop={8} onPress={onMore} testID={`more-${file.id}`}>
-            <Icon name="ellipsis-horizontal" size={20} color={tokens.mutedForeground} />
+            <MoreDots size={20} color={tokens.mutedForeground} />
           </Pressable>
         ) : null}
       </Pressable>

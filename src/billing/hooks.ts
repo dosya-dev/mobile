@@ -3,7 +3,7 @@ import { ApiError } from "@/api/errors";
 import { queryClient } from "@/lib/queryClient";
 import { getMe } from "@/profile/api";
 import { ME_KEY } from "@/profile/hooks";
-import { getEligibility, getCatalogPlans, getStoreStatus, refreshStore } from "./api";
+import { getBillingSummary, getEligibility, getCatalogPlans, getStoreStatus, refreshStore } from "./api";
 import { fetchOfferings } from "./revenuecat";
 
 export const ELIGIBILITY_KEY = ["store-eligibility"] as const;
@@ -21,6 +21,13 @@ export function useCatalogPlans() {
 
 export function useStoreStatus() {
   return useQuery({ queryKey: STORE_STATUS_KEY, queryFn: getStoreStatus, staleTime: 15_000 });
+}
+
+export const BILLING_SUMMARY_KEY = ["billing-summary"] as const;
+
+/** Plan, billing period, renewal and usage for the Settings plan sheet; fetched only while `enabled`. */
+export function useBillingSummary(enabled: boolean) {
+  return useQuery({ queryKey: BILLING_SUMMARY_KEY, queryFn: getBillingSummary, enabled, staleTime: 15_000 });
 }
 
 /** The store's packages for the current offering; empty when the store could not be reached. */

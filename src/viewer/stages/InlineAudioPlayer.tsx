@@ -1,5 +1,6 @@
 import { View } from "react-native";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { VideoView } from "expo-video";
+import { useAsyncVideoPlayer } from "../useAsyncVideoPlayer";
 
 /**
  * Playback for an audio file that cannot use the real player.
@@ -18,7 +19,8 @@ export function InlineAudioPlayer(props: {
   headers?: Record<string, string>;
   onDuration?: (seconds: number) => void;
 }) {
-  const player = useVideoPlayer(props.headers ? { uri: props.uri, headers: props.headers } : props.uri);
+  // Loaded off the main thread, like the video stage: see useAsyncVideoPlayer.
+  const player = useAsyncVideoPlayer(props.headers ? { uri: props.uri, headers: props.headers } : props.uri);
 
   return (
     <View testID="inline-audio-player" className="mt-6 w-full">

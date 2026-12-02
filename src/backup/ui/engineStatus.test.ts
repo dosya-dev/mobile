@@ -41,3 +41,33 @@ describe("engineLabel", () => {
     expect(engineLabel("holding", null)).toBe("Paused");
   });
 });
+
+// Seen on a phone 11-30: stopping a run midway jumped the ring to "Protected",
+// tick and all, with six files still pending. It read as finished, or broken.
+describe("a run the user stopped with files left", () => {
+  const idle = { phase: "idle" as const, hasActiveUploads: false, blocked: false, autoBackup: true };
+  it("is Stopped, not Protected", () => {
+    expect(deriveEngineStatus({ ...idle, stoppedWithPending: true })).toBe("stopped");
+    expect(engineLabel("stopped")).toBe("Stopped");
+  });
+  it("gives way to a real block, and to a run that has started again", () => {
+    expect(deriveEngineStatus({ ...idle, blocked: true, stoppedWithPending: true })).toBe("paused");
+    expect(deriveEngineStatus({ ...idle, phase: "scanning", stoppedWithPending: true })).toBe("scanning");
+  });
+  it("is Protected again once nothing is left", () => {
+    expect(deriveEngineStatus({ ...idle, stoppedWithPending: false })).toBe("protected");
+  });
+});
+
+// "Scanning" straight after "Stopped" read as starting over from nothing.
+describe("continuing a run the user stopped", () => {
+  const scan = { phase: "scanning" as const, hasActiveUploads: false, blocked: false, autoBackup: true };
+  it("says Resuming while it checks what is left, then Backing up as usual", () => {
+    expect(deriveEngineStatus({ ...scan, resuming: true })).toBe("resuming");
+    expect(engineLabel("resuming")).toBe("Resuming…");
+    expect(deriveEngineStatus({ ...scan, phase: "uploading", hasActiveUploads: true, resuming: true })).toBe("backing-up");
+  });
+  it("an ordinary run still says Scanning", () => {
+    expect(deriveEngineStatus(scan)).toBe("scanning");
+  });
+});

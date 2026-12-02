@@ -110,6 +110,77 @@ describe("mobile support chat store", () => {
     expect(useSupportChat.getState().chatOpen).toBe(false);
   });
 
+  const ready = (over: Partial<Extract<ServerFrame, { type: "ready" }>> = {}): ServerFrame => ({
+    v: 1, type: "ready", chat_id: "chat1", conversation: conv("c1"), messages: [], staff_online: true, persona_online: false, unread: 0, ...over,
+  } as ServerFrame);
+
+  it("an end on screen is \"just ended\"; Start then only clears the screen and the next conversation resets the thread", () => {
+    useSupportChat.getState().showChat(true);
+    fake!.frame(ready({ messages: [staffMsg("m1")] }));
+    fake!.frame({ v: 1, type: "conversation", conversation: conv("c1", { status: "ended", ended_by: "user", ended_at: 5 }) });
+    expect(useSupportChat.getState().messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(useSupportChat.getState().justEnded).toBe(true);
+    const before = fake!.sent.length;
+    useSupportChat.getState().startConversation();
+    expect(fake!.sent).toHaveLength(before); // no start frame: the conversation opens with the first message
+    expect(useSupportChat.getState().justEnded).toBe(false);
+    fake!.frame({ v: 1, type: "conversation", conversation: conv("c2") });
+    expect(useSupportChat.getState().conversation?.id).toBe("c2");
+    expect(useSupportChat.getState().messages).toEqual([]);
+  });
+
+  it("startConversation on an open conversation still sends start", () => {
+    useSupportChat.getState().showChat(true);
+    fake!.frame(ready());
+    useSupportChat.getState().startConversation();
+    expect(fake!.sent.at(-1)).toEqual({ v: 1, type: "start" });
+  });
+
+  it("an ended conversation from ready is not \"just ended\"; one that ends on screen is, until the screen goes", () => {
+    useSupportChat.getState().showChat(true);
+    fake!.frame(ready({ conversation: conv("c1", { status: "ended", ended_at: 5 }) }));
+    expect(useSupportChat.getState().justEnded).toBe(false);
+    fake!.frame(ready({ conversation: conv("c2") }));
+    fake!.frame({ v: 1, type: "conversation", conversation: conv("c2", { status: "ended", ended_at: 6 }) });
+    expect(useSupportChat.getState().justEnded).toBe(true);
+    useSupportChat.getState().skipRating();
+    expect(useSupportChat.getState().ratingSkipped).toBe(true);
+    useSupportChat.getState().showChat(false);
+    expect(useSupportChat.getState()).toMatchObject({ justEnded: false, ratingSkipped: false, queued: null });
+  });
+
+  it("a conversation that ends off screen is not \"just ended\"", async () => {
+    (rest.fetchChatSummary as jest.Mock)
+      .mockResolvedValueOnce({ available: true, chat: null, conversation: conv("c1"), persona_online: false, staff_online: false, unread: 0 })
+      .mockResolvedValueOnce({ available: true, chat: null, conversation: conv("c1", { status: "ended", ended_at: 6 }), persona_online: false, staff_online: false, unread: 0 });
+    await useSupportChat.getState().refreshSummary();
+    await useSupportChat.getState().refreshSummary();
+    expect(useSupportChat.getState().conversation?.status).toBe("ended");
+    expect(useSupportChat.getState().justEnded).toBe(false);
+  });
+
+  it("sending after an end starts a conversation first, then sends the message on it", async () => {
+    useSupportChat.getState().showChat(true);
+    fake!.frame(ready({ conversation: conv("c1", { status: "ended", ended_at: 5 }) }));
+    await useSupportChat.getState().send("new question", []);
+    expect(fake!.sent.at(-1)).toEqual({ v: 1, type: "start" });
+    expect(fake!.messages).toEqual([]);
+    await useSupportChat.getState().send("twice", []);
+    expect(fake!.sent.filter((f) => f.type === "start")).toHaveLength(1);
+    fake!.frame({ v: 1, type: "conversation", conversation: conv("c2", { status: "waiting" }) });
+    expect(useSupportChat.getState().queued).toBeNull();
+    expect(fake!.messages.map((m) => m.body)).toEqual(["new question"]);
+  });
+
+  it("a refused start hands the queued message back to the composer", async () => {
+    useSupportChat.getState().showChat(true);
+    fake!.frame(ready({ conversation: conv("c1", { status: "ended", ended_at: 5 }) }));
+    await useSupportChat.getState().send("new question", []);
+    fake!.frame({ v: 1, type: "error", code: "too_many_conversations", message: "x" });
+    expect(useSupportChat.getState()).toMatchObject({ queued: null, lastFailedDraft: "new question", lastError: "too_many_conversations" });
+    expect(fake!.messages).toEqual([]);
+  });
+
   it("restErrorCode reads the chat code from the mobile ApiError", () => {
     expect(restErrorCode(new ApiError("conversation_empty", 409))).toBe("conversation_empty");
     expect(restErrorCode(new ApiError("Something else", 409))).toBeNull();

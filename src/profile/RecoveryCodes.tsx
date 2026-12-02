@@ -39,7 +39,7 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
             testID="copy-codes"
             onPress={async () => {
               await Clipboard.setStringAsync(asText);
-              toast(t("security.status.recoveryCodesCopied"));
+              toast(t("security.status.recoveryCodesCopied"), "copied");
             }}
           />
         </View>

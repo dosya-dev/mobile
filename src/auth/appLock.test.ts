@@ -6,13 +6,30 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("expo-local-authentication", () => ({}));
 
+import { createHash } from "node:crypto";
+import * as sodium from "react-native-libsodium";
 import {
-  clearAppLock, getFailedTries, getLockAfter, hasPin, isValidPin, onAppLockChange, resetFailedTries,
-  setBiometricUnlock, setLockAfter, setPin, verifyPin, DEFAULT_LOCK_AFTER, MAX_PIN_TRIES,
+  clearAppLock, constantTimeEqual, getFailedTries, getLockAfter, hasPin, isValidPin, onAppLockChange, parsePinRecord,
+  resetFailedTries, setBiometricUnlock, setLockAfter, setPin, verifyPin, DEFAULT_LOCK_AFTER, MAX_PIN_TRIES, PIN_KDF,
 } from "./appLock";
 import { getBiometricEnabled } from "./biometric";
 
-beforeEach(() => mockMem.clear());
+// Under jest Argon2id runs in WASM (libsodium-wrappers-sumo), about 0.6 s at the
+// real 64 MiB tier, and some tests below hash ten times. Run cheap parameters by
+// default; the "real parameters" test restores them.
+const REAL_KDF = { ...PIN_KDF };
+const CHEAP_KDF = { opslimit: 1, memlimit: 1024 * 1024 };
+
+/** The record the app wrote before Argon2id: `<salt hex>:<sha256(salt:pin) hex>`. */
+function legacyRecord(pin: string, salt = "0123456789abcdef0123456789abcdef"): string {
+  return `${salt}:${createHash("sha256").update(`${salt}:${pin}`).digest("hex")}`;
+}
+
+beforeEach(() => {
+  mockMem.clear();
+  Object.assign(PIN_KDF, CHEAP_KDF);
+});
+afterAll(() => Object.assign(PIN_KDF, REAL_KDF));
 
 describe("appLock", () => {
   it("accepts only six digits", () => {
@@ -27,7 +44,102 @@ describe("appLock", () => {
     expect(await hasPin()).toBe(true);
     const stored = mockMem.get("dosya.applock.pin")!;
     expect(stored).not.toContain("482913");
-    expect(stored).toMatch(/^[0-9a-f]{32}:[0-9a-f]{64}$/);
+    expect(stored).toMatch(/^v2\$argon2id\$1\$1048576\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+  });
+
+  it("salts every PIN, so the same PIN never stores the same record", async () => {
+    await setPin("482913");
+    const a = mockMem.get("dosya.applock.pin");
+    await setPin("482913");
+    expect(mockMem.get("dosya.applock.pin")).not.toBe(a);
+  });
+
+  it("hashes with libsodium's interactive Argon2id tier by default and verifies at it", async () => {
+    expect(REAL_KDF).toEqual({ opslimit: 2, memlimit: 64 * 1024 * 1024 });
+    await sodium.ready;
+    expect(REAL_KDF).toEqual({ opslimit: sodium.crypto_pwhash_OPSLIMIT_INTERACTIVE, memlimit: sodium.crypto_pwhash_MEMLIMIT_INTERACTIVE });
+    Object.assign(PIN_KDF, REAL_KDF);
+    await setPin("482913");
+    expect(mockMem.get("dosya.applock.pin")).toMatch(/^v2\$argon2id\$2\$67108864\$/);
+    expect(await verifyPin("482913")).toEqual({ ok: true });
+    expect(await verifyPin("482914")).toEqual({ ok: false, triesLeft: MAX_PIN_TRIES - 1 });
+  });
+
+  it("stores the Argon2id output of the PIN under the stored salt and parameters", async () => {
+    await setPin("482913");
+    const [, , ops, mem, salt, hash] = mockMem.get("dosya.applock.pin")!.split("$");
+    await sodium.ready;
+    const fromHex = (h: string) => new Uint8Array(h.match(/../g)!.map((x) => parseInt(x, 16)));
+    const expected = sodium.crypto_pwhash(32, new TextEncoder().encode("482913"), fromHex(salt), Number(ops), Number(mem), sodium.crypto_pwhash_ALG_ARGON2ID13);
+    expect(Buffer.from(expected).toString("hex")).toBe(hash);
+  });
+
+  it("still opens with a PIN set before Argon2id and upgrades its record on that unlock", async () => {
+    mockMem.set("dosya.applock.pin", legacyRecord("482913"));
+    expect(await verifyPin("482913")).toEqual({ ok: true });
+    const upgraded = mockMem.get("dosya.applock.pin")!;
+    expect(upgraded).toMatch(/^v2\$argon2id\$/);
+    expect(upgraded).not.toContain(legacyRecord("482913"));
+    // The upgraded record works and the old one is gone for good.
+    expect(await verifyPin("482913")).toEqual({ ok: true });
+    expect(await verifyPin("000000")).toEqual({ ok: false, triesLeft: MAX_PIN_TRIES - 1 });
+  });
+
+  it("a wrong PIN against a legacy record counts a try and leaves the record alone", async () => {
+    const legacy = legacyRecord("482913");
+    mockMem.set("dosya.applock.pin", legacy);
+    expect(await verifyPin("000000")).toEqual({ ok: false, triesLeft: MAX_PIN_TRIES - 1 });
+    expect(mockMem.get("dosya.applock.pin")).toBe(legacy);
+  });
+
+  it("the try limit holds for legacy records too", async () => {
+    mockMem.set("dosya.applock.pin", legacyRecord("482913"));
+    mockMem.set("dosya.applock.fails", String(MAX_PIN_TRIES));
+    expect(await verifyPin("482913")).toEqual({ ok: false, triesLeft: 0 });
+    expect(mockMem.get("dosya.applock.pin")).toBe(legacyRecord("482913"));
+  });
+
+  it("re-hashes a v2 record made with older parameters on the next unlock", async () => {
+    await setPin("482913");
+    Object.assign(PIN_KDF, { opslimit: 2, memlimit: 2 * 1024 * 1024 });
+    expect(await verifyPin("482913")).toEqual({ ok: true });
+    expect(mockMem.get("dosya.applock.pin")).toMatch(/^v2\$argon2id\$2\$2097152\$/);
+  });
+
+  it("an unknown or corrupt record never unlocks and still counts the try", async () => {
+    const records = [
+      "v3$scrypt$1$1048576$0123456789abcdef0123456789abcdef$" + "0".repeat(64),
+      "v2$argon2i$1$1048576$0123456789abcdef0123456789abcdef$" + "0".repeat(64),
+      "garbage",
+      "",
+      // In-range shape but parameters a tampered record could use to OOM the app.
+      "v2$argon2id$2$4294967295$0123456789abcdef0123456789abcdef$" + "0".repeat(64),
+      "v2$argon2id$0$1048576$0123456789abcdef0123456789abcdef$" + "0".repeat(64),
+      // A legacy record with the hash cut short must not match a prefix.
+      legacyRecord("482913").slice(0, 60),
+    ];
+    for (const r of records) {
+      mockMem.clear();
+      mockMem.set("dosya.applock.pin", r);
+      const res = await verifyPin("482913");
+      expect(res.ok).toBe(false);
+      if (r !== "") expect(await getFailedTries()).toBe(1);
+      expect(mockMem.get("dosya.applock.pin")).toBe(r);
+    }
+  });
+
+  it("parses both record versions and rejects the rest", () => {
+    expect(parsePinRecord(legacyRecord("482913"))?.kind).toBe("legacy-sha256");
+    expect(parsePinRecord("v2$argon2id$2$67108864$" + "a".repeat(32) + "$" + "b".repeat(64))).toMatchObject({ kind: "argon2id", opslimit: 2, memlimit: 67108864 });
+    expect(parsePinRecord("v2$argon2id$2$67108864$" + "a".repeat(32) + "$" + "b".repeat(63))).toBeNull();
+    expect(parsePinRecord("v2$argon2id$2$67108864$" + "A".repeat(32) + "$" + "b".repeat(64))).toBeNull();
+  });
+
+  it("compares hashes byte for byte, including length", () => {
+    expect(constantTimeEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 3]))).toBe(true);
+    expect(constantTimeEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4]))).toBe(false);
+    expect(constantTimeEqual(new Uint8Array([9, 2, 3]), new Uint8Array([1, 2, 3]))).toBe(false);
+    expect(constantTimeEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2, 3]))).toBe(false);
   });
 
   it("verifies the right PIN and rejects a wrong one", async () => {

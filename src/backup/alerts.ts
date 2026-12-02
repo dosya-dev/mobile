@@ -7,6 +7,7 @@ import { useBackupSettings } from "./settings";
 import { useUploadStore } from "@/upload/store";
 import { onLocaleChange, t } from "@/lib/i18n";
 import { reportPause } from "./alertReport";
+import { noteBackupSuccess } from "@/lib/reviewPrompt";
 
 /**
  * Local notifications for backup problems, so failures aren't silent - the
@@ -95,20 +96,27 @@ export function startBackupAlerts(): void {
     }),
   );
 
-  // 2. Run drained with failures - once, and only when the user isn't looking
-  // at the app (the dashboard's red rows already cover the foreground case).
+  // 2. Run drained. With failures: one alert, and only when the user isn't
+  // looking at the app (the dashboard's red rows already cover the foreground
+  // case). Clean, in the foreground: a candidate moment for the rating sheet.
   let lastPhase = useBackupRun.getState().phase;
   unsubs.push(
     useBackupRun.subscribe((s) => {
-      if (s.phase === "idle" && lastPhase !== "idle" && AppState.currentState !== "active") {
-        const failed = useUploadStore
-          .getState()
-          .items.filter((i) => i.id.startsWith("bk_") && i.status === "error").length;
-        if (failed > 0 && !useUploadBlock.getState().reason) {
-          void notify(
-            t("backup.status.backupFinishedWithProblems"),
-            t("backup.error.failedPluralOneItemOtherItemsFailedToBackUpOpenDosyaDevTo", { failed }),
-          );
+      if (s.phase === "idle" && lastPhase !== "idle") {
+        const upload = useUploadStore.getState();
+        const failed = upload.items.filter((i) => i.id.startsWith("bk_") && i.status === "error").length;
+        const blocked = !!useUploadBlock.getState().reason;
+        if (AppState.currentState !== "active") {
+          if (failed > 0 && !blocked) {
+            void notify(
+              t("backup.status.backupFinishedWithProblems"),
+              t("backup.error.failedPluralOneItemOtherItemsFailedToBackUpOpenDosyaDevTo", { failed }),
+            );
+          }
+        } else if (failed === 0 && !blocked && upload.settledBk.count > 0) {
+          // The run ended in front of the user, uploaded something and nothing
+          // failed: the one moment the rating sheet is welcome.
+          void noteBackupSuccess();
         }
       }
       lastPhase = s.phase;

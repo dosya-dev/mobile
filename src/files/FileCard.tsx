@@ -33,7 +33,7 @@ export const FileCard = memo(function FileCard({ file, onPress, onMore, live, se
   /** Grid position, for the check circles' entrance wave. */
   row?: number; col?: number;
 }) {
-  const scaleStyle = useSelectedScale(!!selected);
+  const scaleStyle = useSelectedScale(!!selected, undefined, file.id);
   const body = (
     <View testID={drag ? `drag-file-${file.id}` : undefined} collapsable={false} className="flex-1">
       <Pressable

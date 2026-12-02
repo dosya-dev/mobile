@@ -70,6 +70,55 @@ public class DosyaMediaExtrasModule: Module {
       return check.isExcludedFromBackup ?? false
     }
 
+    /// Copies `length` bytes from `position` of a file into `targetPath`, file
+    /// to file. A large upload is sent in parts, and each part used to cross
+    /// into JavaScript as a base64 string and back, several times its size in
+    /// memory while it passed. Resolves false, with nothing left at the
+    /// target, when the source is not a file or ends before the range does;
+    /// JS then stages the part the old way.
+    AsyncFunction("copyRange") { (sourceUri: String, position: Double, length: Double, targetPath: String) -> Bool in
+      guard position >= 0, length >= 0 else { return false }
+      let source: URL
+      if sourceUri.hasPrefix("file://"), let url = URL(string: sourceUri) {
+        source = url
+      } else if sourceUri.hasPrefix("/") {
+        source = URL(fileURLWithPath: sourceUri)
+      } else {
+        return false
+      }
+      let fm = FileManager.default
+      try? fm.removeItem(atPath: targetPath)
+      guard fm.createFile(atPath: targetPath, contents: nil),
+            let input = try? FileHandle(forReadingFrom: source),
+            let output = FileHandle(forWritingAtPath: targetPath) else {
+        try? fm.removeItem(atPath: targetPath)
+        return false
+      }
+      var remaining = Int(length)
+      do {
+        try input.seek(toOffset: UInt64(position))
+        while remaining > 0 {
+          // The pool gives each buffer back before the next is read.
+          let read: Int = try autoreleasepool {
+            guard let data = try input.read(upToCount: min(remaining, 1 << 20)), !data.isEmpty else { return 0 }
+            try output.write(contentsOf: data)
+            return data.count
+          }
+          if read == 0 { break }
+          remaining -= read
+        }
+      } catch {
+        remaining = -1
+      }
+      try? input.close()
+      try? output.close()
+      if remaining != 0 {
+        try? fm.removeItem(atPath: targetPath)
+        return false
+      }
+      return true
+    }
+
     /// Opens the system AirPlay picker, the same list Control Center shows.
     ///
     /// iOS has no API that presents it from code: the picker only opens from a

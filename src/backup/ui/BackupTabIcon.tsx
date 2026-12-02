@@ -16,7 +16,10 @@ export function BackupTabIcon({ color, size }: { color: string; size: number }) 
   const hasActive = useUploadStore((s) =>
     s.items.some((i) => i.id.startsWith("bk_") && (i.status === "uploading" || i.status === "queued")),
   );
-  const active = phase !== "idle" || hasActive;
+  // Not while it is only checking for new files: a check starts on its own
+  // many times a day and mostly finds nothing, and a dot that came and went
+  // with each one read as backup starting and stopping.
+  const active = phase === "uploading" || hasActive;
   return (
     <View testID="backup-tab-icon">
       <Icon name="cloud-upload" color={active ? tokens.primary : color} size={size} />

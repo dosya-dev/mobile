@@ -12,8 +12,9 @@ import { localDigits } from "@/lib/format-locale";
 
 export default function VersionsScreen() {
   const t = useT();
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const q = useQuery({ queryKey: ["versions", id], queryFn: () => getVersions(id) });
+  // `ut`: the unlock token the file screen holds for a full_lock file.
+  const { id, ut } = useLocalSearchParams<{ id: string; ut?: string }>();
+  const q = useQuery({ queryKey: ["versions", id, ut ?? null], queryFn: () => getVersions(id, ut) });
   const mut = useFileMutations();
   return (
     <View className="flex-1 bg-background">

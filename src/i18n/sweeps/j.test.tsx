@@ -192,6 +192,8 @@ describe("security", () => {
 
     jest.spyOn(api, "setupTotp").mockResolvedValue({ secret: "ABC123", uri: "otpauth://totp/x" });
     fireEvent.press(screen.getByTestId("tfa-totp"));
+    fireEvent.changeText(screen.getByTestId("prompt-input"), "pw");
+    fireEvent.press(screen.getByTestId("submit"));
     await waitFor(() => expect(screen.getByTestId("totp-qr")).toBeTruthy());
     expect(r.leftover({ allow: MOCK_DATA })).toEqual([]);
     fireEvent.press(screen.getByTestId("totp-secret"));
@@ -338,6 +340,8 @@ describe("delete account", () => {
     mockUseMe.mockReturnValue({ data: { ...ME, has_password: true } });
     const r = await renderInLocale(withQuery(<DeleteAccountScreen />), "tr");
     fireEvent.press(await screen.findByTestId("continue"));
+    // The leaving-reason step is English-only until its translation batch (translate:false), so it is skipped here.
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     await screen.findByTestId("password-state");
     expect(r.leftover({ allow: MOCK_DATA })).toEqual([]);
     r.unmount();
@@ -345,6 +349,8 @@ describe("delete account", () => {
     mockUseMe.mockReturnValue({ data: { ...ME, has_password: false } });
     const r2 = await renderInLocale(withQuery(<DeleteAccountScreen />), "tr");
     fireEvent.press(await screen.findByTestId("continue"));
+    // The leaving-reason step is English-only until its translation batch (translate:false), so it is skipped here.
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     await screen.findByTestId("code-state");
     expect(screen.getByTestId("resend-countdown")).toBeTruthy();
     expect(r2.leftover({ allow: MOCK_DATA })).toEqual([]);
@@ -354,6 +360,8 @@ describe("delete account", () => {
     mockUseMe.mockReturnValue({ data: { ...ME, has_password: true } });
     const r = await renderInLocale(withQuery(<DeleteAccountScreen />), "tr");
     fireEvent.press(await screen.findByTestId("continue"));
+    // The leaving-reason step is English-only until its translation batch (translate:false), so it is skipped here.
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     fireEvent.changeText(await screen.findByTestId("password"), "pw");
     fireEvent.press(screen.getByTestId("confirm-delete"));
     await screen.findByTestId("done-state");

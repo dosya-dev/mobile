@@ -15,8 +15,16 @@ describe("BackupTabIcon", () => {
     expect(screen.queryByTestId("backup-tab-active-dot")).toBeNull();
   });
 
-  it("shows the activity dot while scanning", () => {
+  // A check for new files starts on its own many times a day and mostly
+  // finds nothing. A dot for each one read as backup starting and stopping.
+  it("shows no dot while it is only checking for new files", () => {
     useBackupRun.setState({ phase: "scanning", workspaceName: "W", startedAt: 1 });
+    render(<BackupTabIcon color="#888888" size={24} />);
+    expect(screen.queryByTestId("backup-tab-active-dot")).toBeNull();
+  });
+
+  it("shows the dot once the run is uploading", () => {
+    useBackupRun.setState({ phase: "uploading", workspaceName: "W", startedAt: 1 });
     render(<BackupTabIcon color="#888888" size={24} />);
     expect(screen.getByTestId("backup-tab-active-dot")).toBeTruthy();
   });

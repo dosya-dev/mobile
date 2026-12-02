@@ -57,6 +57,16 @@ describe("SwipeRow", () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
+  // A list mounts one of these per row; the buttons behind it are a dozen
+  // views that almost no row ever shows, so they wait for the first touch.
+  it("has no buttons behind the row until the row is touched", () => {
+    renderRow();
+    expect(screen.queryByTestId("swipe-select-r1")).toBeNull();
+    expect(screen.queryByTestId("swipe-delete-r1")).toBeNull();
+    swipe("r1", 60);
+    expect(screen.getByTestId("swipe-select-r1")).toBeTruthy();
+  });
+
   it("a tiny swipe does nothing and reveals nothing", () => {
     const { onSelect, onDelete } = renderRow();
     swipe("r1", 20);

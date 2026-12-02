@@ -55,6 +55,19 @@ export function isSentryEnabled(env: SentryEnv = process.env, dev: boolean = __D
   return env["EXPO_PUBLIC_SENTRY_DEV"] === "1";
 }
 
+/**
+ * The environment an event is filed under. A release build is "production"
+ * unless EXPO_PUBLIC_SENTRY_ENV names another one: a build made on a desk to
+ * measure something (`EXPO_PUBLIC_SENTRY_ENV=local ./gradlew assembleRelease`)
+ * otherwise counts its sessions and crashes as real users'. One such phone
+ * had put 114 sessions into the production figures by 11-28.
+ */
+export function resolveEnvironment(env: SentryEnv = process.env, dev: boolean = __DEV__): string {
+  if (dev) return "development";
+  const named = env["EXPO_PUBLIC_SENTRY_ENV"]?.trim();
+  return named ? named : "production";
+}
+
 /** The slice of a Sentry event the scrubber touches. */
 interface Scrubbable {
   user?: { id?: string | number } & Record<string, unknown>;
@@ -124,16 +137,26 @@ export function scrubBreadcrumb<B extends BreadcrumbLike>(breadcrumb: B): B | nu
   return breadcrumb;
 }
 
-/** One instance, shared between init and the container registration. */
+/**
+ * One instance, shared between init and the container registration.
+ *
+ * Time-to-initial-display stays off. On Android the SDK's first-draw listener
+ * kept every screen that was ever pushed: the fragment and its whole view
+ * tree stayed in memory after the screen was closed (sentry-java issue 6357).
+ * Measured on a Galaxy A06, 11-28: ten open-and-close cycles of one screen
+ * left 740 views and about 25 MB behind with it on, 70 views with it off,
+ * and a session of browsing went from 400 MB to 550 MB. The cost of turning
+ * it off is the per-screen "time to initial display" figure in Sentry.
+ */
 export const navigationIntegration = Sentry.reactNavigationIntegration({
-  enableTimeToInitialDisplay: true,
+  enableTimeToInitialDisplay: false,
 });
 
 export function buildSentryOptions(env: SentryEnv = process.env, dev: boolean = __DEV__): Sentry.ReactNativeOptions {
   return {
     dsn: resolveDsn(env) ?? "",
     enabled: isSentryEnabled(env, dev),
-    environment: dev ? "development" : "production",
+    environment: resolveEnvironment(env, dev),
     sendDefaultPii: false,
     tracesSampleRate: TRACES_SAMPLE_RATE,
     integrations: [navigationIntegration],

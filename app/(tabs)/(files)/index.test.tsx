@@ -12,8 +12,10 @@ jest.mock("@/account/DeletionBanner", () => {
   const { Text } = require("react-native");
   return { DeletionBanner: () => <Text testID="deletion-banner">banner</Text> };
 });
+jest.mock("@/feedback/SurveySheet", () => ({ SurveySheet: () => null }));
 jest.mock("@/files/hooks", () => ({ useWorkspaces: () => ({ data: [] }) }));
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
 jest.mock("@/files/FileBrowser", () => {
   const { Text } = require("react-native");
   return {

@@ -7,6 +7,9 @@ jest.mock("expo-file-system/legacy", () => ({
   deleteAsync: jest.fn(async () => {}),
   uploadAsync: jest.fn(async () => ({ status: 201, body: "{}" })),
 }));
+// The native range copy. False by default: a binary from before it existed.
+const mockCopyRange = jest.fn(async (..._a: unknown[]) => false);
+jest.mock("../../modules/dosya-media-extras", () => ({ copyRange: (...a: unknown[]) => mockCopyRange(...a) }));
 jest.mock("@/api", () => ({ apiRequest: jest.fn(), API_BASE_URL: "https://api.test" }));
 jest.mock("@/auth/authStore", () => ({ getAccessToken: () => "tok" }));
 
@@ -29,6 +32,37 @@ beforeEach(() => {
   // since individual tests override them with mockResolvedValueOnce chains).
   (FileSystem.uploadAsync as jest.Mock).mockResolvedValue({ status: 201, body: "{}" });
   (FileSystem.readAsStringAsync as jest.Mock).mockResolvedValue("b64chunk");
+  mockCopyRange.mockResolvedValue(false);
+});
+
+// A part read as base64 and written back cost about 90 MB of memory per 10 MB
+// part on a Galaxy A06, enough with three uploads running to exhaust the Java
+// heap (Sentry REACT-NATIVE-D).
+describe("staging a part", () => {
+  const init = { ok: true, session_id: "upl_1", upload_url: "/api/upload/upl_1", resumable: { part_size: TEN_MB, total_parts: 3, part_upload_url: "/api/upload/upl_1/part", complete_url: "/api/upload/upl_1/complete", status_url: "/api/upload/upl_1/status" } };
+  const answer = () => (apiRequest as jest.Mock)
+    .mockResolvedValueOnce(init)
+    .mockResolvedValueOnce({ ok: true, uploaded_parts: [1, 2], total_parts: 3 })
+    .mockResolvedValueOnce({ ok: true, file: { id: "file_big" } });
+
+  it("copies the range natively and never reads it into JavaScript", async () => {
+    mockCopyRange.mockResolvedValue(true);
+    answer();
+    await uploadResumable(bigItem(), "w1", () => {});
+    expect(mockCopyRange).toHaveBeenCalledWith("file://v", 2 * TEN_MB, 5 * 1024 * 1024, "file:///cache/bk_part_bk_v1_1_3");
+    expect(FileSystem.readAsStringAsync).not.toHaveBeenCalled();
+    expect(FileSystem.writeAsStringAsync).not.toHaveBeenCalled();
+    expect((FileSystem.uploadAsync as jest.Mock).mock.calls[0][1]).toBe("file:///cache/bk_part_bk_v1_1_3");
+    expect(FileSystem.deleteAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("stages the part the old way when the native copy is not there or fails", async () => {
+    answer();
+    await uploadResumable(bigItem(), "w1", () => {});
+    expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith("file://v", { encoding: "base64", position: 2 * TEN_MB, length: 5 * 1024 * 1024 });
+    expect(FileSystem.writeAsStringAsync).toHaveBeenCalledWith("file:///cache/bk_part_bk_v1_1_3", "b64chunk", { encoding: "base64" });
+    expect(FileSystem.uploadAsync).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("planParts / remainingParts (pure)", () => {

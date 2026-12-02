@@ -262,3 +262,63 @@ describe("CoverageRing - pulse halos", () => {
     }
   });
 });
+
+// Users could not tell a check from an upload: both pulsed the same way.
+// Each face of a run now has its own look and its own motion.
+describe("CoverageRing - one look per kind of run", () => {
+  const files = [
+    { key: "a", kind: "photo" as const, uri: null },
+    { key: "b", kind: "video" as const, uri: null },
+    { key: "c", kind: "pdf" as const, uri: null },
+  ];
+  const coreStyle = () => Object.assign({}, ...[screen.getByTestId("engine-core").props.style].flat(3).filter(Boolean));
+
+  it("checking is quiet: no halos, no filled core, and the files circle the ring", () => {
+    render(<CoverageRing {...base} status="scanning" buttonState="running" startedAt={1} files={files} />);
+    expect(screen.queryAllByTestId("engine-halo")).toHaveLength(0);
+    expect(coreStyle().borderWidth).toBe(1);
+    expect(screen.getByTestId("ring-files-checking")).toBeTruthy();
+    expect(screen.queryByTestId("ring-files-uploading")).toBeNull();
+    // Still a run: the ring stops it.
+    expect(screen.getByTestId("backup-stop")).toBeTruthy();
+  });
+
+  it("backing up pulses, fills the core, and the files fly in", () => {
+    render(<CoverageRing {...base} status="backing-up" buttonState="running" startedAt={1} files={files} />);
+    expect(screen.getAllByTestId("engine-halo")).toHaveLength(2);
+    expect(coreStyle().borderWidth).toBe(0);
+    expect(screen.getByTestId("ring-files-uploading")).toBeTruthy();
+    expect(screen.queryByTestId("ring-files-checking")).toBeNull();
+  });
+
+  it("a held or cooling run stands still: no halos, files parked", () => {
+    for (const status of ["holding", "cooling"] as const) {
+      const view = render(<CoverageRing {...base} status={status} buttonState="running" startedAt={1} holdReason="waiting for Wi-Fi" files={files} />);
+      expect(view.queryAllByTestId("engine-halo")).toHaveLength(0);
+      expect(view.getByTestId("ring-files-waiting")).toBeTruthy();
+      view.unmount();
+    }
+  });
+
+  it("shows no files at all when nothing is running, or when there are none to show", () => {
+    const idle = render(<CoverageRing {...base} files={files} />);
+    expect(idle.queryByTestId("ring-files-checking")).toBeNull();
+    expect(idle.queryByTestId("ring-files-uploading")).toBeNull();
+    expect(idle.queryByTestId("ring-files-waiting")).toBeNull();
+    idle.unmount();
+    render(<CoverageRing {...base} status="backing-up" buttonState="running" startedAt={1} />);
+    expect(screen.queryByTestId("ring-files-uploading")).toBeNull();
+  });
+});
+
+describe("CoverageRing - stopped by the user with files left", () => {
+  it("says Stopped, offers to continue, and parks the files instead of showing a tick", () => {
+    const files = [{ key: "a", kind: "photo" as const, uri: null }];
+    render(<CoverageRing {...base} status="stopped" buttonState="idle" hasPending files={files} />);
+    expect(screen.getByTestId("engine-status")).toHaveTextContent("Stopped");
+    expect(screen.getByTestId("backup-now")).toBeTruthy();
+    expect(screen.getByTestId("ring-files-waiting")).toBeTruthy();
+    expect(screen.queryAllByTestId("engine-halo")).toHaveLength(0);
+    expect(screen.getByTestId("engine-caption")).toHaveTextContent(/Continue backup/);
+  });
+});

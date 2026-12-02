@@ -48,7 +48,7 @@ export function TextStage(props: {
 
   const onCopy = async () => {
     await Clipboard.setStringAsync(props.text ?? "");
-    toast(t("files.status.copiedToClipboard"));
+    toast(t("files.status.copiedToClipboard"), "copied");
   };
   const onShare = () => {
     void Share.share({ message: props.text ?? "" });

@@ -1,4 +1,5 @@
 import * as FileSystem from "expo-file-system/legacy";
+import { Directory, Paths } from "expo-file-system";
 import { Image as ExpoImage } from "expo-image";
 import { clearCachedFileBytes } from "./fileCache";
 import { sweepTransient } from "./byteStore";
@@ -25,15 +26,27 @@ import { wipeVaultCache } from "@/vault/cache";
 
 /**
  * Total bytes under the cache directory, recursing into subdirectories.
- * Resolves 0 rather than rejecting: an unreadable entry is skipped, an
- * unreadable directory is an empty one. Settings must render either way.
+ * Resolves 0 rather than rejecting: Settings must render either way.
+ *
+ * Counted by the platform in one call. It used to be counted here, one
+ * request per file: a cache of a few thousand thumbnails took about nine
+ * seconds of processor time on a Galaxy A06 every time Settings opened
+ * (measured 11-28), with frames of 150 to 200 ms while it ran. The walk below
+ * is kept only for a platform call that fails.
  */
 export async function getCacheSizeBytes(): Promise<number> {
+  try {
+    const size = new Directory(Paths.cache).size;
+    if (typeof size === "number") return size;
+  } catch {
+    /* fall through to the slow count */
+  }
   const root = FileSystem.cacheDirectory;
   if (!root) return 0;
   return sizeOfDirectory(root);
 }
 
+/** One request per entry. Skips an unreadable entry; an unreadable directory is an empty one. */
 async function sizeOfDirectory(dir: string): Promise<number> {
   let names: string[];
   try {

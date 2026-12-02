@@ -2,7 +2,7 @@ import type { BackupPhase } from "@/backup/runState";
 import { t } from "@/lib/i18n";
 import type { MessageKey } from "@/i18n/keys";
 
-export type EngineStatus = "scanning" | "backing-up" | "cooling" | "holding" | "paused" | "protected" | "ready";
+export type EngineStatus = "scanning" | "resuming" | "backing-up" | "cooling" | "holding" | "paused" | "stopped" | "protected" | "ready";
 
 export function deriveEngineStatus(i: {
   phase: BackupPhase;
@@ -13,22 +13,37 @@ export function deriveEngineStatus(i: {
   coolingDown?: boolean;
   /** Uploads held by the network/charger policy mid-run; resumes automatically. */
   holdReason?: string | null;
+  /**
+   * The user stopped a run and files are still left. Without this a stopped
+   * run fell through to "Protected", tick and all, with files still pending -
+   * which read as "finished" or as something having broken.
+   */
+  stoppedWithPending?: boolean;
+  /**
+   * This run continues one the user stopped. Its first seconds are the same
+   * check for what is left as any run's, but "Scanning" after "Stopped" read
+   * as starting over from nothing.
+   */
+  resuming?: boolean;
 }): EngineStatus {
   if (i.coolingDown && (i.phase !== "idle" || i.hasActiveUploads)) return "cooling";
   if (i.holdReason && (i.phase !== "idle" || i.hasActiveUploads)) return "holding";
-  if (i.phase === "scanning") return "scanning";
+  if (i.phase === "scanning") return i.resuming ? "resuming" : "scanning";
   if (i.hasActiveUploads) return "backing-up";
   if (i.blocked) return "paused";
+  if (i.stoppedWithPending) return "stopped";
   return i.autoBackup ? "protected" : "ready";
 }
 
 // Keys, not text: the words are produced at render, in the current language.
 const LABEL_KEYS: Record<EngineStatus, MessageKey> = {
   scanning: "backup.status.scanning",
+  resuming: "backup.status.resuming",
   cooling: "backup.status.coolingDown",
   holding: "common.status.paused",
   "backing-up": "common.status.backingUp",
   paused: "common.status.paused",
+  stopped: "backup.label.stopped",
   protected: "backup.status.protected",
   ready: "backup.status.ready",
 };

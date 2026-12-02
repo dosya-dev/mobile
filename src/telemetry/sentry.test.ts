@@ -7,10 +7,24 @@ import {
   navigationIntegration,
   reportError,
   resolveDsn,
+  resolveEnvironment,
   scrubBreadcrumb,
   scrubEvent,
   setSentryUser,
 } from "./sentry";
+
+// Read before any beforeEach clears it: the integration is built once, when the module loads.
+const navigationOptions = (Sentry.reactNavigationIntegration as jest.Mock).mock.calls[0]?.[0];
+
+// On Android the SDK's first-draw listener kept every screen ever pushed, view
+// tree and all, after it was closed (sentry-java issue 6357): ten visits to
+// one screen left 740 views behind on a Galaxy A06. Do not turn it back on
+// without measuring that again.
+describe("navigation integration", () => {
+  it("leaves time-to-initial-display off", () => {
+    expect(navigationOptions).toEqual(expect.objectContaining({ enableTimeToInitialDisplay: false }));
+  });
+});
 
 describe("resolveDsn", () => {
   it("falls back to the checked-in project DSN", () => {
@@ -26,6 +40,20 @@ describe("resolveDsn", () => {
   it("treats an empty override as 'reporting off'", () => {
     expect(resolveDsn({ EXPO_PUBLIC_SENTRY_DSN: "" })).toBeNull();
     expect(resolveDsn({ EXPO_PUBLIC_SENTRY_DSN: "   " })).toBeNull();
+  });
+});
+
+describe("resolveEnvironment", () => {
+  it("files a release build under production", () => {
+    expect(resolveEnvironment({}, false)).toBe("production");
+    expect(resolveEnvironment({ EXPO_PUBLIC_SENTRY_ENV: "  " }, false)).toBe("production");
+  });
+  it("lets a build made to measure something name its own, so it stays out of the real figures", () => {
+    expect(resolveEnvironment({ EXPO_PUBLIC_SENTRY_ENV: "local" }, false)).toBe("local");
+    expect(buildSentryOptions({ EXPO_PUBLIC_SENTRY_ENV: "local" }, false).environment).toBe("local");
+  });
+  it("keeps a dev build under development whatever is named", () => {
+    expect(resolveEnvironment({ EXPO_PUBLIC_SENTRY_ENV: "local" }, true)).toBe("development");
   });
 });
 

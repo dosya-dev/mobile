@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { PixelRatio, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import { Icon, type IconName } from "@/ui/Icon";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { fileKind } from "./format";
 import { imageCachePolicy } from "./cachePolicy";
-import { thumbCandidates } from "./thumbSource";
-import { ThumbSkeleton } from "./ThumbSkeleton";
+import { thumbCandidates, thumbPlaceholder } from "./thumbSource";
+import { mayPersistBytes } from "./cachePolicy";
 import { VideoPoster } from "./VideoPoster";
 import type { FileItem } from "./types";
 
@@ -19,6 +19,14 @@ const ICON: Record<ReturnType<typeof fileKind>, IconName> = {
   book: "book-outline",
   other: "document-outline",
 };
+
+const BOX_BASE = { overflow: "hidden", alignItems: "center", justifyContent: "center" } as const;
+/** The image tile's box per variant; the same shapes the class names below give the other kinds. */
+const BOX = StyleSheet.create({
+  photo: { ...BOX_BASE, aspectRatio: 1, width: "100%" },
+  grid: { ...BOX_BASE, aspectRatio: 1, width: "100%", borderRadius: 8 },
+  list: { ...BOX_BASE, height: 40, width: 40, borderRadius: 6 },
+});
 
 /**
  * A file's visual: the real image thumbnail for image/HEIC files (cached on disk,
@@ -36,17 +44,28 @@ export function FileThumb({ file, variant, live }: { file: FileItem; variant: "l
   // them; running off the end shows the file-type icon.
   // A photo tile is a grid tile without the rounding: the library packs tiles
   // edge to edge with 2pt gutters, the platform photo convention.
+  // Grid tiles are a third of the window wide (both grids are 3-up); in
+  // physical pixels that picks the derivative (see gridThumbSize).
+  const { width: windowWidth } = useWindowDimensions();
+  const tilePx = isGrid ? PixelRatio.getPixelSizeForLayoutSize(windowWidth / 3) : undefined;
   const candidates = useMemo(
-    () => (kind === "image" ? thumbCandidates(file, variant === "list" ? "list" : "grid") : []),
+    () => (kind === "image" ? thumbCandidates(file, variant === "list" ? "list" : "grid", tilePx) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kind, variant, file.id, file.current_version, file.mime_type, file.extension],
+    [kind, variant, tilePx, file.id, file.current_version, file.mime_type, file.extension],
+  );
+  // The camera's preview, shown at once in a grid tile while the 512 decodes
+  // server-side (see thumbPlaceholder). Only for files whose bytes may be
+  // cached: a view-only or locked file keeps its single, memory-only request.
+  const placeholder = useMemo(
+    () => (kind === "image" && variant !== "list" && mayPersistBytes(file) ? thumbPlaceholder(file, "grid", tilePx) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [kind, variant, tilePx, file.id, file.current_version, file.mime_type, file.extension, file.lock_mode],
   );
   const [attempt, setAttempt] = useState(0);
-  const [loaded, setLoaded] = useState(false);
   // A recycled row points the same component at a different file; without this
   // it would inherit the previous file's exhausted attempt count and render an
   // icon for a picture that loads perfectly well.
-  useEffect(() => { setAttempt(0); setLoaded(false); }, [file.id, file.current_version]);
+  useEffect(() => { setAttempt(0); }, [file.id, file.current_version]);
 
   const source = candidates[attempt];
   const box =
@@ -55,17 +74,26 @@ export function FileThumb({ file, variant, live }: { file: FileItem; variant: "l
 
   if (source) {
     return (
-      <View testID="file-thumb" className={box}>
+      // Plain styles, not class names, and nothing but the picture inside:
+      // this is the tile a photo grid builds a couple of hundred times while
+      // it scrolls, and scrolling there is limited by the JS thread (measured
+      // on a Galaxy A06, 11-27). The box's own tint is what shows until the
+      // picture arrives; there used to be a pulsing layer over it, plus a
+      // state change and a second render per tile to take it away again.
+      <View testID="file-thumb" style={[variant === "photo" ? BOX.photo : isGrid ? BOX.grid : BOX.list, { backgroundColor: tokens.muted }]}>
         <ExpoImage
           testID={`thumb-img-${file.id}`}
           source={{ uri: source.uri, headers: source.headers }}
           style={{ width: "100%", height: "100%" }}
           contentFit="cover"
+          // Only on the first candidate: a fallback to the original must not
+          // keep re-requesting a preview the server already said is missing.
+          placeholder={attempt === 0 && placeholder ? { uri: placeholder.uri, headers: placeholder.headers } : undefined}
+          placeholderContentFit="cover"
           transition={120}
           // A view-only or locked file renders but is never written to disk.
           cachePolicy={imageCachePolicy(file)}
           recyclingKey={source.uri}
-          onLoad={() => setLoaded(true)}
           onError={(e) => {
             const reason = e?.error ?? "unknown";
             // A cancelled request is not a broken URL. Scrolling past a row
@@ -81,7 +109,6 @@ export function FileThumb({ file, variant, live }: { file: FileItem; variant: "l
             setAttempt((n) => n + 1);
           }}
         />
-        {loaded ? null : <ThumbSkeleton />}
         {live ? (
           <View testID="live-glyph" className="absolute bottom-1 start-1 h-4 w-4 items-center justify-center rounded-full bg-black/50">
             <View className="h-2.5 w-2.5 rounded-full border border-white" />
@@ -100,7 +127,8 @@ export function FileThumb({ file, variant, live }: { file: FileItem; variant: "l
       : <Icon name={ICON.video} size={22} color={tokens.mutedForeground} />;
     return (
       <View testID="file-thumb" className={box}>
-        <VideoPoster file={file} fallback={glyph} />
+        {/* Keyed: its stage belongs to one video, and a recycling list re-points this tile at another. */}
+        <VideoPoster key={file.id} file={file} fallback={glyph} />
         {isGrid ? (
           <View testID="video-glyph" className="absolute bottom-1 start-1 rounded-full bg-black/50 p-0.5">
             <Icon name="play" size={12} color="#ffffff" />

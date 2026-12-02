@@ -91,7 +91,7 @@ export default function MySharesScreen() {
 
   const copyLink = async (link: MyShare) => {
     await Clipboard.setStringAsync(link.url || shareUrl(link.token));
-    toast(t("common.label.linkCopied"));
+    toast(t("common.label.linkCopied"), "copied");
   };
 
   const actionsFor = (link: MyShare): SheetAction[] => {

@@ -54,6 +54,13 @@ interface AuthState {
   /** Native passkey sheet, then tokens. Dismissing the sheet is not an error. */
   signInWithPasskey: () => Promise<void>;
   submit2fa: (code: string, isRecovery: boolean) => Promise<void>;
+  /**
+   * Walk away from a code prompt (two-factor or email verification). While
+   * either is pending the root layout sends every signed-out route back to its
+   * screen, so without this a mistyped email at sign-up was a dead end until
+   * the app was restarted.
+   */
+  cancelPendingStep: () => void;
   signOut: () => Promise<void>;
 }
 
@@ -330,11 +337,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     accessToken = stored.access;
     refreshToken = stored.refresh;
+    // Open on the profile saved by the last start, and check it with the
+    // server behind the screen. Waiting for /api/me before showing anything
+    // put a spinner on an empty screen for about 2.6 s of a 4.8 s cold start
+    // (Galaxy A06, measured 11-27), for an answer that is "yes, still you"
+    // on every launch but the rare one after a remote sign-out - and that
+    // one is still caught below, a moment later. No saved profile (a first
+    // start after sign-in on an older build) waits as before.
+    let opened: AuthUser | null = null;
+    try {
+      opened = await loadUser<AuthUser>();
+    } catch { /* nothing saved: wait for the server */ }
+    if (opened) set({ status: "signedIn", user: opened });
+    // The check below must not undo something done meanwhile: a sign-out, or
+    // a sign-in as someone else.
+    const stillThisSession = () => !opened || (get().status === "signedIn" && get().user?.id === opened.id);
     try {
       const user = await fetchMe(); // triggers auto-refresh if the access token expired
+      if (!stillThisSession()) return;
       await saveUser(user);
       set({ status: "signedIn", user });
     } catch (e) {
+      if (!stillThisSession()) return;
       if (isCredentialRejection(e)) {
         await dropSession();
         return;
@@ -534,6 +558,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  cancelPendingStep: () => set({ pending2fa: null, pendingVerificationEmail: null, error: null }),
   signOut: async () => {
     lastSessionDrop = { reason: "explicit-sign-out", at: Date.now() };
     // Anything that needs the session it is about to lose - today, telling

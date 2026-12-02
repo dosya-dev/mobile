@@ -43,6 +43,19 @@ it("renders the hero with name, email and member-since", () => {
   expect(screen.getByTestId("nav-report-problem")).toBeTruthy();
 });
 
+it("Send feedback sits under Report a problem and pushes /feedback", () => {
+  render(<ProfileScreen />);
+  fireEvent.press(screen.getByTestId("nav-send-feedback"));
+  expect(mockPush).toHaveBeenCalledWith("/feedback");
+});
+
+it("hides Send feedback when the account has feedback switched off", () => {
+  mockUseMe.mockReturnValue({ data: { ...ME, features: { feedback: false } }, isLoading: false, isError: false, refetch: jest.fn() });
+  render(<ProfileScreen />);
+  expect(screen.getByTestId("nav-report-problem")).toBeTruthy();
+  expect(screen.queryByTestId("nav-send-feedback")).toBeNull();
+});
+
 it("saves the name", async () => {
   const updateName = jest.spyOn(api, "updateName").mockResolvedValue("Jane X");
   render(<ProfileScreen />);

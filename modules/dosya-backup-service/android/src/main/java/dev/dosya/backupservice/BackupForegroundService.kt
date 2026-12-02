@@ -99,6 +99,25 @@ class BackupForegroundService : Service() {
     }
   }
 
+  /**
+   * Android 15+: the dataSync type's daily time budget (6 hours) is used up.
+   * The service must stop within seconds or Android kills the app with
+   * ForegroundServiceDidNotStopInTimeException (Sentry react-native 164401151,
+   * build 20, 2026-11-28, mid-backup). The engine's next start is refused by
+   * startForeground and caught above, and the hourly background task picks
+   * the backup up again.
+   */
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    Log.w(TAG, "onTimeout type=$fgsType at=${SystemClock.elapsedRealtime()} - stopping")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      stopForeground(STOP_FOREGROUND_REMOVE)
+    } else {
+      @Suppress("DEPRECATION")
+      stopForeground(true)
+    }
+    stopSelf()
+  }
+
   override fun onDestroy() {
     Log.i(TAG, "onDestroy at=${SystemClock.elapsedRealtime()}")
     super.onDestroy()

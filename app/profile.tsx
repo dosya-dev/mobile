@@ -69,6 +69,7 @@ function ProfileNav() {
   const t = useT();
   const router = useRouter();
   const family = useFamily();
+  const me = useMe().data;
   return (
     <Section title={t("profile.heading.account")}>
       <SettingsRow
@@ -126,6 +127,16 @@ function ProfileNav() {
         border
         onPress={() => router.push({ pathname: "/report-problem", params: { from: "/profile" } })}
       />
+      {me?.features?.feedback !== false && (
+        <SettingsRow
+          icon="chatbubble-ellipses-outline"
+          label={t("feedback.heading.sendFeedback")}
+          description={t("feedback.description.weReadEveryMessage")}
+          testID="nav-send-feedback"
+          border
+          onPress={() => router.push("/feedback")}
+        />
+      )}
       {/* Both app stores require deletion to be startable in the app, and about
           as findable as sign-up was. Last in the list because it is the only
           destructive row here, not because it is hidden. */}

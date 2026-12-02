@@ -13,6 +13,8 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: jest.fn(async () => {}),
 }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
+const mockSendExitReason = jest.fn();
+jest.mock("@/feedback/api", () => ({ sendExitReason: (...a: unknown[]) => mockSendExitReason(...a) }));
 jest.mock("@/profile/hooks", () => ({ useMe: jest.fn() }));
 jest.mock("@/account/deletion", () => ({
   ...jest.requireActual("@/account/deletion"),
@@ -54,6 +56,7 @@ beforeEach(() => {
   mockPreview.mockReset();
   mockRequestCode.mockClear();
   mockConfirm.mockReset();
+  mockSendExitReason.mockReset();
   mockPreview.mockResolvedValue(PREVIEW);
   mockConfirm.mockResolvedValue(SCHEDULED);
   signOut = jest.fn(async () => {});
@@ -73,6 +76,7 @@ describe("account with a password", () => {
   it("asks for the password after Continue and sends no email", async () => {
     renderScreen();
     fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     expect(await screen.findByTestId("password-state")).toBeTruthy();
     expect(mockRequestCode).not.toHaveBeenCalled();
     expect(screen.queryByTestId("code-state")).toBeNull();
@@ -81,6 +85,7 @@ describe("account with a password", () => {
   it("keeps the destructive button off until something is typed", async () => {
     renderScreen();
     fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     const btn = await screen.findByTestId("confirm-delete");
     expect(btn.props.accessibilityState?.disabled).toBe(true);
     fireEvent.changeText(screen.getByTestId("password"), "hunter2");
@@ -90,6 +95,7 @@ describe("account with a password", () => {
   it("confirms with the password, then shows the scheduled date before signing out", async () => {
     renderScreen();
     fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     fireEvent.changeText(await screen.findByTestId("password"), "hunter2");
     fireEvent.press(screen.getByTestId("confirm-delete"));
 
@@ -107,6 +113,7 @@ describe("account with a password", () => {
     mockConfirm.mockRejectedValueOnce(new ApiError("Password is incorrect", 403));
     renderScreen();
     fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     fireEvent.changeText(await screen.findByTestId("password"), "nope");
     fireEvent.press(screen.getByTestId("confirm-delete"));
     expect(await screen.findByTestId("delete-error")).toHaveTextContent(/password/i);
@@ -121,6 +128,7 @@ describe("account without a password (OAuth sign-up)", () => {
   it("still uses the emailed code, since there is no password to ask for", async () => {
     renderScreen();
     fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     expect(await screen.findByTestId("code-state")).toBeTruthy();
     expect(mockRequestCode).toHaveBeenCalledTimes(1);
   });
@@ -128,6 +136,7 @@ describe("account without a password (OAuth sign-up)", () => {
   it("confirms with the code and reaches the same visible confirmation", async () => {
     renderScreen();
     fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
     fireEvent.changeText(await screen.findByTestId("code"), "123456");
     fireEvent.press(screen.getByTestId("confirm-delete"));
     expect(await screen.findByTestId("done-state")).toBeTruthy();
@@ -157,5 +166,89 @@ describe("blocked", () => {
     const btn = await screen.findByTestId("continue");
     expect(btn.props.accessibilityState?.disabled).toBe(true);
     expect(screen.getByTestId("blockers")).toHaveTextContent(/Acme/);
+  });
+});
+
+describe("leaving reason", () => {
+  beforeEach(() => mockMe.mockReturnValue({ data: { has_password: true } }));
+
+  const confirmWithPassword = async () => {
+    fireEvent.changeText(await screen.findByTestId("password"), "hunter2");
+    fireEvent.press(screen.getByTestId("confirm-delete"));
+  };
+
+  it("is asked before the password step, and nothing is sent until the delete succeeds", async () => {
+    renderScreen();
+    fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-not_using"));
+    fireEvent.press(screen.getByTestId("exit-reason-continue"));
+    await screen.findByTestId("password-state");
+    expect(mockSendExitReason).not.toHaveBeenCalled();
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it("delete reason sent only after DELETE ok", async () => {
+    renderScreen();
+    fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-not_using"));
+    fireEvent.press(screen.getByTestId("exit-reason-continue"));
+    await confirmWithPassword();
+    await screen.findByTestId("done-state");
+    expect(mockSendExitReason).toHaveBeenCalledTimes(1);
+    expect(mockSendExitReason).toHaveBeenCalledWith({ context: "delete_account", reason: "not_using" });
+  });
+
+  it("sends nothing when the DELETE fails", async () => {
+    mockConfirm.mockRejectedValueOnce(new ApiError("Password is incorrect", 403));
+    renderScreen();
+    fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-too_expensive"));
+    fireEvent.press(screen.getByTestId("exit-reason-continue"));
+    await confirmWithPassword();
+    await screen.findByTestId("delete-error");
+    expect(mockSendExitReason).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the reason was skipped", async () => {
+    renderScreen();
+    fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
+    await confirmWithPassword();
+    await screen.findByTestId("done-state");
+    expect(mockSendExitReason).not.toHaveBeenCalled();
+  });
+
+  it("a throwing exit-reason sender does not break the delete", async () => {
+    mockSendExitReason.mockImplementation(() => { throw new Error("boom"); });
+    renderScreen();
+    fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-other"));
+    fireEvent.press(screen.getByTestId("exit-reason-continue"));
+    await confirmWithPassword();
+    expect(await screen.findByTestId("done-state")).toBeTruthy();
+  });
+
+  it("an emailed-code account is asked the reason first, then gets its code", async () => {
+    mockMe.mockReturnValue({ data: { has_password: false } });
+    renderScreen();
+    fireEvent.press(await screen.findByTestId("continue"));
+    await screen.findByTestId("exit-reason-state");
+    expect(mockRequestCode).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId("exit-reason-skip"));
+    expect(await screen.findByTestId("code-state")).toBeTruthy();
+    expect(mockRequestCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("Skip and Continue are disabled while the code is being requested", async () => {
+    mockMe.mockReturnValue({ data: { has_password: false } });
+    let release: () => void = () => {};
+    mockRequestCode.mockImplementationOnce(() => new Promise<void>((r) => { release = r; }));
+    renderScreen();
+    fireEvent.press(await screen.findByTestId("continue"));
+    fireEvent.press(await screen.findByTestId("exit-reason-skip"));
+    await waitFor(() => expect(screen.getByTestId("exit-reason-skip").props.accessibilityState?.disabled).toBe(true));
+    expect(screen.getByTestId("exit-reason-continue").props.accessibilityState?.disabled).toBe(true);
+    release();
+    await screen.findByTestId("code-state");
   });
 });

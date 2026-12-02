@@ -310,7 +310,10 @@ function TransferRow(props: {
         <Text
           className="text-[10.5px] text-muted-foreground"
           numberOfLines={1}
-          style={{ fontFamily: fonts.mono, color: props.captionColor }}
+          // The colour is set only when a row has one of its own. A `color:
+          // undefined` here did not fall back to the class: it painted the
+          // caption in the platform default, black on the dark theme.
+          style={props.captionColor ? { fontFamily: fonts.mono, color: props.captionColor } : { fontFamily: fonts.mono }}
         >
           {props.caption}
         </Text>

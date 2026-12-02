@@ -1,12 +1,9 @@
 import { Tabs } from "expo-router";
-import { Icon } from "@/ui/Icon";
 import { getFocusedRouteNameFromRoute } from "@react-navigation/native";
 import { useColorTheme } from "@/theme/useColorTheme";
-import { BackupTabIcon } from "@/backup/ui/BackupTabIcon";
-import { VaultTabIcon } from "@/vault/ui/VaultTabIcon";
 import { OrbitTabBar } from "@/orbit/OrbitTabBar";
+import { useOrbitTabs, type OrbitTab } from "@/orbit/tabs";
 import { shouldHideTabBar } from "@/viewer/tabBarVisibility";
-import { useT } from "@/lib/i18n";
 import { View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue } from "react-native-reanimated";
 import { layoutIsRtl } from "@/lib/direction";
@@ -15,7 +12,9 @@ import { FilesMenuProgressContext, SHIFT } from "@/files/menu/menuMotion";
 
 export default function TabsLayout() {
   const { tokens } = useColorTheme();
-  const t = useT();
+  // Titles and icons come from the one list RootTabBar also draws from.
+  const tabs = useOrbitTabs();
+  const tab = Object.fromEntries(tabs.map((d) => [d.name, d])) as Record<OrbitTab["name"], OrbitTab>;
   // The Files left menu sits above the whole navigator, tab bar included, and
   // the navigator moves 18 pt away from it as it opens (not with Reduce Motion).
   const menuProgress = useSharedValue(0);
@@ -52,8 +51,8 @@ export default function TabsLayout() {
             <Tabs.Screen
               name="(files)"
               options={({ route }) => ({
-                title: t("common.label.files"),
-                tabBarIcon: ({ color, size }) => <Icon name="folder" color={color} size={size} />,
+                title: tab["(files)"].title,
+                tabBarIcon: tab["(files)"].icon,
                 tabBarStyle: shouldHideTabBar(getFocusedRouteNameFromRoute(route)) ? { display: "none" } : undefined,
               })}
             />
@@ -64,15 +63,15 @@ export default function TabsLayout() {
                 the boot path. */}
             <Tabs.Screen
               name="vault"
-              options={{ title: "Vault", tabBarIcon: ({ color, size }) => <VaultTabIcon color={color} size={size} /> }}
+              options={{ title: tab.vault.title, tabBarIcon: tab.vault.icon }}
             />
             <Tabs.Screen
               name="backup"
-              options={{ title: t("common.label.backup"), tabBarIcon: ({ color, size }) => <BackupTabIcon color={color} size={size} /> }}
+              options={{ title: tab.backup.title, tabBarIcon: tab.backup.icon }}
             />
             <Tabs.Screen
               name="settings"
-              options={{ title: t("common.label.settings"), tabBarIcon: ({ color, size }) => <Icon name="settings" color={color} size={size} /> }}
+              options={{ title: tab.settings.title, tabBarIcon: tab.settings.icon }}
             />
           </Tabs>
         </Animated.View>

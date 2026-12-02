@@ -1,9 +1,11 @@
 import "../global.css";
+import { ToastHost } from "@/ui/ToastHost";
+import { watchMemoryTrim } from "@/lib/memoryTrim";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, View, ActivityIndicator } from "react-native";
 import { Stack, useNavigationContainerRef, useRouter, useSegments } from "expo-router";
 import * as Sentry from "@sentry/react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/theme/ThemeProvider";
@@ -50,6 +52,9 @@ import { ReaderHost } from "@/personas/device/ReaderHost";
 import { watchPersonasSchedule } from "@/personas/device/schedule";
 import { initSentry, navigationIntegration, setSentryUser } from "@/telemetry/sentry";
 import { startAnalytics } from "@/analytics/wiring";
+import { RootTabBar } from "@/orbit/RootTabBar";
+import { routeShowsRootTabBar } from "@/orbit/rootTabBarRoutes";
+import { useTabBarState } from "@/orbit/tabBarState";
 import { trackScreen } from "@/analytics/analytics";
 
 // Before any component renders: the SDK's global error handler and the
@@ -66,7 +71,11 @@ export function Providers({ children }: { children: ReactNode }) {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <QueryClientProvider client={queryClient}>
         <SafeAreaProvider>
-          <ThemeProvider>{children}</ThemeProvider>
+          <ThemeProvider>
+            {children}
+            {/* Last, so it draws over every screen (see src/ui/toast.ts). */}
+            <ToastHost />
+          </ThemeProvider>
         </SafeAreaProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>
@@ -83,6 +92,8 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
   const { tokens } = useColorTheme();
   const t = useT();
   const status = useAuthStore((s) => s.status);
+  const tabBarHeight = useTabBarState((s) => s.barHeight);
+  const bottomInset = useSafeAreaInsets().bottom;
   const pending2fa = useAuthStore((s) => s.pending2fa);
   const pendingVerification = useAuthStore((s) => s.pendingVerificationEmail);
   const hydrate = useAuthStore((s) => s.hydrate);
@@ -180,6 +191,8 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
   // signed-in user changes (src/personas/device/schedule.ts). On Android the
   // foreground service can only start from here, while the app is in front.
   useEffect(() => watchPersonasSchedule(), []);
+  // Decoded pictures go back to the system while the app is behind another one.
+  useEffect(() => watchMemoryTrim(), []);
 
   // Auto-backup triggers live for the whole signed-in session (see
   // startAutoBackupTriggers). Scoped to signedIn so a signed-out process never
@@ -373,15 +386,24 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
                 active THEME's colors from here - otherwise headers stay
                 system-white/black no matter which theme is selected. */}
             <Stack
-              screenOptions={{
+              screenOptions={({ route }) => ({
                 headerShown: false,
                 headerBackButtonDisplayMode: "minimal",
                 headerStyle: { backgroundColor: tokens.card },
                 headerTintColor: tokens.primary,
                 headerTitleStyle: { color: tokens.foreground, fontFamily: fonts.medium },
                 headerShadowVisible: false,
-                contentStyle: { backgroundColor: tokens.background },
-              }}
+                // Screens that keep the bottom bar (RootTabBar, drawn over this
+                // Stack below) end where it begins. Less the bottom inset: these
+                // screens pad that themselves (Screen, or a SafeAreaView with a
+                // bottom edge), and the bar's own height already includes it -
+                // padding the full height left an inset-tall empty band above
+                // the bar (measured on a Galaxy A06, 3-button navigation).
+                contentStyle: {
+                  backgroundColor: tokens.background,
+                  paddingBottom: routeShowsRootTabBar(route.name) ? Math.max(tabBarHeight - bottomInset, 0) : 0,
+                },
+              })}
             >
               {/* MUST stay first. React Navigation's StackRouter falls back to
                   `routeNames[0]` whenever it builds initial state, and expo-router
@@ -402,6 +424,7 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
               <Stack.Screen name="vault-diagnostics" options={{ headerShown: true, title: "Vault diagnostics" }} />
               <Stack.Screen name="personas-parity" options={{ headerShown: true, title: "Personas parity" }} />
               <Stack.Screen name="report-problem" options={{ headerShown: true, title: t("common.heading.reportAProblem") }} />
+              <Stack.Screen name="feedback" options={{ headerShown: true, title: t("feedback.heading.sendFeedback") }} />
               <Stack.Screen name="language" options={{ headerShown: true, title: t("appearance.label.language") }} />
               <Stack.Screen name="support-chat" options={{ headerShown: true, title: t("common.action.liveChat") }} />
               <Stack.Screen name="upgrade" options={{ headerShown: true, title: t("upgrade.heading.upgrade"), presentation: "modal" }} />
@@ -410,6 +433,9 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
                 remounts this tree after an ErrorBoundary reset, and the
                 navigator is not ready for router.push() until a tick later
                 (see PendingReportRedirect). */}
+            {/* The bottom bar for screens pushed over the tabs (Deleted,
+                Search, the Settings pages...), so the menu never leaves. */}
+            <RootTabBar />
             <PendingReportRedirect />
             {/* Same placement for the same reason: the picker for a file opened
                 from another app can only be pushed once this Stack exists. */}
@@ -452,7 +478,8 @@ function RootLayout() {
   const [reopenNotice, setReopenNotice] = useState(false);
   useEffect(() => {
     // After the provider has applied the boot language, so the notice is in it.
-    if (boot && reopenNotice) toast(translate("appearance.description.reopenToFinishLanguageChange"));
+    // A notice, not a passing confirmation: it asks for something to be done.
+    if (boot && reopenNotice) toast(translate("appearance.description.reopenToFinishLanguageChange"), "notice");
   }, [boot, reopenNotice]);
   useEffect(() => {
     let alive = true;

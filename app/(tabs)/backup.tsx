@@ -11,7 +11,7 @@ import { deriveCoverage } from "@/backup/coverage";
 import { countLibraryAssets, hasPhotoAccess, isPhotoAccessLimited } from "@/backup/scanner";
 import { requestPhotoAccess } from "@/onboarding/permissions";
 import { getBackupHistory, type BackupRunRecord } from "@/backup/history";
-import { runBackup, stopBackup, clearManualStop } from "@/backup/orchestrator";
+import { runBackup, stopBackup, clearManualStop, isManuallyStopped } from "@/backup/orchestrator";
 import { readPolicyInputs, backupHoldReason } from "@/backup/policy";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { useUploadBlock, blockReasonText } from "@/upload/uploadBlock";
@@ -28,6 +28,7 @@ import { WorkspaceHeader } from "@/files/WorkspaceHeader";
 import { useWorkspaces, useWorkspaceStorage, useRegions } from "@/files/hooks";
 import { deriveEngineStatus } from "@/backup/ui/engineStatus";
 import { CoverageRing, LIVE_COUNT_POLL_MS, type EngineButtonState } from "@/backup/ui/CoverageRing";
+import { ringFilesMode, useRingFiles } from "@/backup/ui/ringFileSource";
 import { CoverageFigures } from "@/backup/ui/CoverageFigures";
 import { StorageBar } from "@/backup/ui/StorageBar";
 import { ActivityFeed } from "@/backup/ui/ActivityFeed";
@@ -77,6 +78,8 @@ export default function BackupScreen() {
   const [lastRun, setLastRun] = useState<number | null>(null);
   const [history, setHistory] = useState<BackupRunRecord[]>([]);
   const [running, setRunning] = useState(false);
+  // True from a "Continue" press until that run is over (see engineStatus).
+  const [resuming, setResuming] = useState(false);
   const [limited, setLimited] = useState(false);
   // `null` until the first check resolves, so the photo row never flashes
   // for a user who already granted access.
@@ -189,6 +192,10 @@ export default function BackupScreen() {
   // The store and the queue count still count, for a run started elsewhere
   // (a relaunch with jobs still live has an idle phase).
   const isActive = phase !== "idle" || active.length > 0 || queuedJobs > 0;
+  // The continued run is over once nothing is active and no press is in flight.
+  useEffect(() => {
+    if (!isActive && !running) setResuming(false);
+  }, [isActive, running]);
   // Only the background transport is moving bytes right now: fall back to its
   // own throttled progress rather than the (empty) in-process stats.
   const usingBgStats = queuedJobs > 0 && active.length === 0;
@@ -280,6 +287,8 @@ export default function BackupScreen() {
     autoBackup,
     coolingDown: backupCoolingDown(thermal, musicPlaying, overrideCharging),
     holdReason,
+    stoppedWithPending: !isActive && coverage.pending > 0 && isManuallyStopped(),
+    resuming,
   });
   const networkKind = useNetworkKind(isActive);
   const [cellularConfirm, setCellularConfirm] = useState(false);
@@ -290,6 +299,10 @@ export default function BackupScreen() {
       : blockReason
         ? "paused"
         : "idle";
+
+  // The user's own files, shown circling the ring during a check and flying
+  // into it during an upload.
+  const ringFiles = useRingFiles(ringFilesMode(status, buttonState === "running"));
 
   // Why the ring's total is smaller than the phone, with the count and the
   // way to change it. Recomputed here rather than stored: two metadata reads.
@@ -363,6 +376,8 @@ export default function BackupScreen() {
   const startManualRun = async (overMobileData: boolean) => {
     if (!activeId || running) return;
     useUploadBlock.getState().setReason(null); // manual retry clears any auto-backup pause
+    // Read before the latch is cleared: this run picks up one the user stopped.
+    setResuming(isManuallyStopped() && coverage.pending > 0);
     clearManualStop(); // a manual start re-arms auto triggers after a manual stop
     setRunning(true);
     // A manual run never waits for a charger (it never has), and skips the
@@ -452,6 +467,7 @@ export default function BackupScreen() {
         <CoverageRing
           status={status}
           buttonState={buttonState}
+          files={ringFiles}
           // "Continue" only after a run has happened: a fresh install with a
           // full library has everything pending but nothing to continue.
           hasPending={coverage.pending > 0 && lastRun != null}

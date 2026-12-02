@@ -212,7 +212,7 @@ export default function RequestDetailScreen() {
             <Pressable
               testID="detail-copy"
               accessibilityRole="button"
-              onPress={() => { void Clipboard.setStringAsync(request.url); toast(t("common.label.linkCopied")); }}
+              onPress={() => { void Clipboard.setStringAsync(request.url); toast(t("common.label.linkCopied"), "copied"); }}
               className="flex-row items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5"
             >
               <Icon name="copy-outline" size={13} color={tokens.foreground} />

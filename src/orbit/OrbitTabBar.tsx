@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
@@ -7,6 +7,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { OrbitButton, ORBIT_SIZE } from "./OrbitButton";
 import { OrbitSheet } from "./OrbitSheet";
 import { useTabBarHolds } from "./tabBarHold";
+import { useTabBarState } from "./tabBarState";
 
 /**
  * The bottom of the app: a full-width bar of labelled tabs, split in two by
@@ -38,11 +39,25 @@ function withAlpha(hex: string, alpha: string): string {
   return /^#[0-9a-f]{6}$/i.test(hex) ? hex + alpha : hex;
 }
 
+/** One tab as the bar draws it; where it leads is the caller's business. */
+export interface OrbitBarItem {
+  /** The route name, used in test ids. */
+  name: string;
+  label: string;
+  focused: boolean;
+  icon: (props: { focused: boolean; color: string; size: number }) => ReactNode;
+  onPress: () => void;
+  onLongPress?: () => void;
+}
+
 export function OrbitTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
-  const { tokens } = useColorTheme();
-  const insets = useSafeAreaInsets();
-  const [sheetOpen, setSheetOpen] = useState(false);
   const held = useTabBarHolds((s) => s.holds.length > 0);
+  // Which tab is in front, for the bar shown over screens pushed outside the
+  // tabs (RootTabBar): it has no navigator state of its own to read.
+  const focusedName = state.routes[state.index].name;
+  useEffect(() => {
+    useTabBarState.setState({ activeTab: focusedName });
+  }, [focusedName]);
   if (held) return null;
 
   // The file viewer is full-bleed: tapping the stage is meant to leave nothing
@@ -54,37 +69,60 @@ export function OrbitTabBar({ state, descriptors, navigation }: BottomTabBarProp
   const flat = StyleSheet.flatten(focusedOptions?.tabBarStyle) as { display?: string } | undefined;
   if (flat?.display === "none") return null;
 
+  const items: OrbitBarItem[] = state.routes.map((route, index) => {
+    const { options } = descriptors[route.key];
+    const isFocused = state.index === index;
+    return {
+      name: route.name,
+      label: typeof options.tabBarLabel === "string" ? options.tabBarLabel : options.title ?? route.name,
+      focused: isFocused,
+      icon: (p) => options.tabBarIcon?.(p) ?? null,
+      onPress: () => {
+        const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
+        if (!isFocused && !event.defaultPrevented) {
+          navigation.navigate(route.name, route.params);
+        }
+      },
+      onLongPress: () => navigation.emit({ type: "tabLongPress", target: route.key }),
+    };
+  });
+
+  return <OrbitBarView items={items} />;
+}
+
+/**
+ * The bar itself, given its tabs. Drawn by OrbitTabBar inside the tabs
+ * navigator and by RootTabBar over the screens pushed outside it, so the two
+ * are the same pixels.
+ */
+export function OrbitBarView({ items }: { items: OrbitBarItem[] }) {
+  const { tokens } = useColorTheme();
+  const insets = useSafeAreaInsets();
+  const [sheetOpen, setSheetOpen] = useState(false);
+
   // The selected tab's indicator. `secondary` was the old one and it all but
   // vanished on `card` (#f4f4f4 on white); a tint of the foreground ink holds
   // its contrast in every theme and both schemes.
   const indicator = withAlpha(tokens.primary, "1A");
 
-  const tabs = state.routes.map((route, index) => {
-    const { options } = descriptors[route.key];
-    const isFocused = state.index === index;
-    const label = typeof options.tabBarLabel === "string" ? options.tabBarLabel : options.title ?? route.name;
+  const tabs = items.map((item) => {
+    const isFocused = item.focused;
+    const label = item.label;
     const color = isFocused ? tokens.primary : tokens.mutedForeground;
-
-    const onPress = () => {
-      const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
-      if (!isFocused && !event.defaultPrevented) {
-        navigation.navigate(route.name, route.params);
-      }
-    };
 
     return (
       <Pressable
-        key={route.key}
-        testID={`orbit-tab-${route.name}`}
+        key={item.name}
+        testID={`orbit-tab-${item.name}`}
         accessibilityRole="button"
         accessibilityState={isFocused ? { selected: true } : {}}
         accessibilityLabel={label}
-        onPress={onPress}
-        onLongPress={() => navigation.emit({ type: "tabLongPress", target: route.key })}
+        onPress={item.onPress}
+        onLongPress={item.onLongPress}
         style={{ flex: 1, alignItems: "center", gap: 4, paddingHorizontal: 2 }}
       >
         <View
-          testID={`orbit-tab-indicator-${route.name}`}
+          testID={`orbit-tab-indicator-${item.name}`}
           style={{
             width: 52,
             height: 30,
@@ -94,7 +132,7 @@ export function OrbitTabBar({ state, descriptors, navigation }: BottomTabBarProp
             backgroundColor: isFocused ? indicator : "transparent",
           }}
         >
-          {options.tabBarIcon?.({ focused: isFocused, color, size: 22 })}
+          {item.icon({ focused: isFocused, color, size: 22 })}
         </View>
         <Text
           numberOfLines={1}
@@ -127,6 +165,11 @@ export function OrbitTabBar({ state, descriptors, navigation }: BottomTabBarProp
     >
       <View
         testID="orbit-bar"
+        // Screens pushed outside the tabs pad their bottom by this (see RootTabBar).
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h > 0 && h !== useTabBarState.getState().barHeight) useTabBarState.setState({ barHeight: h });
+        }}
         style={{
           // The page's own ground, not `card`: a lighter fill read as a band
           // stacked under the screen. The hairline alone marks the edge.

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/ui/Icon";
@@ -9,6 +9,32 @@ import { fonts } from "@/theme/fonts";
 import type { StagePalette } from "./stageTheme";
 
 const FADE_MS = 180;
+
+/** Space above the buttons, the buttons themselves, and the space below. */
+const BAR_TOP = 8;
+const BAR_BUTTON = 36;
+const BAR_BOTTOM = 12;
+
+/** How much of the top of the screen the bar covers, status bar included. */
+export function useViewerChromeHeight(): number {
+  return useSafeAreaInsets().top + BAR_TOP + BAR_BUTTON + BAR_BOTTOM;
+}
+
+/**
+ * Holds a stage that has controls of its own clear of the bar.
+ *
+ * A photo or a video is meant to run under the bar; a text card is not: its
+ * own strip (wrap, copy, share) sat under the status bar and behind the back
+ * button, where a tap on Copy landed on neither.
+ */
+export function BelowChrome(props: { children: ReactNode }) {
+  const top = useViewerChromeHeight();
+  return (
+    <View testID="viewer-below-chrome" className="flex-1" style={{ paddingTop: top }}>
+      {props.children}
+    </View>
+  );
+}
 
 /**
  * The floating top chrome: back, position, overflow.
@@ -53,7 +79,7 @@ export function ViewerChrome(props: {
       accessibilityElementsHidden={!props.visible}
       importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
       className="absolute inset-x-0 top-0 z-40 flex-row items-center gap-2.5 px-3.5 pb-3"
-      style={[{ paddingTop: insets.top + 8, backgroundColor: "rgba(2,8,14,0.42)" }, style]}
+      style={[{ paddingTop: insets.top + BAR_TOP, backgroundColor: "rgba(2,8,14,0.42)" }, style]}
     >
       <Pressable
         testID="viewer-back"

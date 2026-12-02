@@ -38,6 +38,16 @@ describe("LivePhotoStage", () => {
     expect(queryByTestId("live-video")).toBeNull();
   });
 
+  // A player is a video decoder and a download; a photo that is only looked
+  // at must not pay for one.
+  it("creates no player until the photo is asked to play", () => {
+    const { useVideoPlayer } = require("expo-video") as { useVideoPlayer: jest.Mock };
+    const { getByTestId } = render(<LivePhotoStage uri="u" twinUri="v" palette={palette} />);
+    expect(useVideoPlayer).not.toHaveBeenCalled();
+    fireEvent(getByTestId("live-stage"), "longPress");
+    expect(useVideoPlayer).toHaveBeenCalled();
+  });
+
   it("badge tap plays once", () => {
     const { getByLabelText, getByTestId, queryByTestId } = render(
       <LivePhotoStage uri="u" twinUri="v" palette={palette} />,
@@ -49,6 +59,19 @@ describe("LivePhotoStage", () => {
     expect(listenerCall).toBeTruthy();
     act(() => { listenerCall![1](); });
     expect(queryByTestId("live-video")).toBeNull();
+  });
+
+  // The motion file is handed to the player after play() was first asked for.
+  it("asks to play again once the motion file is ready", () => {
+    const { getByTestId } = render(<LivePhotoStage uri="u" twinUri="v" palette={palette} />);
+    fireEvent(getByTestId("live-stage"), "longPress");
+    const ready = (mockPlayer.addListener as jest.Mock).mock.calls.find(([event]: [string]) => event === "statusChange");
+    expect(ready).toBeTruthy();
+    mockPlayer.play.mockClear();
+    act(() => { ready![1]({ status: "loading" }); });
+    expect(mockPlayer.play).not.toHaveBeenCalled();
+    act(() => { ready![1]({ status: "readyToPlay" }); });
+    expect(mockPlayer.play).toHaveBeenCalledTimes(1);
   });
 
   it("stops the video view when the twin reports playToEnd", () => {

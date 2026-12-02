@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { VideoView } from "expo-video";
+import { useAsyncVideoPlayer } from "../useAsyncVideoPlayer";
 import { useT } from "@/lib/i18n";
 import { ImageStage } from "./ImageStage";
 import type { StagePalette } from "../stageTheme";
@@ -12,6 +13,58 @@ import type { StagePalette } from "../stageTheme";
  * page costs nothing more than an image page, and the still never waits on
  * the video.
  */
+/**
+ * The motion half, mounted only once the photo has been asked to play.
+ *
+ * The player used to be created with the still: every Live Photo swiped past
+ * opened a video decoder and began buffering its motion file, played or not.
+ * That was the download, the memory and the battery of a video per photo for
+ * something most photos never use. Now there is no player until the first
+ * play, and it goes away with the page. The motion file is handed over off the
+ * main thread (useAsyncVideoPlayer); play() asked for before it arrives holds
+ * and starts when it does.
+ */
+function LiveMotion(props: { uri: string; headers?: Record<string, string>; playing: boolean; onEnded: () => void }) {
+  const player = useAsyncVideoPlayer({ uri: props.uri, headers: props.headers }, (p) => {
+    p.muted = true;
+    p.loop = false;
+  });
+
+  useEffect(() => {
+    const sub = player.addListener("playToEnd", props.onEnded);
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [player]);
+
+  useEffect(() => {
+    if (props.playing) {
+      player.currentTime = 0;
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [player, props.playing]);
+
+  // The motion file arrives after the first play() was asked for. A player
+  // with nothing loaded may drop that request, so it is asked again once the
+  // file is ready.
+  const playing = useRef(props.playing);
+  playing.current = props.playing;
+  useEffect(() => {
+    const sub = player.addListener("statusChange", (e: { status?: string }) => {
+      if (e?.status === "readyToPlay" && playing.current) player.play();
+    });
+    return () => sub.remove();
+  }, [player]);
+
+  if (!props.playing) return null;
+  return (
+    <View className="absolute inset-0" pointerEvents="none">
+      <VideoView testID="live-video" player={player} style={{ width: "100%", height: "100%" }} contentFit="contain" nativeControls={false} />
+    </View>
+  );
+}
+
 export function LivePhotoStage(props: {
   uri: string;
   headers?: Record<string, string>;
@@ -25,39 +78,23 @@ export function LivePhotoStage(props: {
 }) {
   const t = useT();
   const [playing, setPlaying] = useState(false);
-  const player = useVideoPlayer({ uri: props.twinUri, headers: props.twinHeaders }, (p) => {
-    p.muted = true;
-    p.loop = false;
-  });
+  // False until the first play: no player, no decoder, no download before then.
+  const [armed, setArmed] = useState(false);
 
-  // The player and its "playing" state belong to this twin only - a swipe to
-  // a different Live Photo remounts the stage (keyed on live_video_id in the
-  // route), but this still guards against a twinUri change without a remount.
-  // Keyed on twinUri alone, not player: useVideoPlayer memoises the handle
-  // per source, so the two move together anyway, and twinUri is the value
-  // that actually names "which twin" - the reset should not depend on player
-  // identity being included in the array to fire correctly.
+  // A page can be handed a different twin; nothing of the old one carries over.
   useEffect(() => {
-    player.pause();
     setPlaying(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setArmed(false);
   }, [props.twinUri]);
 
-  useEffect(() => {
-    const sub = player.addListener("playToEnd", () => setPlaying(false));
-    return () => sub.remove();
-  }, [player]);
-
-  const play = () => { player.currentTime = 0; setPlaying(true); player.play(); };
-  const stop = () => { player.pause(); setPlaying(false); };
+  const play = () => { setArmed(true); setPlaying(true); };
+  const stop = () => setPlaying(false);
 
   return (
     <Pressable testID="live-stage" className="flex-1" onLongPress={play} delayLongPress={400} onPressOut={stop}>
       <ImageStage {...props} />
-      {playing ? (
-        <View className="absolute inset-0" pointerEvents="none">
-          <VideoView testID="live-video" player={player} style={{ width: "100%", height: "100%" }} contentFit="contain" nativeControls={false} />
-        </View>
+      {armed ? (
+        <LiveMotion key={props.twinUri} uri={props.twinUri} headers={props.twinHeaders} playing={playing} onEnded={stop} />
       ) : null}
       <Pressable
         accessibilityRole="button"

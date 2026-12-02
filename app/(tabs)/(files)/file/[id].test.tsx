@@ -4,7 +4,7 @@ import { __setLayoutRtlForTests } from "@/lib/direction";
 
 // expo-video has no JS implementation under jest-expo; the Live Photo stage
 // mounts a VideoView the moment a still turns out to have a twin.
-const mockPlayer = { play: jest.fn(), pause: jest.fn(), currentTime: 0, muted: false, loop: false, addListener: jest.fn(() => ({ remove: jest.fn() })) };
+const mockPlayer = { play: jest.fn(), pause: jest.fn(), currentTime: 0, muted: false, loop: false, addListener: jest.fn(() => ({ remove: jest.fn() })), replaceAsync: jest.fn(async (_source: unknown) => {}) };
 jest.mock("expo-video", () => ({
   useVideoPlayer: jest.fn((_src: unknown, setup?: (p: unknown) => void) => { setup?.(mockPlayer); return mockPlayer; }),
   VideoView: (props: { testID?: string }) => { const { View } = require("react-native"); return <View testID={props.testID ?? "video-view"} />; },
@@ -949,12 +949,16 @@ describe("available offline: photos, Live Photos, sharing", () => {
       mockFile = { ...STILL };
       useViewerList.getState().setViewerList([{ ...STILL, live_video_id: "v1" }] as never, "Trip");
     });
-    const lastVideoSource = () => useVideoPlayer.mock.calls.at(-1)?.[0] as { uri: string; headers?: Record<string, string> };
+    // The motion file is handed to the player after it is made (useAsyncVideoPlayer).
+    const lastVideoSource = () => mockPlayer.replaceAsync.mock.calls.at(-1)?.[0] as { uri: string; headers?: Record<string, string> };
+    // The player exists only once the photo has been asked to play (LivePhotoStage).
+    const play = async () => fireEvent(await screen.findByTestId("live-stage"), "longPress");
 
     it("streams its motion with the bearer when the motion is not saved", async () => {
       mockOnline.value = true;
       read.savedCopy.mockImplementation(pinned(["f1"]));
       renderViewer();
+      await play();
       await waitFor(() => expect(lastVideoSource()?.uri).toContain("/api/files/v1/raw"));
       expect(lastVideoSource().headers).toEqual({ Authorization: "Bearer tok" });
     });
@@ -963,6 +967,7 @@ describe("available offline: photos, Live Photos, sharing", () => {
       mockOnline.value = false;
       read.savedCopy.mockImplementation(pinned(["f1", "v1"]));
       renderViewer();
+      await play();
       await waitFor(() => expect(lastVideoSource()?.uri).toBe(savedUri("v1")));
     });
   });

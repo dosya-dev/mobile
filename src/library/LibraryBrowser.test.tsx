@@ -1,8 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { SectionList } from "react-native";
 import { makeMutable } from "react-native-reanimated";
 import { SelectionMotionScope, type SelectionMotion } from "@/files/selection/SelectionMotion";
-import { LibraryBrowser, libraryRowKey } from "./LibraryBrowser";
+import { LibraryBrowser, libraryCellKey, libraryCells } from "./LibraryBrowser";
 import { useLibrary } from "./hooks";
 import type { LibraryPage, LibraryItem } from "./api";
 
@@ -115,6 +114,26 @@ describe("LibraryBrowser", () => {
     expect(screen.getByText("Showing 4 of 25 photos")).toBeTruthy();
     fireEvent.press(screen.getByTestId("load-more"));
     expect(q.fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  // 8,611 photos at 60 a tap was 143 taps; the list asks for the next page itself.
+  it("fetches the next page on its own when the list nears its end", () => {
+    const q = mockQuery();
+    render(<LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" />);
+    fireEvent(screen.getByTestId("library-list"), "endReached");
+    expect(q.fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask again while a page is already on its way, or when there is none", () => {
+    const busy = mockQuery({ isFetchingNextPage: true });
+    const first = render(<LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" />);
+    fireEvent(screen.getByTestId("library-list"), "endReached");
+    expect(busy.fetchNextPage).not.toHaveBeenCalled();
+    first.unmount();
+    const done = mockQuery({ hasNextPage: false });
+    render(<LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" />);
+    fireEvent(screen.getByTestId("library-list"), "endReached");
+    expect(done.fetchNextPage).not.toHaveBeenCalled();
   });
 
   it("says that's all when exhausted", () => {
@@ -324,26 +343,50 @@ describe("LibraryBrowser selection", () => {
         <LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" />
       </SelectionMotionScope>,
     );
-    const list = screen.UNSAFE_getByType(SectionList);
-    const sections = list.props.sections as { key: string }[];
+    const list = screen.getByTestId("library-list");
     act(() => {
       list.props.onViewableItemsChanged({ viewableItems: [
-        { index: null, section: sections[1], item: undefined, key: "h", isViewable: true },
-        { index: 0, section: sections[1], item: [], key: "r", isViewable: true },
+        { index: 9, item: { t: "header", key: "2024-06", title: "June 2024", count: 1, loaded: 1 }, key: "h", isViewable: true },
+        { index: 10, item: { t: "file", file: { id: "x" }, row: 1, col: 0 }, key: "r", isViewable: true },
       ], changed: [] });
     });
     expect(motion.reportVisibleRows).toHaveBeenLastCalledWith(1, 1);
   });
 });
 
-// SectionList runs the key extractor on visible section headers too, handing
-// it the section object; 1.0.9 (47) crashed on `.map` of a section.
-describe("libraryRowKey", () => {
-  it("keys a row by its files' ids", () => {
-    expect(libraryRowKey([{ id: "a" }, { id: "b" }] as never, 0)).toBe("a|b");
+describe("libraryCells", () => {
+  const f = (id: string) => ({ id }) as never;
+  const months = [
+    { key: "2024-07", label: "July 2024", count: 4, files: [f("a"), f("b"), f("c"), f("d")] },
+    { key: "2024-06", label: "June 2024", count: 9, files: [f("e")] },
+  ];
+
+  it("lays months out as a header, its files, and blanks to the end of the row", () => {
+    const { cells, headers } = libraryCells(months, 3);
+    expect(cells.map((c) => (c.t === "file" ? c.file.id : c.t))).toEqual(
+      ["header", "a", "b", "c", "d", "pad", "pad", "header", "e", "pad", "pad"],
+    );
+    expect(headers).toEqual([0, 7]);
+    expect(cells[0]).toMatchObject({ t: "header", title: "July 2024", count: 4, loaded: 4 });
+    expect(cells[7]).toMatchObject({ t: "header", count: 9, loaded: 1 });
   });
 
-  it("keys a section header without treating it as a row", () => {
-    expect(libraryRowKey({ title: "November 2026", data: [] } as never, 0)).toBe("section:November 2026");
+  it("counts rows across months and columns within a row", () => {
+    const files = libraryCells(months, 3).cells.filter((c) => c.t === "file");
+    expect(files.map((c) => (c.t === "file" ? [c.file.id, c.row, c.col] : null))).toEqual([
+      ["a", 0, 0], ["b", 0, 1], ["c", 0, 2], ["d", 1, 0], ["e", 2, 0],
+    ]);
+  });
+
+  it("adds no blanks to a full row or to a one-column list", () => {
+    expect(libraryCells([{ ...months[0], files: [f("a"), f("b"), f("c")] }], 3).cells.some((c) => c.t === "pad")).toBe(false);
+    expect(libraryCells(months, 1).cells.some((c) => c.t === "pad")).toBe(false);
+  });
+
+  it("gives every cell its own key", () => {
+    const keys = libraryCells(months, 3).cells.map(libraryCellKey);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys[0]).toBe("section:2024-07");
+    expect(keys[1]).toBe("a");
   });
 });

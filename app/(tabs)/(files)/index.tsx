@@ -5,6 +5,7 @@ import { FileBrowser } from "@/files/FileBrowser";
 import { DeletionBanner } from "@/account/DeletionBanner";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { MenuEdgeSwipe } from "@/files/menu/MenuEdgeSwipe";
+import { SurveySheet } from "@/feedback/SurveySheet";
 
 export default function FilesScreen() {
   const hydrateWorkspace = useWorkspaceStore((s) => s.hydrate);
@@ -17,6 +18,7 @@ export default function FilesScreen() {
       <MenuEdgeSwipe>
         <FileBrowser folderId={null} header={(tools) => <FilesRootHeader tools={tools} />} banner={<DeletionBanner />} />
       </MenuEdgeSwipe>
+      <SurveySheet />
     </SafeAreaView>
   );
 }

@@ -1,5 +1,7 @@
+import { Dimensions, PixelRatio } from "react-native";
 import { getAccessToken } from "@/auth/authStore";
 import { fileRawUrl, fileThumbUrl } from "@/files/fileUrl";
+import { gridThumbSize } from "@/files/thumbSource";
 import type { FileDetail } from "@/files/types";
 
 export interface ImageSource {
@@ -44,28 +46,41 @@ export function viewerImageSource(file: FileDetail, unlockToken?: string | null)
   return { uri, headers };
 }
 
+/** The derivative a 3-up grid tile on THIS screen asks for; FileThumb computes the same number. */
+function deviceGridThumbSize(): 256 | 512 {
+  return gridThumbSize(PixelRatio.getPixelSizeForLayoutSize(Dimensions.get("window").width / 3));
+}
+
 /**
- * The small derivative the LIST already downloaded, shown under the full image
- * while it loads. Because it is the same URL the list requested, it is already
- * on disk for anything scrolled past, so the photo appears instantly and
- * sharpens a moment later instead of opening on an empty stage.
+ * The small derivative already on the phone, shown under the full image while
+ * it loads, so the photo appears at once and sharpens a moment later instead
+ * of opening on an empty stage.
  *
- * Only the two formats with a cheap server-side derivative have one to show:
- * a JPEG's embedded EXIF preview at w=128, and HEIC's decoded WebP. For PNG
- * and friends the list cached the same bytes the viewer wants, so there is
- * nothing smaller and nothing to wait for.
+ * It must be the SAME URL a grid tile requested, or it is a second download
+ * instead of a cache hit. That is the grid derivative at this screen's tile
+ * size (files/thumbSource.ts, gridThumbSize): what the Images library and the
+ * files grid show, and what the viewer's own pager loads for the photo on
+ * either side before it is swiped to. It used to be a fixed 128 for JPEG and
+ * 512 for HEIC, which stopped matching once tiles began asking by tile size:
+ * every open then fetched a placeholder nobody had cached, and for a HEIC on a
+ * small phone that 512 was a full server decode racing the 1600 one.
+ *
+ * Opened from the LIST (which caches 128) this is one small request rather
+ * than a hit; the server makes these sizes at upload, so it is a short one.
+ *
+ * Formats the server does not derive (WebP, GIF) have nothing smaller to show.
  */
 export function viewerImagePlaceholder(file: FileDetail, unlockToken?: string | null): ImageSource | null {
-  const heic = isHeic(file.mime_type, file.extension);
-  const jpeg = /^image\/jpe?g$/.test((file.mime_type || "").toLowerCase())
-    || /^\.?jpe?g$/i.test(file.extension || "");
-  if (!heic && !jpeg) return null;
+  const mime = (file.mime_type || "").toLowerCase();
+  const ext = (file.extension || "").toLowerCase().replace(/^\./, "");
+  const derived = isHeic(file.mime_type, file.extension)
+    || mime === "image/jpeg" || ext === "jpg" || ext === "jpeg"
+    || mime === "image/png" || ext === "png";
+  if (!derived) return null;
 
   const token = getAccessToken();
   return {
-    // Must match the width the list asked for, or this is a second download
-    // rather than a cache hit. See files/thumbSource.ts.
-    uri: fileThumbUrl(file.id, heic ? 512 : 128, file.current_version, unlockToken ?? undefined),
+    uri: fileThumbUrl(file.id, deviceGridThumbSize(), file.current_version, unlockToken ?? undefined),
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   };
 }

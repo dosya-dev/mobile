@@ -17,7 +17,6 @@ import { PassphraseStep } from "@/vault/ui/onboarding/PassphraseStep";
 import { RecoveryKeyStep } from "@/vault/ui/onboarding/RecoveryKeyStep";
 import { VaultReady } from "@/vault/ui/onboarding/VaultReady";
 import { markIntroSeen, readIntroSeen } from "@/vault/ui/onboarding/introSeen";
-import { useTabBarHold } from "@/orbit/tabBarHold";
 import { SpaceRow } from "@/vault/ui/SpaceRow";
 import { useT } from "@/lib/i18n";
 
@@ -69,9 +68,9 @@ export default function VaultScreen() {
     setStage("passphrase");
   };
 
-  // The first-run screens are full height: the bar goes while any is up.
-  const onboarding = hasIdentity === false || !!recoveryKeyOnce || ready;
-  useTabBarHold("vault-onboarding", onboarding);
+  // The tab bar stays up through the first-run screens (it used to be held
+  // away): the walkthrough opens on a tab the user tapped, so the other tabs
+  // are the way out of it at every step.
 
   // Once per unlocked session. Discovery is a network round trip, and a screen
   // that re-ran it on every render would re-run it on every keystroke in the
@@ -149,6 +148,15 @@ export default function VaultScreen() {
         }}
         onDone={() => setReady(false)}
       />
+    );
+  }
+
+  if (hasIdentity === true && status !== "unlocked") {
+    // The lock screen brings its own heading and centres itself in the page.
+    return (
+      <Screen header={<WorkspaceHeader />}>
+        <UnlockCard />
+      </Screen>
     );
   }
 

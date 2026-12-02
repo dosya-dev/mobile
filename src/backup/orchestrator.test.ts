@@ -81,6 +81,7 @@ jest.mock("./livePhoto", () => ({
 }));
 jest.mock("./foregroundService", () => ({
   startBackupService: jest.fn(),
+  startBackupServiceSoon: jest.fn(),
   updateBackupService: jest.fn(),
   stopBackupService: jest.fn(),
 }));

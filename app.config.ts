@@ -85,6 +85,14 @@ const LOCAL_NETWORK_PURPOSE =
 const CONTACTS_PURPOSE =
   "dosya.dev needs access to your contacts to back them up to your dosya.dev storage as a single .vcf file and to restore them to this device, for example when you tap Back up contacts now or Restore from latest backup on the Contacts screen.";
 
+// CFBundleLocalizations: every language in src/i18n/locales.ts except the
+// right-to-left ones (see the note at infoPlist).
+const STORE_LOCALIZATIONS = [
+  "en", "tr", "de", "fr", "fr-CA", "es", "es-419", "it", "pl", "pt-BR", "pt-PT", "nl", "sv", "da", "nb", "fi",
+  "cs", "ro", "hu", "el", "id", "vi", "bg", "sk", "et", "zh-Hans", "zh-Hant", "sl", "th", "hr", "lv", "lt", "uk",
+  "sr", "ru", "ja", "ko",
+];
+
 const config: ExpoConfig = {
   name: "dosya.dev",
   slug: "dosya-mobile",
@@ -99,7 +107,7 @@ const config: ExpoConfig = {
   // eas.json sets appVersionSource "remote", so EAS assigns them server-side
   // per build and injects them into the native project. See the notes where
   // they would otherwise sit, under ios and android below.
-  version: "1.2.0",
+  version: "1.2.1",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",
@@ -143,6 +151,17 @@ const config: ExpoConfig = {
       "com.apple.security.application-groups": ["group.dev.dosya.app"],
     },
     infoPlist: {
+      // The languages the App Store lists for the app. The catalogs are JS
+      // (src/i18n), so the bundle has no .lproj folders and the store showed
+      // "English" only. Keep in step with LOCALES in src/i18n/locales.ts;
+      // app.config.test.ts fails when they drift.
+      //
+      // Arabic, Hebrew and Persian are left out on purpose. Declaring a
+      // right-to-left localization makes UIKit lay native views out RTL from
+      // the phone's language, while the app derives direction from the
+      // language chosen in the app (src/lib/direction.ts). Add them only
+      // together with a device pass of the RTL screens.
+      CFBundleLocalizations: STORE_LOCALIZATIONS,
       ITSAppUsesNonExemptEncryption: false,
       NSSupportsLiveActivities: true,
       // "fetch" and "processing" are what expo-background-task needs for the
@@ -288,6 +307,9 @@ const config: ExpoConfig = {
     // Auto Backup by extending that plugin's rule files.
     "./plugins/withOfflineBackupRules",
     "expo-video",
+    // The native map view (app/map.tsx). Its plugin wires the iOS pod; Android
+    // needs nothing beyond autolinking.
+    "@maplibre/maplibre-react-native",
     // Chromecast (src/cast). Google's Default Media Receiver, so no receiver
     // app of our own to host. Discovery is off at launch and runs only while
     // the "Cast to" sheet is open (CastSheet.tsx), which is also what lets iOS

@@ -44,6 +44,8 @@ export function VaultIntro(props: {
     <OnboardingFrame
       testID="vault-intro"
       onBack={index > 0 ? () => goTo(index - 1) : undefined}
+      // The first slide has nothing behind it, so its corner leaves instead.
+      onClose={props.onNotNow}
       endAction={last ? undefined : { label: t("vault.action.skip"), onPress: props.onSetUp, testID: "vault-intro-skip" }}
       footer={
         last ? (

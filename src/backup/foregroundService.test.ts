@@ -5,7 +5,10 @@ jest.mock("expo-modules-core", () => ({
 }));
 
 import { Platform } from "react-native";
-import { startBackupService, updateBackupService, stopBackupService, isBackupServiceAvailable } from "./foregroundService";
+import {
+  startBackupService, startBackupServiceSoon, flushPendingBackupService, updateBackupService, stopBackupService,
+  isBackupServiceAvailable, SERVICE_START_DELAY_MS,
+} from "./foregroundService";
 
 const setOS = (os: string) => { (Platform as unknown as { OS: string }).OS = os; };
 const originalOS = Platform.OS;
@@ -70,5 +73,55 @@ describe("backup foreground service", () => {
     expect(isBackupServiceAvailable()).toBe(true);
     setOS("ios");
     expect(isBackupServiceAvailable()).toBe(false);
+  });
+});
+
+// A run begins with a check, and a check starts on its own whenever the app
+// comes to the front. Most find nothing and end at once: raising and dropping
+// the notification for each one read as backup starting and stopping.
+describe("a check does not raise the notification unless it lasts", () => {
+  beforeEach(() => { jest.useFakeTimers(); stopBackupService(); jest.clearAllMocks(); });
+  afterEach(() => { stopBackupService(); jest.useRealTimers(); });
+
+  it("a check that ends quickly never starts the service", () => {
+    startBackupServiceSoon("Looking for new photos");
+    jest.advanceTimersByTime(SERVICE_START_DELAY_MS - 100);
+    stopBackupService();
+    jest.advanceTimersByTime(SERVICE_START_DELAY_MS);
+    expect(mockNative.start).not.toHaveBeenCalled();
+  });
+
+  it("a check that lasts gets the service, once", () => {
+    startBackupServiceSoon("Looking for new photos");
+    jest.advanceTimersByTime(SERVICE_START_DELAY_MS + 10);
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
+    expect(mockNative.start).toHaveBeenCalledWith("Looking for new photos");
+  });
+
+  it("the first progress update starts it at once, and the delayed start does not fire a second time", () => {
+    startBackupServiceSoon("Looking for new photos");
+    updateBackupService("Backing up 3 items", 0.1);
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
+    expect(mockNative.start).toHaveBeenCalledWith("Backing up 3 items");
+    jest.advanceTimersByTime(SERVICE_START_DELAY_MS * 2);
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
+    expect(mockNative.update).toHaveBeenCalledWith("Backing up 3 items", 10);
+  });
+
+  it("leaving the foreground brings a waiting start forward, and does nothing when none is waiting", () => {
+    flushPendingBackupService();
+    expect(mockNative.start).not.toHaveBeenCalled();
+    startBackupServiceSoon("Looking for new photos");
+    flushPendingBackupService();
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(SERVICE_START_DELAY_MS * 2);
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not schedule a second start while the service is already up", () => {
+    startBackupService("Backing up");
+    startBackupServiceSoon("Looking for new photos");
+    jest.advanceTimersByTime(SERVICE_START_DELAY_MS * 2);
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
   });
 });

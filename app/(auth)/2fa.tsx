@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
 import { useAuthStore } from "@/auth/authStore";
 import { fonts } from "@/theme/fonts";
@@ -17,6 +18,8 @@ export default function TwoFactorScreen() {
   const submit2fa = useAuthStore((s) => s.submit2fa);
   const pending = useAuthStore((s) => s.pending2fa);
   const error = useAuthStore((s) => s.error);
+  const cancelPendingStep = useAuthStore((s) => s.cancelPendingStep);
+  const router = useRouter();
 
   const onSubmit = async () => {
     setSubmitting(true);
@@ -57,6 +60,22 @@ export default function TwoFactorScreen() {
         onPress={() => setIsRecovery((v) => !v)}
         testID="toggle-recovery"
       />
+      <View className="mt-6 flex-row justify-center">
+        <Pressable
+          testID="back-to-login"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => {
+            // Clear the pending step first: the root layout redirects back here while it is set.
+            cancelPendingStep();
+            router.replace("/(auth)/login");
+          }}
+        >
+          <Text className="text-sm text-muted-foreground underline" style={{ fontFamily: fonts.regular }}>
+            {t("reset-password.action.backToLogIn")}
+          </Text>
+        </Pressable>
+      </View>
     </AuthCard>
   );
 }

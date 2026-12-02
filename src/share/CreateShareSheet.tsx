@@ -231,7 +231,7 @@ export function CreateShareSheet({ visible, target, onClose }: {
               title={t("common.copy")}
               variant="ghost"
               testID="copy-created"
-              onPress={async () => { await Clipboard.setStringAsync(createdUrl); toast(t("common.label.linkCopied")); }}
+              onPress={async () => { await Clipboard.setStringAsync(createdUrl); toast(t("common.label.linkCopied"), "copied"); }}
             />
           </View>
           <View className="flex-1">

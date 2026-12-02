@@ -1,5 +1,5 @@
 import { getAccessToken } from "@/auth/authStore";
-import { fileRawUrl, fileThumbUrl } from "./fileUrl";
+import { fileRawUrl, fileThumbUrl, type ThumbSize } from "./fileUrl";
 import { normalizeExt } from "./format";
 import type { FileItem } from "./types";
 
@@ -64,18 +64,51 @@ function isPng(mime: string, ext: string | null): boolean {
  *     exists for them server-side, so asking for `/thumb` would only buy a
  *     redirect that loses the auth header.
  */
+/**
+ * The derivative a grid tile asks for, from the tile's size in physical pixels.
+ *
+ * 512 used to be asked for everywhere. On a 720px-wide phone a 3-up tile is
+ * 240px, so half of every edge was thrown away - and for HEIC the choice is not
+ * just bytes: 256 is answered from the camera's own `thmb` item in a few
+ * milliseconds, while 512 is bigger than that item and makes the server decode
+ * every tile of the full 12-48MP frame (1-3 s of CPU per photo, measured 11-26).
+ * Unknown size keeps 512.
+ */
+export function gridThumbSize(tilePx?: number): 256 | 512 {
+  return tilePx !== undefined && tilePx <= 256 ? 256 : 512;
+}
+
+/**
+ * The largest original a list row or grid tile will download to stand in for a
+ * thumbnail.
+ *
+ * The original is the fallback when the server has no small derivative: WebP,
+ * GIF and the rest always, a JPEG or PNG when its thumbnail request fails. For
+ * a phone photo that is a few MB; for a 40 MB GIF or scan it is the whole file,
+ * once per tile. The image loader runs up to sixteen of these at a time and the
+ * network layer holds what has arrived but not yet been read on the Java heap,
+ * up to 16 MB a download, so a folder of large images could fill a 256 MB heap
+ * outright: the one Android crash in our reports is an OutOfMemoryError on the
+ * network thread while a folder of images was on screen. Past this size the
+ * tile shows the file's icon instead; opening the file still shows it.
+ */
+export const RAW_TILE_MAX_BYTES = 8 * 1024 * 1024;
+
 export function thumbCandidates(
-  file: Pick<FileItem, "id" | "mime_type" | "extension" | "current_version">,
+  file: Pick<FileItem, "id" | "mime_type" | "extension" | "current_version"> & { size_bytes?: number },
   variant: "list" | "grid",
+  tilePx?: number,
 ): ThumbCandidate[] {
   const token = getAccessToken();
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  // Unknown size keeps the fallback: only a file known to be large loses it.
+  const rawFits = file.size_bytes === undefined || file.size_bytes <= RAW_TILE_MAX_BYTES;
   const raw = { uri: fileRawUrl(file.id, file.current_version), headers };
 
   if (isHeic(file.mime_type, file.extension)) {
     // Grid tiles are big enough to justify the larger decoded derivative; the
     // server generates it either way, so the cost is bytes, not latency.
-    const size = variant === "grid" ? 512 : EMBEDDED_THUMB_SIZE;
+    const size = variant === "grid" ? gridThumbSize(tilePx) : EMBEDDED_THUMB_SIZE;
     return [{ uri: fileThumbUrl(file.id, size, file.current_version), headers }];
   }
 
@@ -85,8 +118,8 @@ export function thumbCandidates(
     // whole multi-megabyte original - the slowest surface in the app.
     // Grid keeps its own size: unlike the JPEG path this is a real resize, so
     // asking for a larger one costs bytes rather than losing the fast path.
-    const size = variant === "grid" ? 512 : EMBEDDED_THUMB_SIZE;
-    return [{ uri: fileThumbUrl(file.id, size, file.current_version), headers }, raw];
+    const size = variant === "grid" ? gridThumbSize(tilePx) : EMBEDDED_THUMB_SIZE;
+    return rawFits ? [{ uri: fileThumbUrl(file.id, size, file.current_version), headers }, raw] : [{ uri: fileThumbUrl(file.id, size, file.current_version), headers }];
   }
 
   if (isJpeg(file.mime_type, file.extension)) {
@@ -94,9 +127,41 @@ export function thumbCandidates(
     // A grid tile asks for a real 512 derivative instead of upscaling that
     // ~160px preview - the server decodes JPEG now, so the larger size is a
     // resize rather than a fall back to the whole original.
-    const size = variant === "grid" ? 512 : EMBEDDED_THUMB_SIZE;
-    return [{ uri: fileThumbUrl(file.id, size, file.current_version), headers }, raw];
+    const size = variant === "grid" ? gridThumbSize(tilePx) : EMBEDDED_THUMB_SIZE;
+    return rawFits ? [{ uri: fileThumbUrl(file.id, size, file.current_version), headers }, raw] : [{ uri: fileThumbUrl(file.id, size, file.current_version), headers }];
   }
 
-  return [raw];
+  return rawFits ? [raw] : [];
+}
+
+/**
+ * A quick picture to show in a grid tile while its real thumbnail loads, or
+ * null when there is no cheap one.
+ *
+ * A grid tile's 512 derivative is a full decode of the original on the server:
+ * 1.5-3 s of CPU per photo the first time it is asked for (measured 11-26), and
+ * the image loader fetches only a few at a time, so a screen of new photos
+ * queued behind each other for over 30 s of grey tiles on a Galaxy A06. The
+ * camera's own EXIF preview is a few KB and comes back without any decode, so
+ * the tile shows it straight away and the sharp copy replaces it when it lands.
+ *
+ * JPEG carries it in EXIF, HEIC as a `thmb` item. `embedded=only` makes the
+ * server answer 404 for a JPEG without one (screenshots, re-encodes) instead of
+ * decoding the original a second time just to make a placeholder.
+ */
+export function thumbPlaceholder(
+  file: Pick<FileItem, "id" | "mime_type" | "extension" | "current_version">,
+  variant: "list" | "grid",
+  tilePx?: number,
+): ThumbCandidate | null {
+  if (variant !== "grid") return null;
+  let size: ThumbSize;
+  if (isJpeg(file.mime_type, file.extension)) size = EMBEDDED_THUMB_SIZE;
+  // HEIC's preview is its `thmb` item (~320px), which answers 256. When the
+  // tile itself only needs 256 the real request is already that cheap path.
+  else if (isHeic(file.mime_type, file.extension) && gridThumbSize(tilePx) === 512) size = 256;
+  else return null;
+  const token = getAccessToken();
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  return { uri: `${fileThumbUrl(file.id, size, file.current_version)}&embedded=only`, headers };
 }

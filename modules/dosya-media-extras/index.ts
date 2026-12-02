@@ -49,3 +49,27 @@ export async function showAirPlayPicker(preferVideo: boolean): Promise<boolean> 
     return false;
   }
 }
+
+interface MediaExtrasRangeNative {
+  /** Copy `length` bytes from `position` of a file (on Android also a content URI) into `targetPath`. Absent from older binaries. */
+  copyRange?(sourceUri: string, position: number, length: number, targetPath: string): Promise<boolean>;
+}
+
+/**
+ * Copy a byte range of a file into another file without the bytes passing
+ * through JavaScript. `targetUri` is a file:// URI in the app's own storage.
+ *
+ * False when it was not done: no native module (Expo Go, jest), a binary older
+ * than the bridge, or a source that could not be read that far. The caller
+ * then stages the part the old way. Never throws.
+ */
+export async function copyRange(sourceUri: string, position: number, length: number, targetUri: string): Promise<boolean> {
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return false;
+  const native = requireOptionalNativeModule<MediaExtrasRangeNative>("DosyaMediaExtras");
+  if (!native || typeof native.copyRange !== "function") return false;
+  try {
+    return (await native.copyRange(sourceUri, position, length, targetUri.replace(/^file:\/\//, ""))) === true;
+  } catch {
+    return false;
+  }
+}

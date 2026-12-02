@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { usePullRefresh } from "@/lib/usePullRefresh";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, View, type ViewToken } from "react-native";
 import * as Haptics from "expo-haptics";
-// gesture-handler's FlatList: its scroll is a gesture the hold-to-drag pan can
-// cancel natively once it activates, so the list cannot take a drag over.
-import { FlatList } from "react-native-gesture-handler";
+// The list is a recycling one (FlashList), scrolling inside gesture-handler's
+// ScrollView: that scroll is a gesture the hold-to-drag pan can cancel natively
+// once it activates, so the list cannot take a drag over.
+import { ScrollView as GestureScrollView } from "react-native-gesture-handler";
+import { FlashList } from "@shopify/flash-list";
 import { useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
 import { Icon } from "@/ui/Icon";
@@ -75,6 +78,7 @@ const SORTS: { key: FileSort; label: MessageKey }[] = [
 
 type Row = { type: "folder"; item: FolderItem } | { type: "file"; item: FileItem };
 type ListItem = Row | { type: "spacer"; id: string };
+const CELL_ROW = { flexDirection: "row" } as const;
 
 const GRID_COLUMNS = 3;
 
@@ -164,6 +168,8 @@ export function FileBrowser({
   // regardless of which view is showing when the mutation lands.
   const queryClient = useQueryClient();
   const q = useFileList(activeId, folderId, filter, sort, { enabled: !isLibraryView });
+  // The spinner is for a pull only, not for the app's own refetches (usePullRefresh).
+  const pull = usePullRefresh(() => q.refetch());
   const authedUser = useAuthStore((s) => s.user);
   // Decided once, at mount: the splash exists only for a cold root mount with
   // no cached LISTING to paint (first login, or a cold start after a purge). A
@@ -544,21 +550,31 @@ export function FileBrowser({
         // The area the drag ghost is positioned in; its window rectangle is
         // what the edge auto-scroll measures against.
         <View {...drag.areaProps} testID="file-list-area" className="flex-1">
-        <FlatList
+        {/* A recycling list: file rows are re-pointed at the next files as
+            they scroll in, not built from nothing and thrown away. In a
+            685-photo folder on a Galaxy A06 the old FlatList left one frame
+            in five late (measured 11-27). File rows and cards hold nothing
+            that belongs to one file (SwipeRow resets itself, see there), so
+            they are recycled as they are. Folder rows are keyed by folder and
+            so remount: each registers its view as a drop target, and a
+            target must never be a view that used to be another folder. */}
+        <FlashList
           key={isGrid ? "grid" : "list"}
           testID="file-list"
-          {...drag.listProps}
+          {...(drag.listProps as object)}
+          renderScrollComponent={GestureScrollView}
+          getItemType={(r) => r.type}
           extraData={[selecting, motion.checksMounted, selectedFiles, selectedFolders, drag.overId, drag.armed]}
           data={data}
           numColumns={isGrid ? GRID_COLUMNS : 1}
           // flexGrow makes a short or empty list fill the viewport, so the whole area under
           // the rows is part of the scroll view and can be pulled - without it there's
           // nothing to grab below the last row.
-          contentContainerStyle={isGrid ? { paddingHorizontal: 8, paddingTop: 4, flexGrow: 1 } : { flexGrow: 1 }}
+          contentContainerStyle={isGrid ? { paddingHorizontal: 8, paddingTop: 4 } : undefined}
           keyExtractor={(r) => (r.type === "spacer" ? r.id : r.type + ":" + r.item.id)}
           onViewableItemsChanged={onViewableItemsChanged}
           renderItem={({ item, index }) => {
-            if (item.type === "spacer") return <View className="flex-1 p-1.5" />;
+            if (item.type === "spacer") return null;
             const row = isGrid ? Math.floor(index / GRID_COLUMNS) : index;
             const col = isGrid ? index % GRID_COLUMNS : 0;
             // List rows swipe: right reveals Select, left reveals Delete, with
@@ -591,12 +607,18 @@ export function FileBrowser({
                 onPress: cb(`open:folder:${f.id}`, () => router.push({ pathname: "/folder/[id]", params: { id: f.id, name: f.name } })),
                 onMore: cb(`more:folder:${f.id}`, () => setSheetFolder(f)),
               };
-              if (isGrid) return <FolderCard folder={f} col={col} {...shared} />;
-              return swipeWrap(
-                f.id,
-                can("delete_any_file") || can("delete_own_files"),
-                () => setDeleteTarget({ kind: "folder", id: f.id, name: f.name }),
-                <FolderRow folder={f} {...shared} />,
+              // Each card sits in a one-item row, so its `flex: 1` means "fill
+              // the column", as it did when a row held the whole line.
+              if (isGrid) return <View key={f.id} style={CELL_ROW}><FolderCard folder={f} col={col} {...shared} /></View>;
+              return (
+                <View key={f.id}>
+                  {swipeWrap(
+                    f.id,
+                    can("delete_any_file") || can("delete_own_files"),
+                    () => setDeleteTarget({ kind: "folder", id: f.id, name: f.name }),
+                    <FolderRow folder={f} {...shared} />,
+                  )}
+                </View>
               );
             }
             const f = item.item;
@@ -610,7 +632,7 @@ export function FileBrowser({
               onPress: cb(`open:file:${f.id}`, () => openFile(f)),
               onMore: cb(`more:file:${f.id}`, () => setSheetFile(f)),
             };
-            if (isGrid) return <FileCard file={f} live={isLiveStill(f)} col={col} {...shared} />;
+            if (isGrid) return <View style={CELL_ROW}><FileCard file={f} live={isLiveStill(f)} col={col} {...shared} /></View>;
             return swipeWrap(
               f.id,
               // Same rule as the file sheet and files/[id]: delete_any_file
@@ -626,7 +648,7 @@ export function FileBrowser({
           // meant an empty folder had no FlatList at all, so there was no refresh control
           // to pull.
           ListEmptyComponent={
-            <View testID="browser-empty" className="flex-1 items-center justify-center px-8">
+            <View testID="browser-empty" className="items-center justify-center px-8 pt-40">
               <Text className="text-muted-foreground">{t("files.description.thisFolderIsEmpty")}</Text>
               {/* QA MOB-REG-007: a fresh account landed on "empty" with no
                   pointer to the + button or the folder icon. */}
@@ -636,7 +658,7 @@ export function FileBrowser({
             </View>
           }
           ListFooterComponent={q.isFetchingNextPage ? <View className="py-4"><ActivityIndicator /></View> : null}
-          refreshControl={<RefreshControl refreshing={q.isRefetching && !q.isFetchingNextPage} onRefresh={() => q.refetch()} tintColor={tokens.primary} />}
+          refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={tokens.primary} />}
         />
         {drag.active ? (
           <DragGhost

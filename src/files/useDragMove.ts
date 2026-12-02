@@ -85,7 +85,24 @@ export function useDragMove(opts: UseDragMoveOptions) {
   // drag start; `blocked` are the folders a drop may not land on this drag.
   const area = useSharedValue<Rect>({ x: 0, y: 0, w: 0, h: 0 });
   const rects = useSharedValue<Record<string, Rect>>({});
+  // What JavaScript last wrote to `rects` and `scrollAtMeasure`. A shared
+  // value written here is not yet readable here: each folder's measurement
+  // used to spread the stale table and write it back, so the table only ever
+  // held the folder measured last, and that was the one folder a drag could
+  // be dropped on (seen on a Galaxy A06, 11-29).
+  const rectsNow = useRef<Record<string, Rect>>({});
+  const measuredAt = useRef(0);
+  const setRects = useCallback((next: Record<string, Rect>) => {
+    rectsNow.current = next;
+    rects.value = next;
+  }, [rects]);
   const blocked = useSharedValue<string[]>([]);
+  // The list's offset. `scrollNow` is what JavaScript reads and every scroll
+  // event writes; `scrollY` is the copy the drag worklet reads, and it is kept
+  // up to date only while a drag is on. Written on every scroll event it was
+  // a job sent to the UI thread per event, for a value nothing was reading
+  // (profiled on a Galaxy A06, 11-29).
+  const scrollNow = useRef(0);
   const scrollY = useSharedValue(0);
   const scrollAtMeasure = useSharedValue(0);
   const over = useSharedValue<string | null>(null);
@@ -108,9 +125,9 @@ export function useDragMove(opts: UseDragMoveOptions) {
         if (retry) setTimeout(() => { if (targets.current.get(id) === view) measureTarget(id, view, false); }, 50);
         return;
       }
-      rects.value = { ...rects.value, [id]: { x, y: y + (scrollY.value - scrollAtMeasure.value), w, h } };
+      setRects({ ...rectsNow.current, [id]: { x, y: y + (scrollNow.current - measuredAt.current), w, h } });
     });
-  }, [rects, scrollAtMeasure, scrollY]);
+  }, [setRects]);
 
   const measureArea = useCallback(() => {
     if (areaRef.current) measureInWindow(areaRef.current, (x, y, w, h) => { area.value = { x, y, w, h }; });
@@ -123,12 +140,12 @@ export function useDragMove(opts: UseDragMoveOptions) {
 
   /** Pure, so the auto-scroll can re-hit-test on the JS side after it moved the list. */
   const hitTest = useCallback((p: Point): string | null => {
-    const yy = p.y + (scrollY.value - scrollAtMeasure.value);
-    for (const [id, r] of Object.entries(rects.value)) {
+    const yy = p.y + (scrollNow.current - measuredAt.current);
+    for (const [id, r] of Object.entries(rectsNow.current)) {
       if (p.x >= r.x && p.x < r.x + r.w && yy >= r.y && yy < r.y + r.h) return blocked.value.includes(id) ? null : id;
     }
     return null;
-  }, [blocked, rects, scrollAtMeasure, scrollY]);
+  }, [blocked]);
 
   const publishOver = useCallback((id: string | null) => {
     if (id === over.value) return;
@@ -142,10 +159,11 @@ export function useDragMove(opts: UseDragMoveOptions) {
     if (!s || !activeRef.current) return;
     const step = autoScrollStep({
       finger: p, start: s, area: area.value, armed: scrollArmed.current,
-      scrollY: scrollY.value, maxScrollY: contentHeight.current - listHeight.current,
+      scrollY: scrollNow.current, maxScrollY: contentHeight.current - listHeight.current,
     });
     scrollArmed.current = step.armed;
     if (step.next === null) return;
+    scrollNow.current = step.next;
     scrollY.value = step.next;
     listRef.current?.scrollToOffset({ offset: step.next, animated: false });
     publishOver(hitTest(p));
@@ -158,12 +176,12 @@ export function useDragMove(opts: UseDragMoveOptions) {
     scrollArmed.current = false;
     dragging.value = false;
     over.value = null;
-    rects.value = {};
+    setRects({});
     blocked.value = [];
     setArmed(false);
     setActive(null);
     setOverId(null);
-  }, [blocked, dragging, over, rects, stopTicker]);
+  }, [blocked, dragging, over, setRects, stopTicker]);
 
   useEffect(() => stopTicker, [stopTicker]);
 
@@ -193,15 +211,17 @@ export function useDragMove(opts: UseDragMoveOptions) {
     // by id; the pure rule still decides, here, which ids those are.
     blocked.value = [...st.items.folderIds, ...(sourceFolderId ? [sourceFolderId] : [])]
       .filter((id) => !canDropOn(st.items, id, sourceFolderId));
-    scrollAtMeasure.value = scrollY.value;
-    rects.value = {};
+    scrollY.value = scrollNow.current;
+    scrollAtMeasure.value = scrollNow.current;
+    measuredAt.current = scrollNow.current;
+    setRects({});
     measureArea();
     for (const [id, view] of targets.current) measureTarget(id, view);
     startPoint.current = { x, y };
     finger.value = { x, y };
     stopTicker();
     ticker.current = setInterval(tick, SCROLL_TICK_MS);
-  }, [blocked, finger, measureArea, measureTarget, rects, scrollAtMeasure, scrollY, stopTicker, tick]);
+  }, [blocked, finger, measureArea, measureTarget, scrollAtMeasure, scrollY, setRects, stopTicker, tick]);
 
   const finish = useCallback((success: boolean) => {
     const st = activeRef.current;
@@ -291,23 +311,24 @@ export function useDragMove(opts: UseDragMoveOptions) {
           if (activeRef.current) measureTarget(id, view);
         } else {
           targets.current.delete(id);
-          if (id in rects.value) {
-            const next = { ...rects.value };
+          if (id in rectsNow.current) {
+            const next = { ...rectsNow.current };
             delete next[id];
-            rects.value = next;
+            setRects(next);
           }
         }
       };
       targetRefs.current.set(id, fn);
     }
     return fn;
-  }, [measureTarget, rects]);
+  }, [measureTarget, setRects]);
 
   // A new FlatList instance (the list/grid toggle keys it) starts at offset 0
   // and sends no scroll event for that, so the offset is reset with it.
   const setList = useCallback((inst: FlatList<any> | null) => {
     if (inst !== listRef.current) {
       listRef.current = inst;
+      scrollNow.current = 0;
       scrollY.value = 0;
     }
   }, [scrollY]);
@@ -322,7 +343,11 @@ export function useDragMove(opts: UseDragMoveOptions) {
     ref: setList,
     scrollEnabled: !armed,
     scrollEventThrottle: 16,
-    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => { scrollY.value = e.nativeEvent.contentOffset.y; },
+    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = e.nativeEvent.contentOffset.y;
+      scrollNow.current = y;
+      if (activeRef.current) scrollY.value = y;
+    },
     onContentSizeChange: (_w: number, h: number) => { contentHeight.current = h; },
     onLayout: (e: LayoutChangeEvent) => { listHeight.current = e.nativeEvent.layout.height; },
   }), [armed, scrollY, setList]);

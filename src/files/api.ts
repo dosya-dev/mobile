@@ -148,8 +148,10 @@ export async function getFavourites(workspaceId: string): Promise<SearchResults>
   };
 }
 
-export async function getVersions(id: string): Promise<{ current: number; versions: FileVersion[] }> {
-  const res = await apiRequest<{ ok: true; current_version: number; versions: FileVersion[] }>(`/api/files/${id}/versions`);
+/** A full_lock file's history needs its unlock token (`ut`); the API refuses it otherwise. */
+export async function getVersions(id: string, unlockToken?: string | null): Promise<{ current: number; versions: FileVersion[] }> {
+  const ut = unlockToken ? `?ut=${encodeURIComponent(unlockToken)}` : "";
+  const res = await apiRequest<{ ok: true; current_version: number; versions: FileVersion[] }>(`/api/files/${id}/versions${ut}`);
   return { current: res.current_version, versions: res.versions ?? [] };
 }
 

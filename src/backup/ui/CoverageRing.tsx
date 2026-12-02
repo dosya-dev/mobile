@@ -16,6 +16,8 @@ import { formatDuration, formatElapsed, formatSpeed, formatWhen } from "@/lib/fo
 import { byteCount } from "@/lib/format-locale";
 import { t, useT } from "@/lib/i18n";
 import { engineLabel, type EngineStatus } from "./engineStatus";
+import { RingFiles, TILE } from "./RingFiles";
+import { ringFilesMode, type RingFile } from "./ringFileSource";
 
 export type EngineButtonState = "idle" | "running" | "paused" | "disabled";
 
@@ -41,7 +43,9 @@ const CORE = CORE_SIZE;
 export const ARC_MS = 450;
 const AnimatedCircle = RNAnimated.createAnimatedComponent(Circle);
 const GLYPH = 40;
-const FRAME = RING_SIZE + 40; // room for the halos, which overshoot at low opacity
+/** From the centre to the middle of a file circling the ring: clear of the stroke by 14 pt. */
+export const FILES_RADIUS = RING_SIZE / 2 + 14 + TILE / 2;
+const FRAME = FILES_RADIUS * 2 + TILE; // room for the files around the ring, and for the halos
 
 // One expanding-and-fading halo circle. Mounted only while running, so the
 // loop costs nothing when the engine is idle.
@@ -68,7 +72,13 @@ function Halo({ color, delayMs }: { color: string; delayMs: number }) {
 }
 
 function iconFor(status: EngineStatus, buttonState: EngineButtonState): IconName {
-  if (buttonState === "running") return "pause";
+  if (buttonState === "running") {
+    // A run has three faces: looking, waiting, and actually moving files.
+    if (status === "scanning") return "search";
+    if (status === "resuming") return "refresh";
+    if (status === "holding" || status === "cooling") return "hourglass-outline";
+    return "pause";
+  }
   if (buttonState === "paused") return "refresh";
   if (buttonState === "disabled") return "play";
   return status === "protected" ? "shield-checkmark" : "play";
@@ -116,6 +126,8 @@ function runningCaption(message: string, values: Record<keyof typeof MARK, strin
   );
 }
 
+const NO_FILES: RingFile[] = [];
+
 export function CoverageRing({
   status,
   buttonState,
@@ -130,6 +142,7 @@ export function CoverageRing({
   etaSec,
   scope = null,
   onPressScope,
+  files = NO_FILES,
 }: {
   status: EngineStatus;
   buttonState: EngineButtonState;
@@ -152,12 +165,20 @@ export function CoverageRing({
   scope?: string | null;
   /** Opens the settings where the scope is changed. */
   onPressScope?: () => void;
+  /** The user's files shown moving around the ring (see ringFileSource.ts). */
+  files?: RingFile[];
 }) {
   const t = useT();
   const { tokens } = useColorTheme();
   const running = buttonState === "running";
   const disabled = buttonState === "disabled";
   const paused = buttonState === "paused";
+  // Only a run that is moving files gets the filled, pulsing core. A check
+  // for new files and a run held for Wi-Fi are quiet: users could not tell
+  // "looking" from "uploading" when all three looked alike.
+  const filesMode = ringFilesMode(status, running);
+  const sending = filesMode === "uploading";
+  const waiting = filesMode === "waiting";
 
   // Elapsed clock, ticking once a second only while a run is live.
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -208,15 +229,21 @@ export function CoverageRing({
   // A hold or a cooldown is a run standing still: the arc goes graphite so
   // the ring reads "not moving" before the words do. A block is a fault.
   const arcColor =
-    status === "holding" || status === "cooling"
+    status === "holding" || status === "cooling" || status === "stopped"
       ? tokens.mutedForeground
       : paused
         ? tokens.destructive
         : disabled
           ? tokens.border
           : tokens.primary;
-  const coreBg = running ? tokens.primary : tokens.card;
-  const ink = running ? tokens.primaryForeground : disabled ? tokens.mutedForeground : paused ? tokens.destructive : tokens.primary;
+  const coreBg = sending ? tokens.primary : tokens.card;
+  const ink = sending
+    ? tokens.primaryForeground
+    : disabled || waiting
+      ? tokens.mutedForeground
+      : paused
+        ? tokens.destructive
+        : tokens.primary;
   const label = engineLabel(status, holdReason);
 
   const caption = (() => {
@@ -277,7 +304,7 @@ export function CoverageRing({
         {/* Layers are stacked explicitly. Seen on a device: with the halos as
             bare siblings the running core rendered as a 30% green disc with
             no glow - a halo where the fill should have been. */}
-        {running ? (
+        {sending ? (
           <View
             testID="engine-halos"
             pointerEvents="none"
@@ -322,6 +349,9 @@ export function CoverageRing({
             ) : null}
           </Svg>
         </View>
+        <View pointerEvents="none" style={{ position: "absolute", width: FRAME, height: FRAME, zIndex: 1 }}>
+          <RingFiles mode={filesMode} files={files} box={FRAME} radius={FILES_RADIUS} />
+        </View>
         <Pressable
           testID={running ? "backup-stop" : "backup-now"}
           accessibilityRole="button"
@@ -345,14 +375,14 @@ export function CoverageRing({
               height: CORE,
               borderRadius: CORE / 2,
               backgroundColor: coreBg,
-              borderWidth: running ? 0 : 1,
+              borderWidth: sending ? 0 : 1,
               borderColor: paused ? tokens.destructive : tokens.border,
               opacity: disabled ? 0.5 : 1,
-              shadowColor: running ? tokens.primary : "#000",
-              shadowOpacity: running ? 0.4 : 0.1,
-              shadowRadius: running ? 22 : 10,
+              shadowColor: sending ? tokens.primary : "#000",
+              shadowOpacity: sending ? 0.4 : 0.1,
+              shadowRadius: sending ? 22 : 10,
               shadowOffset: { width: 0, height: 6 },
-              elevation: running ? 10 : 4,
+              elevation: sending ? 10 : 4,
             }}
           >
             {/* The glyph is the centre of the disc; the label hangs below it
@@ -374,7 +404,7 @@ export function CoverageRing({
                 left: 16,
                 right: 16,
                 textAlign: "center",
-                color: running ? tokens.primaryForeground : tokens.foreground,
+                color: sending ? tokens.primaryForeground : tokens.foreground,
               }}
             >
               {label}

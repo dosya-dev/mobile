@@ -411,8 +411,7 @@ export const EXEMPT_FILES = [
   'src/i18n/locales.ts',
   'src/i18n/loaders.ts',
   'src/i18n/external-keys.ts',
-  // Generated HTML for the map and reader WebViews: their own layout, never native styles.
-  'src/map/mapHtml.generated.ts',
+  // Generated HTML for the reader WebView: its own layout, never native styles.
   'src/reader/readerHtml.generated.ts',
 ];
 

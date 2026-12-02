@@ -38,7 +38,7 @@ export function RecoveryKeyStep(props: { onDone: () => void }) {
 
   const copy = async () => {
     await Clipboard.setStringAsync(bare);
-    toast(t("common.status.copied"));
+    toast(t("common.status.copied"), "copied");
   };
 
   const saveFile = async () => {

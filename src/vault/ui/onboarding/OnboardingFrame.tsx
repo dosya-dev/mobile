@@ -12,11 +12,13 @@ import { useT } from "@/lib/i18n";
  * start side, an optional action on the end side, an optional step label in
  * the middle), the content, and the main button pinned to the bottom.
  *
- * The tab bar is held away while these are up (see tabBarHold.ts), so this
- * pads for the bottom safe area itself.
+ * The tab bar stays up under these, and it already absorbs the bottom safe
+ * area, so this pads the other three edges only.
  */
 export function OnboardingFrame(props: {
   onBack?: () => void;
+  /** Leave the walkthrough: an X on the start side when there is no step to go back to. */
+  onClose?: () => void;
   /** Centred over the top row, e.g. "Step 1 of 2". */
   step?: string;
   /** A text action on the end side of the top row, e.g. Skip. */
@@ -40,7 +42,7 @@ export function OnboardingFrame(props: {
   );
 
   return (
-    <SafeAreaView testID={props.testID} className="flex-1 bg-background" edges={["top", "bottom", "left", "right"]}>
+    <SafeAreaView testID={props.testID} className="flex-1 bg-background" edges={["top", "left", "right"]}>
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View className="h-11 flex-row items-center justify-between px-3">
           {props.onBack ? (
@@ -52,6 +54,16 @@ export function OnboardingFrame(props: {
               className="h-11 w-11 items-center justify-center"
             >
               <Icon name="chevron-back" size={22} color={tokens.foreground} />
+            </Pressable>
+          ) : props.onClose ? (
+            <Pressable
+              testID="onboarding-close"
+              accessibilityRole="button"
+              accessibilityLabel={t("common.close")}
+              onPress={props.onClose}
+              className="h-11 w-11 items-center justify-center"
+            >
+              <Icon name="close" size={22} color={tokens.foreground} />
             </Pressable>
           ) : (
             <View className="h-11 w-11" />

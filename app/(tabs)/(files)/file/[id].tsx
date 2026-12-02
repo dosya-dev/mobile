@@ -57,7 +57,8 @@ import {
   stageKind,
   type StageKind,
 } from "@/viewer/viewerModel";
-import { ViewerChrome } from "@/viewer/ViewerChrome";
+import { BelowChrome, ViewerChrome, useViewerChromeHeight } from "@/viewer/ViewerChrome";
+import { useToastsAtTop } from "@/ui/useToastsAtTop";
 import { ViewerSheet } from "@/viewer/ViewerSheet";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { ViewerActions } from "@/viewer/ViewerActions";
@@ -108,6 +109,9 @@ export default function FileViewerRoute() {
   const origin = originParam === "offline" ? "offline-screen" as const : "files" as const;
   const online = useIsOnline();
   const router = useRouter();
+  // The sheet holds the bottom of this screen, so a confirmation goes under
+  // the top bar: above the sheet it covered the file's name.
+  useToastsAtTop(useViewerChromeHeight() + 8);
   const { scheme, tokens } = useColorTheme();
   const palette = stagePalette(scheme);
   const { width } = useWindowDimensions();
@@ -830,26 +834,34 @@ export default function FileViewerRoute() {
     }
     if (stage === "text") {
       return (
-        <TextStage
-          text={preview.text}
-          mimeType={file.mime_type}
-          extension={file.extension}
-          mutedColor={tokens.mutedForeground}
-        />
+        <BelowChrome>
+          <TextStage
+            text={preview.text}
+            mimeType={file.mime_type}
+            extension={file.extension}
+            mutedColor={tokens.mutedForeground}
+          />
+        </BelowChrome>
       );
     }
     if (stage === "csv") {
       return (
-        <CsvStage
-          text={preview.text}
-          mimeType={file.mime_type}
-          extension={file.extension}
-          mutedColor={tokens.mutedForeground}
-        />
+        <BelowChrome>
+          <CsvStage
+            text={preview.text}
+            mimeType={file.mime_type}
+            extension={file.extension}
+            mutedColor={tokens.mutedForeground}
+          />
+        </BelowChrome>
       );
     }
     if (stage === "markdown") {
-      return <MarkdownStage text={preview.text} mutedColor={tokens.mutedForeground} />;
+      return (
+        <BelowChrome>
+          <MarkdownStage text={preview.text} mutedColor={tokens.mutedForeground} />
+        </BelowChrome>
+      );
     }
 
     // Deliberately ahead of the presign gate below: an image reads from the
@@ -1047,6 +1059,13 @@ export default function FileViewerRoute() {
           showsHorizontalScrollIndicator={false}
           initialScrollIndex={ctx.index}
           getItemLayout={(_d, i) => ({ length: width, offset: width * i, index: i })}
+          // One page each side of the current one. The defaults (21 screens,
+          // 10 rendered up front) kept twenty pages of thumbnails mounted in
+          // a viewer that only ever shows one photo and its two neighbours.
+          // Two up front, so the next photo is loading before the first swipe.
+          windowSize={3}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
           // A settled page is the new current file. onMomentumScrollEnd fires
           // once per settle; onScroll would fire on every frame of the swipe
           // and refetch a file the user is still passing over.
@@ -1151,7 +1170,7 @@ export default function FileViewerRoute() {
             onDownload: () => void onDownload(),
             onLink: () => router.push({ pathname: "/file/[id]/share", params: { id: file.id } }),
             onStar: fav.toggle,
-            onVersions: () => router.push({ pathname: "/file/[id]/versions", params: { id: file.id } }),
+            onVersions: () => router.push({ pathname: "/file/[id]/versions", params: unlockToken ? { id: file.id, ut: unlockToken } : { id: file.id } }),
             onMore: () => setMoreOpen(true),
           }}
         />

@@ -205,10 +205,18 @@ describe("Vault screen: first run", () => {
     expect(mockKeychain.has("dosya.vault.introSeen")).toBe(false);
   });
 
-  it("holds the tab bar away for the whole walkthrough", async () => {
+  it("leaves the tab bar up through the walkthrough - the other tabs are a way out", async () => {
     render(<VaultScreen />);
     await waitFor(() => expect(screen.getByTestId("vault-intro")).toBeTruthy());
-    expect(useTabBarHolds.getState().holds).toEqual(["vault-onboarding"]);
+    expect(useTabBarHolds.getState().holds).toEqual([]);
+  });
+
+  it("closes the walkthrough from its first slide, back to Files, without marking it seen", async () => {
+    render(<VaultScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-intro")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("onboarding-close"));
+    expect(mockNavigate).toHaveBeenCalledWith("/");
+    expect(mockKeychain.has("dosya.vault.introSeen")).toBe(false);
   });
 
   it("creates the Vault, shows the key once, and ends on the ready page", async () => {

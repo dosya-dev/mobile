@@ -96,23 +96,28 @@ export async function get2faStatus(): Promise<TwoFaStatus> {
   };
 }
 
-export async function enableEmail2fa(): Promise<void> {
-  await apiRequest<{ ok: true; method: string }>("/api/me/2fa/enable-email", { method: "POST" });
+export async function enableEmail2fa(password: string): Promise<void> {
+  await apiRequest<{ ok: true; method: string }>("/api/me/2fa/enable-email", { method: "POST", body: { password } });
 }
 
-/** Stores a secret server-side but leaves TOTP disabled until verifyTotp succeeds. */
-export async function setupTotp(): Promise<TotpSetup> {
+/**
+ * Stores a secret server-side but leaves TOTP disabled until verifyTotp succeeds.
+ * Both calls verify the account password, so a borrowed session cannot enrol
+ * its own authenticator.
+ */
+export async function setupTotp(password: string): Promise<TotpSetup> {
   const res = await apiRequest<{ ok: true; secret: string; uri: string }>("/api/me/2fa/setup-totp", {
     method: "POST",
+    body: { password },
   });
   return { secret: res.secret, uri: res.uri };
 }
 
 /** Verifies the first code and enables TOTP; returns the one-time recovery codes. */
-export async function verifyTotp(code: string): Promise<string[]> {
+export async function verifyTotp(code: string, password: string): Promise<string[]> {
   const res = await apiRequest<{ ok: true; recovery_codes: string[] }>("/api/me/2fa/verify-totp", {
     method: "POST",
-    body: { code },
+    body: { code, password },
   });
   return res.recovery_codes;
 }

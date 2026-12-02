@@ -207,7 +207,7 @@ export default function ShareView() {
                 title={t("common.action.copyLink")}
                 variant="ghost"
                 testID="copy-share-link"
-                onPress={async () => { await Clipboard.setStringAsync(shareUrl(token!)); toast(t("common.label.linkCopied")); }}
+                onPress={async () => { await Clipboard.setStringAsync(shareUrl(token!)); toast(t("common.label.linkCopied"), "copied"); }}
               />
             </View>
             {/* Only where it is a real action. A view-only link forbids taking

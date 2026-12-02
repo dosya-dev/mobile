@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
 import { useAuthStore } from "@/auth/authStore";
 import { fonts } from "@/theme/fonts";
@@ -16,6 +17,8 @@ export default function VerifyScreen() {
   const verifyEmail = useAuthStore((s) => s.verifyEmail);
   const email = useAuthStore((s) => s.pendingVerificationEmail);
   const error = useAuthStore((s) => s.error);
+  const cancelPendingStep = useAuthStore((s) => s.cancelPendingStep);
+  const router = useRouter();
 
   const onSubmit = async () => {
     setSubmitting(true);
@@ -39,6 +42,22 @@ export default function VerifyScreen() {
       <TextField label={t("common.label.verificationCode")} testID="code" value={code} onChangeText={setCode} keyboardType="number-pad" autoCapitalize="none" placeholder="123456" />
 
       <Button title={t("common.action.verify")} onPress={onSubmit} loading={submitting} testID="verify" />
+      <View className="mt-6 flex-row justify-center">
+        <Pressable
+          testID="back-to-login"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => {
+            // Clear the pending step first: the root layout redirects back here while it is set.
+            cancelPendingStep();
+            router.replace("/(auth)/login");
+          }}
+        >
+          <Text className="text-sm text-muted-foreground underline" style={{ fontFamily: fonts.regular }}>
+            {t("reset-password.action.backToLogIn")}
+          </Text>
+        </Pressable>
+      </View>
     </AuthCard>
   );
 }

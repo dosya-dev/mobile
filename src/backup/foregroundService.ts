@@ -32,7 +32,52 @@ export function isBackupServiceAvailable(): boolean {
   return nativeModule() != null;
 }
 
+/** How long a run may last before its notification appears. */
+export const SERVICE_START_DELAY_MS = 4_000;
+
+let started = false;
+let pendingStart: ReturnType<typeof setTimeout> | null = null;
+let pendingText: string | null = null;
+
+function clearPendingStart(): void {
+  if (pendingStart) clearTimeout(pendingStart);
+  pendingStart = null;
+  pendingText = null;
+}
+
+/**
+ * Start the service only if the run is still going after a short wait.
+ *
+ * A run begins with a check for new files, and one starts on its own every
+ * time the app comes to the front or the library changes. Most find nothing
+ * and end within a second or two; each one used to raise the "Looking for new
+ * photos" notification and take it down again, which users read as backup
+ * starting and stopping for no reason. A check that outlasts the wait still
+ * gets the service (and its protection once the screen locks), and uploads
+ * start it at once - see updateBackupService.
+ */
+export function startBackupServiceSoon(text: string, delayMs: number = SERVICE_START_DELAY_MS): void {
+  if (started) return;
+  clearPendingStart();
+  pendingText = text;
+  pendingStart = setTimeout(() => {
+    const t = pendingText;
+    clearPendingStart();
+    if (t != null) startBackupService(t);
+  }, delayMs);
+}
+
+/** Bring a waiting start forward: the app is leaving the foreground, after which Android refuses one. */
+export function flushPendingBackupService(): void {
+  const t = pendingText;
+  if (pendingStart == null || t == null) return;
+  clearPendingStart();
+  startBackupService(t);
+}
+
 export function startBackupService(text: string): void {
+  clearPendingStart();
+  started = true;
   try {
     nativeModule()?.start(text);
   } catch {
@@ -43,6 +88,9 @@ export function startBackupService(text: string): void {
 /** `progress` is 0..1; the notification wants a whole percentage. */
 export function updateBackupService(text: string, progress: number): void {
   const pct = Math.max(0, Math.min(100, Math.round((Number.isFinite(progress) ? progress : 0) * 100)));
+  // Progress means files are moving: the service must be up now, whether its
+  // delayed start has fired yet or not.
+  if (!started) startBackupService(text);
   try {
     nativeModule()?.update(text, pct);
   } catch {
@@ -51,6 +99,8 @@ export function updateBackupService(text: string, progress: number): void {
 }
 
 export function stopBackupService(): void {
+  clearPendingStart();
+  started = false;
   try {
     nativeModule()?.stop();
   } catch {

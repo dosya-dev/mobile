@@ -122,3 +122,11 @@ beforeEach(() => {
     throw new TypeError("Network request failed");
   });
 });
+
+// FlashList draws nothing without real layout; see src/test-support/flashListMock.tsx.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock("@shopify/flash-list", () => require("./src/test-support/flashListMock"));
+
+// The native map view; see src/test-support/mapLibreMock.tsx.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+jest.mock("@maplibre/maplibre-react-native", () => require("./src/test-support/mapLibreMock"));
