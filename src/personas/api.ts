@@ -23,7 +23,7 @@ export type PersonaCard = EngineCard;
 export type FaceBox = Box;
 
 /** The Biometric data policy on the marketing site: how Personas protects privacy. */
-export const PERSONAS_PRIVACY_URL = "https://dosya.dev/biometric-data-policy";
+export const PERSONAS_PRIVACY_URL = "https://dosya.dev/biometric-data-policy/";
 
 /** Opens the policy in the in-app browser (the system one when that fails). */
 export async function openPersonasPrivacy(): Promise<void> {

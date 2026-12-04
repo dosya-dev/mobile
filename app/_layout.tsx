@@ -20,7 +20,7 @@ import { AppLockGate } from "@/auth/AppLockGate";
 import { OnboardingGate } from "@/onboarding/OnboardingGate";
 import { hasSeenWelcome } from "@/onboarding/onboardingState";
 import { WorkspaceGate } from "@/files/WorkspaceGate";
-import { registerBackupTask, startAutoBackupTriggers, settleBackgroundUploads } from "@/backup/background";
+import { registerBackupTask, startAutoBackupTriggers, runOptInBackup } from "@/backup/background";
 import { useBackupSettings } from "@/backup/settings";
 import { sweepUploadCache } from "@/upload/runner";
 import { hydrateUploadQueue, resumeUploadQueue, startUploadQueuePersistence } from "@/upload/persist";
@@ -208,7 +208,9 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
     // Here rather than in the launch effect above because registering them
     // needs the session that effect is still restoring - `status` is only
     // "signedIn" once the token is back.
-    void settleBackgroundUploads().catch(() => {});
+    // Then the catch-up pass a launch or a sign-in never gets from the auto
+    // triggers (a re-login with auto-backup on sat at "Protected" until a tap).
+    void runOptInBackup().catch(() => {});
     // Register this phone for push under the session that just started. The
     // OS prompt shows once per install; after that this is silent and only
     // re-points an existing token at the current account. Until this ran here

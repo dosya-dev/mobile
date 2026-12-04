@@ -56,8 +56,18 @@ export function ThemesSheet(props: { visible: boolean; onClose: () => void; onBa
 
   return (
     <Modal visible={props.visible} transparent animationType="slide" onRequestClose={props.onClose}>
-      <Pressable className="flex-1 justify-end bg-black/40" onPress={props.onClose}>
-        <View className="rounded-t-2xl bg-card" style={{ height: "50%", paddingBottom: sheetPad }}>
+      <View className="flex-1 justify-end bg-black/40">
+        {/* Sibling scrim behind the panel, not a wrapper around it: a
+            wrapping Pressable reads the whole sheet as one element. Done is
+            the labelled way out, so the scrim stays silent. */}
+        <Pressable
+          className="absolute inset-0"
+          onPress={props.onClose}
+          accessible={false}
+          importantForAccessibility="no"
+          testID="themes-sheet-backdrop"
+        />
+        <View className="rounded-t-2xl bg-card" style={{ height: "50%", paddingBottom: sheetPad }} accessibilityViewIsModal onAccessibilityEscape={props.onClose}>
           <View className="flex-row items-center justify-between border-b border-border px-4 py-3">
             <Pressable
               testID="sheet-back"
@@ -119,7 +129,7 @@ export function ThemesSheet(props: { visible: boolean; onClose: () => void; onBa
             </View>
           </ScrollView>
         </View>
-      </Pressable>
+      </View>
     </Modal>
   );
 }

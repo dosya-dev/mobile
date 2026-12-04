@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Button } from "@/ui/Button";
 import { toast } from "@/ui/toast";
 import { useT, useLocale } from "@/lib/i18n";
@@ -109,7 +110,7 @@ export default function FeedbackScreen() {
           </View>
         </View>
 
-        {error ? <Text className="text-sm text-destructive" accessibilityRole="alert">{error}</Text> : null}
+        {error ? <ErrorText className="text-sm text-destructive">{error}</ErrorText> : null}
 
         <View className="gap-2">
           <Button testID="feedback-send" title={t("feedback.action.send")} onPress={send} loading={sending} disabled={!text.trim()} />

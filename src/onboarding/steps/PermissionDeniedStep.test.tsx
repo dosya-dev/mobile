@@ -1,6 +1,9 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react-native";
 import { Linking } from "react-native";
 
+// The "where did you hear about us" card has its own test (HeardFrom.test.tsx)
+// and needs a query client this screen test does not set up.
+jest.mock("../HeardFrom", () => ({ HeardFrom: () => null }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
 
 import { toast } from "@/ui/toast";

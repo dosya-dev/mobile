@@ -114,7 +114,7 @@ export function OrbitBarView({ items }: { items: OrbitBarItem[] }) {
       <Pressable
         key={item.name}
         testID={`orbit-tab-${item.name}`}
-        accessibilityRole="button"
+        accessibilityRole="tab"
         accessibilityState={isFocused ? { selected: true } : {}}
         accessibilityLabel={label}
         onPress={item.onPress}
@@ -165,6 +165,7 @@ export function OrbitBarView({ items }: { items: OrbitBarItem[] }) {
     >
       <View
         testID="orbit-bar"
+        accessibilityRole="tablist"
         // Screens pushed outside the tabs pad their bottom by this (see RootTabBar).
         onLayout={(e) => {
           const h = Math.round(e.nativeEvent.layout.height);

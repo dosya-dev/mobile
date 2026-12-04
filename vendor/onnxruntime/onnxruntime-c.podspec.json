@@ -1,0 +1,46 @@
+{
+  "name": "onnxruntime-c",
+  "version": "1.29.0",
+  "authors": {
+    "ONNX Runtime": "onnxruntime@microsoft.com"
+  },
+  "license": {
+    "type": "MIT",
+    "file": "LICENSE"
+  },
+  "homepage": "https://github.com/microsoft/onnxruntime",
+  "source": {
+    "http": "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.29.0",
+    "type": "zip",
+    "sha256": "4557021fec4da3924e2e12ff44b1cc50b176de0d2c5c7daa89ab11c208b3a454"
+  },
+  "summary": "ONNX Runtime C/C++ Pod",
+  "platforms": {
+    "ios": "15.1"
+  },
+  "vendored_frameworks": "onnxruntime.xcframework",
+  "static_framework": true,
+  "weak_frameworks": [
+    "CoreML"
+  ],
+  "ios": {
+    "frameworks": [
+      "CoreFoundation",
+      "Foundation",
+      "Network",
+      "Security",
+      "SystemConfiguration",
+      "UIKit"
+    ]
+  },
+  "source_files": "Headers/*.h",
+  "preserve_paths": [
+    "LICENSE"
+  ],
+  "description": "A pod for the ONNX Runtime C/C++ library.",
+  "libraries": "c++",
+  "pod_target_xcconfig": {
+    "OTHER_CPLUSPLUSFLAGS": "-fvisibility=hidden -fvisibility-inlines-hidden"
+  },
+  "prepare_command": "unzip -q -o runtimes/ios/native/onnxruntime.xcframework.zip -d . && mkdir -p Headers && cp onnxruntime.xcframework/ios-arm64/onnxruntime.framework/Headers/*.h Headers/"
+}

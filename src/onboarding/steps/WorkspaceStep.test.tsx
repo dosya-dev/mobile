@@ -224,7 +224,7 @@ describe("WorkspaceStep - location", () => {
     (createWorkspace as jest.Mock).mockResolvedValue({ id: "ws1", name: "Firat's Files" });
     const onDone = jest.fn();
     render(<WorkspaceStep onDone={onDone} />);
-    expect(await screen.findByTestId("location-error")).toHaveTextContent(/closest to you/i);
+    expect(await screen.findByTestId("location-error")).toHaveTextContent(/near you/i);
     expect(screen.getByTestId("step-primary").props.accessibilityState?.disabled).toBe(false);
     fireEvent.press(screen.getByTestId("step-primary"));
     await waitFor(() => expect(createWorkspace).toHaveBeenCalledWith("Firat's Files", undefined));

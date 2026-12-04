@@ -46,3 +46,63 @@ describe("TextField alignment in a right-to-left layout (iOS)", () => {
     expect(align()).toBeUndefined();
   });
 });
+
+describe("autofill hints (WCAG 1.3.5)", () => {
+  const field = () => screen.getByTestId("f").props;
+
+  it("defaults an email field to email autofill", () => {
+    render(<TextField testID="f" value="" onChangeText={() => {}} keyboardType="email-address" />);
+    expect(field().textContentType).toBe("emailAddress");
+    expect(field().autoComplete).toBe("email");
+  });
+
+  it("defaults a secret field to the current password", () => {
+    render(<TextField testID="f" value="" onChangeText={() => {}} secureTextEntry />);
+    expect(field().textContentType).toBe("password");
+    expect(field().autoComplete).toBe("current-password");
+  });
+
+  it("defaults a centred digit code to a one-time code", () => {
+    render(<TextField testID="f" value="" onChangeText={() => {}} mono keyboardType="number-pad" />);
+    expect(field().textContentType).toBe("oneTimeCode");
+    expect(field().autoComplete).toBe("one-time-code");
+  });
+
+  it("gives a plain field no hint, and lets the caller override the defaults", () => {
+    render(<TextField testID="f" value="" onChangeText={() => {}} />);
+    expect(field().textContentType).toBeUndefined();
+    expect(field().autoComplete).toBeUndefined();
+    render(<TextField testID="f2" value="" onChangeText={() => {}} secureTextEntry textContentType="newPassword" autoComplete="new-password" />);
+    expect(screen.getByTestId("f2").props.textContentType).toBe("newPassword");
+    expect(screen.getByTestId("f2").props.autoComplete).toBe("new-password");
+  });
+});
+
+describe("hint and error", () => {
+  it("speaks the hint after the name", () => {
+    render(<TextField testID="f" label="Code" hint="Six digits from the email" value="" onChangeText={() => {}} />);
+    expect(screen.getByTestId("f").props.accessibilityHint).toBe("Six digits from the email");
+  });
+
+  it("names a label-less field from accessibilityLabel", () => {
+    render(<TextField testID="f" accessibilityLabel="Email" placeholder="you@company.com" value="" onChangeText={() => {}} />);
+    expect(screen.getByTestId("f").props.accessibilityLabel).toBe("Email");
+  });
+
+  it("shows the error as an alert, puts it in the field's hint and announces it on iOS", () => {
+    const { AccessibilityInfo } = jest.requireActual("react-native");
+    const spy = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
+    render(<TextField testID="f" label="Email" hint="Work address" error="Enter a valid email" value="x" onChangeText={() => {}} />);
+    const err = screen.getByTestId("f-error");
+    expect(err.props.accessibilityRole).toBe("alert");
+    expect(err.props.accessibilityLiveRegion).toBe("assertive");
+    expect(screen.getByTestId("f").props.accessibilityHint).toBe("Enter a valid email Work address");
+    expect(spy).toHaveBeenCalledWith("Enter a valid email");
+    spy.mockRestore();
+  });
+
+  it("draws nothing extra without an error", () => {
+    render(<TextField testID="f" label="Email" value="" onChangeText={() => {}} />);
+    expect(screen.queryByTestId("f-error")).toBeNull();
+  });
+});

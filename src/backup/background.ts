@@ -2,11 +2,11 @@ import { AppState } from "react-native";
 import * as TaskManager from "expo-task-manager";
 import * as BackgroundTask from "expo-background-task";
 import * as MediaLibrary from "expo-media-library";
-import { useBackupSettings, resolveBackupDestinations } from "./settings";
+import { useBackupSettings, resolveBackupDestinations, setLastRunAt } from "./settings";
 import { assetPasses } from "./filters";
 import { readPolicyInputs, shouldRunBackup } from "./policy";
 import { isAutoWorkHeld } from "@/perf/heatHold";
-import { runBackup, isManuallyStopped } from "./orchestrator";
+import { runBackup, isManuallyStopped, clearManualStop } from "./orchestrator";
 import { settleFinishedJobs, reconcileQueuedRows, queuedJobCount, sweepStagedOrphans } from "./transport/backgroundTransport";
 import { useBackupRun } from "./runState";
 import { flushPendingBackupService } from "./foregroundService";
@@ -71,6 +71,12 @@ export async function runBackupIfAllowed(
       ...(opts.deadlineMs ? { deadlineMs: opts.deadlineMs } : {}),
       ...(targeted && targeted.length > 0 ? { targetedAssets: targeted } : {}),
     });
+  }
+  // "Last run" (and so "Protected", see engineStatus) is any pass that ran,
+  // not only one started from the button - the manual run writes it the same
+  // way. Not when Stop or a block cut the pass short.
+  if (!useUploadBlock.getState().reason && !isManuallyStopped()) {
+    await setLastRunAt(Math.floor(Date.now() / 1000));
   }
   return "ran";
 }
@@ -265,6 +271,22 @@ export function startMediaChangeListener(delayMs = 2000): () => void {
     insertedUnknown = false;
     sub.remove();
   };
+}
+
+/**
+ * A pass the user or a new session asked for: automatic backup turned on, or
+ * a sign-in / launch. None of the auto triggers fire for those (no new photo,
+ * no return to the foreground), so without this nothing ran until a tap.
+ *
+ * A new session or an explicit opt-in also ends any "the user said stop":
+ * the sign-out purge calls stopBackup(), and that in-memory latch otherwise
+ * outlives the next sign-in. Every other gate in runBackupIfAllowed applies.
+ */
+export async function runOptInBackup(): Promise<RunOutcome> {
+  clearManualStop();
+  // Plan against what is actually left: iOS may have finished jobs meanwhile.
+  await settleBackgroundUploads();
+  return runBackupIfAllowed();
 }
 
 /**

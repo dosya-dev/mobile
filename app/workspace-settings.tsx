@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, Switch, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Screen } from "@/ui/Screen";
 import { Section } from "@/ui/Section";
 import { SettingsRow } from "@/ui/SettingsRow";
@@ -85,8 +86,8 @@ export default function WorkspaceSettingsScreen() {
           <View testID="ws-settings-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError || !data ? (
           <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("workspace-settings.error.couldnTLoadWorkspaceSettings")}</Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("workspace-settings.error.couldnTLoadWorkspaceSettings")}</ErrorText>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
           <ScrollView showsVerticalScrollIndicator={false}>
@@ -296,7 +297,7 @@ function SecuritySection({ data }: { data: WorkspaceDetail }) {
           label={t(row.label)}
           description={t(row.desc)}
           border
-          right={<Switch testID={`sec-${row.key}`} value={boolOf(row.key)} disabled={!canManage} onValueChange={(v) => toggle(row.key, v)} />}
+          toggle={{ testID: `sec-${row.key}`, value: boolOf(row.key), disabled: !canManage, onValueChange: (v) => toggle(row.key, v) }}
         />
       ))}
       {SECURITY_NUMBERS.map((n, i) => {
@@ -415,8 +416,17 @@ function TransferSheet({ workspaceId, onClose }: { workspaceId: string; onClose:
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable className="flex-1 justify-end bg-black/40" onPress={onClose}>
-        <View testID="transfer-sheet" className="rounded-t-2xl bg-card p-2" style={{ paddingBottom: sheetPad }}>
+      <View className="flex-1 justify-end bg-black/40">
+        {/* Sibling scrim behind the panel, not a wrapper around it: a
+            wrapping Pressable reads the member list as one "close" element. */}
+        <Pressable
+          className="absolute inset-0"
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel={t("common.close")}
+          testID="transfer-sheet-backdrop"
+        />
+        <View testID="transfer-sheet" className="rounded-t-2xl bg-card p-2" style={{ paddingBottom: sheetPad }} accessibilityViewIsModal onAccessibilityEscape={onClose}>
           <Text className="px-4 pb-1 pt-3 text-[10px] uppercase text-muted-foreground" style={{ fontFamily: fonts.medium }}>
             {t("workspace-settings.label.transferOwnershipTo")}
           </Text>
@@ -444,7 +454,7 @@ function TransferSheet({ workspaceId, onClose }: { workspaceId: string; onClose:
             ))
           )}
         </View>
-      </Pressable>
+      </View>
     </Modal>
   );
 }

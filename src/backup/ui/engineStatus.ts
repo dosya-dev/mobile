@@ -25,6 +25,12 @@ export function deriveEngineStatus(i: {
    * as starting over from nothing.
    */
   resuming?: boolean;
+  /**
+   * No pass has run since sign-in (a sign-out wipes the ledger and the
+   * last-run time). "Protected" there was a claim nothing had checked, so it
+   * reads as ready.
+   */
+  unverified?: boolean;
 }): EngineStatus {
   if (i.coolingDown && (i.phase !== "idle" || i.hasActiveUploads)) return "cooling";
   if (i.holdReason && (i.phase !== "idle" || i.hasActiveUploads)) return "holding";
@@ -32,7 +38,7 @@ export function deriveEngineStatus(i: {
   if (i.hasActiveUploads) return "backing-up";
   if (i.blocked) return "paused";
   if (i.stoppedWithPending) return "stopped";
-  return i.autoBackup ? "protected" : "ready";
+  return i.autoBackup && !i.unverified ? "protected" : "ready";
 }
 
 // Keys, not text: the words are produced at render, in the current language.

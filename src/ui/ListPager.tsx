@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Pressable, View } from "react-native";
-import { Icon } from "@/ui/Icon";
+import { View } from "react-native";
 import { Text } from "@/ui/Text";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * Rows per page for a list that is paged in the client.
@@ -80,18 +80,18 @@ function PagerButton({
   mutedColor: string;
 }) {
   return (
-    <Pressable
+    <IconButton
       testID={testID}
-      accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
       hitSlop={8}
       className="h-8 w-10 items-center justify-center rounded-lg"
-    >
-      <Icon name={icon} size={16} color={disabled ? mutedColor : color} />
-    </Pressable>
+      icon={icon}
+      size={16}
+      color={disabled ? mutedColor : color}
+    />
   );
 }
 

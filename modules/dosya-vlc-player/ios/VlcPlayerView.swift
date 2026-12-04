@@ -20,6 +20,10 @@ public final class VlcPlayerView: ExpoView, VLCMediaPlayerDelegate {
   /// down its stall timer and build the seek bar, and a duplicate would reset
   /// a scrub in progress.
   private var reportedLoad = false
+  /// The caption file JS asked for, and the one already added to the
+  /// current media (a slave cannot be removed, so it is added once).
+  private var subtitleURL: URL?
+  private var attachedSubtitle: URL?
 
   let onLoaded = EventDispatcher()
   let onProgress = EventDispatcher()
@@ -40,11 +44,29 @@ public final class VlcPlayerView: ExpoView, VLCMediaPlayerDelegate {
     currentUri = uri
     reportedLoad = false
     player.stop()
+    attachedSubtitle = nil
     guard let uri, let url = URL(string: uri) else { return }
     player.media = VLCMedia(url: url)
     // Autoplay: the user tapped a video in the viewer, and only the active
     // pager page ever resolves a uri, so this cannot fire for a neighbour.
     if !paused { player.play() }
+    // After this update's other props: a new video arrives together with its
+    // own subtitleUri (or a nil one), and the previous video's caption file
+    // must not be attached to it in between.
+    DispatchQueue.main.async { [weak self] in self?.attachSubtitle() }
+  }
+
+  func setSubtitleUri(_ uri: String?) {
+    subtitleURL = uri.flatMap { URL(string: $0) }
+    attachSubtitle()
+  }
+
+  /// libVLC fetches and parses the file itself (SubRip and WebVTT), and
+  /// `enforce` selects it as the shown track.
+  private func attachSubtitle() {
+    guard let url = subtitleURL, url != attachedSubtitle, player.media != nil else { return }
+    attachedSubtitle = url
+    _ = player.addPlaybackSlave(url, type: .subtitle, enforce: true)
   }
 
   func setPaused(_ value: Bool) {

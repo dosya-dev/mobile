@@ -352,7 +352,7 @@ describe("the shares list in Turkish", () => {
   it("the revoke confirm dialog has no leftover English", async () => {
     mockLists([share()]);
     const view = await renderInLocale(wrap(<MySharesScreen />), "tr");
-    fireEvent.press(screen.getByTestId("revoke-l1"));
+    fireEvent.press(screen.getByTestId("revoke-l1", { includeHiddenElements: true }));
     // The dialog's Cancel button is src/ui/ConfirmDialog (unit K).
     expect(view.leftover({ allow: ["a.txt"] })).toEqual([]);
   });
@@ -383,8 +383,9 @@ describe("the shares list in Turkish", () => {
     expect(screen.getByText("Shared with me · 1")).toBeTruthy();
     expect(screen.getByText("5 days left · by Dana")).toBeTruthy();
     expect(screen.getByText("1 dl")).toBeTruthy();
-    expect(screen.getByLabelText("Copy link")).toBeTruthy();
-    expect(screen.getByLabelText("Revoke share")).toBeTruthy();
+    // Copy and revoke are row actions now; the buttons stay, hidden from the reader.
+    expect(screen.getByLabelText("Copy link", { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByLabelText("Revoke share", { includeHiddenElements: true })).toBeTruthy();
     fireEvent.press(screen.getByTestId("shares-tab-with-me"));
     expect(screen.getByLabelText("brief.pdf from Dana")).toBeTruthy();
     expect(screen.getByText(/^From Dana · .+/)).toBeTruthy();

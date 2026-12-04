@@ -91,7 +91,7 @@ export function ActivationSheet(props: {
       <View className="flex-1 justify-end bg-black/40">
         {/* A sibling behind the panel, not its parent, so screen readers still reach the buttons. */}
         <Pressable className="absolute inset-0" onPress={close} accessibilityRole="button" accessibilityLabel={t("common.close")} disabled={busy} />
-        <View testID="activation-sheet" className="rounded-t-2xl bg-card" style={{ paddingBottom: pad }}>
+        <View testID="activation-sheet" className="rounded-t-2xl bg-card" style={{ paddingBottom: pad }} onAccessibilityEscape={close}>
           <SheetHandle onDismiss={close} />
           <View className="px-5 pt-4">
             {busy ? <ActivityIndicator className="mb-3" /> : null}

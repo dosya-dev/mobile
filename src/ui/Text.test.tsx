@@ -66,3 +66,25 @@ describe("Text alignment in a right-to-left layout (iOS)", () => {
     }
   });
 });
+
+describe("iOS Bold Text", () => {
+  const { __setBoldTextForTest, boldStep } = jest.requireActual("./Text") as typeof import("./Text");
+  const { act } = jest.requireActual("@testing-library/react-native") as typeof import("@testing-library/react-native");
+  const { fonts } = jest.requireActual("@/theme/fonts") as typeof import("@/theme/fonts");
+  const family = () => (StyleSheet.flatten(styleOf() as never) as { fontFamily?: string }).fontFamily;
+  afterEach(() => act(() => __setBoldTextForTest(false)));
+
+  it("steps each weight up one when Bold Text is on", async () => {
+    await renderInLocale(<Text testID="t" style={{ fontFamily: fonts.regular }}>x</Text>, "en");
+    expect(family()).toBe(fonts.regular);
+    act(() => __setBoldTextForTest(true));
+    expect(family()).toBe(fonts.medium);
+  });
+
+  it("goes regular -> medium -> bold and leaves mono alone", () => {
+    expect(boldStep(fonts.regular)).toBe(fonts.medium);
+    expect(boldStep(fonts.medium)).toBe(fonts.bold);
+    expect(boldStep(fonts.bold)).toBe(fonts.bold);
+    expect(boldStep(fonts.mono)).toBe(fonts.mono);
+  });
+});

@@ -270,6 +270,8 @@ describe("iOS purpose strings (App Review 5.1.1(ii))", () => {
         "infoPlist.NSCameraUsageDescription",
         "infoPlist.NSFaceIDUsageDescription",
         "infoPlist.NSContactsUsageDescription",
+        // The map library references location (ITMS-90683); the app never asks.
+        "infoPlist.NSLocationWhenInUseUsageDescription",
         "expo-media-library.photosPermission",
         "expo-media-library.savePhotosPermission",
         "expo-image-picker.photosPermission",
@@ -326,5 +328,44 @@ describe("iOS associated domains", () => {
   it("keeps the TV app link and adds passkeys for the RP ID", () => {
     const { ios } = loadConfig(undefined) as { ios?: { associatedDomains?: string[] } };
     expect(ios?.associatedDomains).toEqual(["applinks:app.dosya.dev", "webcredentials:app.dosya.dev"]);
+  });
+});
+
+/**
+ * EAS provisions extension targets only from extra.eas...appExtensions; a
+ * target folder missing there builds a profile without the App Group and the
+ * store build dies at signing (the widget did exactly that).
+ */
+describe("extension targets are provisioned", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fs = require("fs") as typeof import("fs");
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const path = require("path") as typeof import("path");
+  const targetsDir = path.join(__dirname, "targets");
+  const targets = fs
+    .readdirSync(targetsDir)
+    .filter((d) => fs.existsSync(path.join(targetsDir, d, "expo-target.config.js")))
+    .map((d) => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const cfg = require(path.join(targetsDir, d, "expo-target.config.js"));
+      // apple-targets' rule: ".x" appends to the app id, absent means ".<type>".
+      const suffix = (cfg.bundleIdentifier as string | undefined) ?? `.${cfg.type}`;
+      return { dir: d, name: cfg.name as string, suffix };
+    });
+
+  it("includes the iMessage and share extensions", () => {
+    expect(targets.map((t) => t.dir)).toEqual(expect.arrayContaining(["imessage", "share"]));
+  });
+
+  it.each(targets.map((t) => [t.dir, t] as const))("%s has a matching appExtensions entry with the App Group", (_dir, t) => {
+    const config = loadConfig(undefined) as { extra?: { eas?: { build?: { experimental?: { ios?: { appExtensions?: Array<{ targetName: string; bundleIdentifier: string; entitlements: Record<string, string[]> }> } } } } } };
+    const entries = config.extra?.eas?.build?.experimental?.ios?.appExtensions ?? [];
+    const entry = entries.find((e) => e.targetName === t.name);
+    const bundleId = t.suffix.startsWith(".") ? `dev.dosya.app${t.suffix}` : t.suffix;
+    expect(entry).toEqual({
+      targetName: t.name,
+      bundleIdentifier: bundleId,
+      entitlements: { "com.apple.security.application-groups": ["group.dev.dosya.app"] },
+    });
   });
 });

@@ -46,7 +46,7 @@ describe("off", () => {
     expect(screen.getByText(DESC)).toBeTruthy();
     expect(screen.getByText("Reading is faster on the desktop app.")).toBeTruthy();
     fireEvent.press(screen.getByText("How Personas protects your privacy"));
-    expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith("https://dosya.dev/biometric-data-policy");
+    expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith("https://dosya.dev/biometric-data-policy/");
   });
 
   it("Start reading on this device turns it on; a failure says try again", async () => {

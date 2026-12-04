@@ -24,7 +24,7 @@
 // Skipped folders are named from the workspace's folder tree, which the Add
 // folder picker needs anyway (as the Smart Search settings do).
 import { useEffect, useState } from "react";
-import { ActivityIndicator, AppState, Modal, Platform, Pressable, ScrollView, Switch, View } from "react-native";
+import { ActivityIndicator, AppState, Modal, Platform, Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/ui/Button";
@@ -49,6 +49,7 @@ import { lastBackgroundSummary } from "./device/health";
 import {
   backgroundBlocks, openAppSettings, requestNotificationPermission, supportsContinued, type BackgroundBlock,
 } from "../../modules/dosya-personas-background";
+import { IconButton } from "@/ui/IconButton";
 
 const MODES: { mode: ReadMode; label: MessageKey }[] = [
   { mode: "open", label: "personas.label.onlyWhileDosyaIsOpen" },
@@ -221,34 +222,20 @@ export function PersonasSettings({ wsId }: { wsId: string }) {
             testID="personas-row"
             label={t("personas.label.personasInThisWorkspace")}
             border={ready}
-            right={
-              <View className="flex-row items-center gap-2">
-                {busy === "on" ? <ActivityIndicator size="small" /> : null}
-                <Switch
-                  testID="personas-switch"
-                  accessibilityRole="switch"
-                  accessibilityLabel={t("personas.label.personasInThisWorkspace")}
-                  value={ready}
-                  disabled={busy !== null}
-                  onValueChange={(v) => (v ? void turnOn() : openOff())}
-                />
-              </View>
-            }
+            right={busy === "on" ? <ActivityIndicator size="small" /> : undefined}
+            toggle={{
+              testID: "personas-switch",
+              value: ready,
+              disabled: busy !== null,
+              onValueChange: (v) => (v ? void turnOn() : openOff()),
+            }}
           />
 
           {ready ? (
             <SettingsRow
               label={t("personas.label.readOnThisDevice")}
               border
-              right={
-                <Switch
-                  testID="personas-read-here"
-                  accessibilityRole="switch"
-                  accessibilityLabel={t("personas.label.readOnThisDevice")}
-                  value={!paused}
-                  onValueChange={(v) => engine.setPaused(!v)}
-                />
-              }
+              toggle={{ testID: "personas-read-here", value: !paused, onValueChange: (v) => engine.setPaused(!v) }}
             />
           ) : null}
 
@@ -281,17 +268,18 @@ export function PersonasSettings({ wsId }: { wsId: string }) {
                       <View key={id} testID={`personas-skipped-${id}`} className="flex-row items-center gap-1 rounded-md border border-border bg-secondary ps-2 pe-0">
                         <Icon name="folder-outline" size={12} color={tokens.mutedForeground} />
                         <Text className="max-w-48 text-xs text-foreground" numberOfLines={1}>{isolateInRtl(name)}</Text>
-                        <Pressable
+                        <IconButton
                           testID={`personas-remove-${id}`}
-                          accessibilityRole="button"
                           accessibilityLabel={t("personas.action.stopSkippingFolder", { folder: name })}
                           accessibilityState={{ disabled: busy !== null }}
                           disabled={busy !== null}
                           onPress={() => void skip(id, false)}
                           className={"min-h-[44px] min-w-[44px] items-center justify-center rounded" + (busy !== null ? " opacity-50" : "")}
-                        >
-                          <Icon name="close" size={14} color={tokens.mutedForeground} />
-                        </Pressable>
+                          icon="close"
+                          size={14}
+                          color={tokens.mutedForeground}
+                          hitSlop={0}
+                        />
                       </View>
                     );
                   })}
@@ -329,15 +317,7 @@ export function PersonasSettings({ wsId }: { wsId: string }) {
             <SettingsRow
               label={t("personas.label.useMobileData")}
               description={t("personas.description.offPhotosAreReadOnlyOnWiFi")}
-              right={
-                <Switch
-                  testID="personas-mobile-data"
-                  accessibilityRole="switch"
-                  accessibilityLabel={t("personas.label.useMobileData")}
-                  value={mobileData}
-                  onValueChange={setMobileData}
-                />
-              }
+              toggle={{ testID: "personas-mobile-data", value: mobileData, onValueChange: setMobileData }}
             />
           </Section>
         ) : null}
@@ -448,7 +428,7 @@ function TurnOffDialog({ visible, busy, failed, onCancel, onConfirm }: {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <View className="flex-1 items-center justify-center bg-black/40 px-8">
-        <View className="w-full rounded-xl bg-card p-5" testID="personas-off-dialog" accessibilityViewIsModal>
+        <View className="w-full rounded-xl bg-card p-5" testID="personas-off-dialog" accessibilityViewIsModal onAccessibilityEscape={onCancel}>
           <Text className="text-lg text-foreground" style={{ fontFamily: fonts.medium }} accessibilityRole="header">{t("common.heading.areYouSure")}</Text>
           <Text className="mt-2 text-sm text-muted-foreground">{t("personas.description.yourPeopleNamesAndCorrectionsAreDeleted")}</Text>
           {failed ? (

@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
+import { ActivityIndicator, FlatList, View } from "react-native";
 import { Stack } from "expo-router";
 import { Icon, type IconName } from "@/ui/Icon";
 import { useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Screen } from "@/ui/Screen";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
@@ -16,6 +17,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { useSessions, SESSIONS_KEY } from "@/profile/hooks";
 import { revokeSession, revokeAllOtherSessions } from "@/profile/api";
 import type { DeviceSession } from "@/profile/types";
+import { IconButton } from "@/ui/IconButton";
 
 function errMessage(e: unknown, t: T): string {
   return e instanceof Error ? e.message : t("common.error.somethingWentWrongTryAgain");
@@ -70,8 +72,8 @@ export default function SessionsScreen() {
           <View testID="sessions-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError ? (
           <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("sessions.error.couldnTLoadSessions")}</Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("sessions.error.couldnTLoadSessions")}</ErrorText>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
           <>
@@ -107,16 +109,16 @@ export default function SessionsScreen() {
                       </Text>
                     </View>
                     {!item.is_current ? (
-                      <Pressable
+                      <IconButton
                         testID={`revoke-${item.id}`}
-                        accessibilityRole="button"
                         accessibilityLabel={t("sessions.action.signOutDevice", { device: item.device })}
                         hitSlop={8}
                         disabled={busy}
                         onPress={() => revokeOne(item)}
-                      >
-                        <Icon name="log-out-outline" size={20} color={tokens.destructive} />
-                      </Pressable>
+                        icon="log-out-outline"
+                        size={20}
+                        color={tokens.destructive}
+                      />
                     ) : null}
                   </View>
                 )}

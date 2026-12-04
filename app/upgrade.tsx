@@ -206,10 +206,10 @@ export default function UpgradeScreen() {
           {t("upgrade.label.legal", { store: THIS_STORE })} {t("upgrade.label.cancelAnytime", { store: THIS_STORE })}
         </Text>
         <View className="mt-2 flex-row justify-center gap-4">
-          <Text testID="upgrade-terms" className="text-xs text-foreground underline" onPress={() => router.push("/terms")}>
+          <Text testID="upgrade-terms" accessibilityRole="link" className="text-xs text-foreground underline" onPress={() => router.push("/terms")}>
             {t("legal.heading.termsOfService")}
           </Text>
-          <Text testID="upgrade-privacy" className="text-xs text-foreground underline" onPress={() => router.push("/privacy")}>
+          <Text testID="upgrade-privacy" accessibilityRole="link" className="text-xs text-foreground underline" onPress={() => router.push("/privacy")}>
             {t("legal.heading.privacyPolicy")}
           </Text>
         </View>

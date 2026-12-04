@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, Switch } from "react-native";
+import { Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { Section } from "@/ui/Section";
 import { SettingsRow } from "@/ui/SettingsRow";
@@ -72,13 +72,11 @@ export function OfflineSettingsSection() {
         label={t("offline.label.downloadOfflineFilesOverMobileData")}
         description={t("offline.description.weCheckForChangesOnAnyConnection")}
         border
-        right={
-          <Switch
-            testID="settings-offline-cellular"
-            value={allowCellular}
-            onValueChange={(v) => useOfflineStore.getState().setAllowCellular(v)}
-          />
-        }
+        toggle={{
+          testID: "settings-offline-cellular",
+          value: allowCellular,
+          onValueChange: (v) => useOfflineStore.getState().setAllowCellular(v),
+        }}
       />
       <SettingsRow
         icon="server-outline"

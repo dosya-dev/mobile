@@ -8,6 +8,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import type { TocItem } from "./bridge";
 import type { Bookmark } from "./readingState";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
+import { IconButton } from "@/ui/IconButton";
 
 type Tab = "contents" | "bookmarks";
 
@@ -30,8 +31,17 @@ export function TocSheet(props: {
 
   return (
     <Modal visible={props.visible} transparent animationType="slide" onRequestClose={props.onClose}>
-      <Pressable className="flex-1 justify-end bg-black/40" onPress={props.onClose}>
-        <View className="max-h-[70%] rounded-t-2xl bg-card" style={{ paddingBottom: sheetPad }}>
+      <View className="flex-1 justify-end bg-black/40">
+        {/* Sibling scrim behind the panel, not a wrapper around it: a
+            wrapping Pressable reads the whole sheet as one "close" element. */}
+        <Pressable
+          className="absolute inset-0"
+          onPress={props.onClose}
+          accessibilityRole="button"
+          accessibilityLabel={t("common.close")}
+          testID="toc-sheet-backdrop"
+        />
+        <View className="max-h-[70%] rounded-t-2xl bg-card" style={{ paddingBottom: sheetPad }} accessibilityViewIsModal onAccessibilityEscape={props.onClose}>
           {props.onBack ? (
             <View className="flex-row items-center border-b border-border px-4 py-2">
               <Pressable
@@ -95,21 +105,21 @@ export function TocSheet(props: {
                     <Text className="text-base text-foreground">{b.label}</Text>
                     <Text className="text-xs text-muted-foreground">{formatDateWith(b.createdAt, {})}</Text>
                   </Pressable>
-                  <Pressable
+                  <IconButton
                     testID={`remove-bookmark-${b.id}`}
-                    accessibilityRole="button"
                     accessibilityLabel={t("common.tooltip.removeBookmark")}
                     hitSlop={8}
                     onPress={() => props.onRemoveBookmark(b.id)}
-                  >
-                    <Icon name="trash-outline" size={20} color={tokens.destructive} />
-                  </Pressable>
+                    icon="trash-outline"
+                    size={20}
+                    color={tokens.destructive}
+                  />
                 </View>
               )}
             />
           )}
         </View>
-      </Pressable>
+      </View>
     </Modal>
   );
 }

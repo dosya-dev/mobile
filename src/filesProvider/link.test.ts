@@ -7,12 +7,13 @@ jest.mock("expo-modules-core", () => ({ requireOptionalNativeModule: () => null 
 
 import { linkFilesProvider, relinkFilesProvider, unlinkFilesProvider, __resetFilesProviderLink, type FilesProviderNative } from "./link";
 
-function fakeNative(storedUser: string | null, supported = true) {
+function fakeNative(storedUser: string | null, supported = true, canHoldSession?: boolean) {
   let stored: string | null = storedUser;
   const calls: string[] = [];
   const native: FilesProviderNative & { written: string | null } = {
     written: null,
     isSupported: () => supported,
+    ...(canHoldSession === undefined ? {} : { canHoldSession: () => canHoldSession }),
     storedUserId: () => stored,
     writeSession: (json: string) => {
       calls.push("write");
@@ -49,7 +50,24 @@ describe("linkFilesProvider", () => {
     expect(mockApiRequest).not.toHaveBeenCalled();
   });
 
-  it("does nothing on iOS 15, where the replicated File Provider API does not exist", async () => {
+  it("iOS 15: writes the session without registering a domain", async () => {
+    // The iMessage and share extensions run on iOS 15 and read this same
+    // session; only the Files location needs iOS 16.
+    mockApiRequest.mockResolvedValueOnce({ ok: true, access_token: "a", refresh_token: "r" });
+    const { native, calls } = fakeNative(null, false, true);
+    await linkFilesProvider("u1", native);
+    expect(JSON.parse(native.written!)).toMatchObject({ userId: "u1" });
+    expect(calls).toEqual(["write"]);
+  });
+
+  it("iOS 15: reuses a stored session for the same account without touching domains", async () => {
+    const { native, calls } = fakeNative("u1", false, true);
+    await linkFilesProvider("u1", native);
+    expect(mockApiRequest).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("old native without canHoldSession keeps today's behavior on iOS 15", async () => {
     const { native, calls } = fakeNative(null, false);
     await linkFilesProvider("u1", native);
     expect(mockApiRequest).not.toHaveBeenCalled();

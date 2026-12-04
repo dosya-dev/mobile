@@ -19,6 +19,7 @@ import type { VaultEntry } from "@/vault/engine";
 import { TransferBar } from "@/vault/ui/TransferBar";
 import { mimeFromName, extOf } from "@/vault/ui/mime";
 import { useT } from "@/lib/i18n";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * One Vault file, full-bleed on the viewer's dark stage.
@@ -188,17 +189,17 @@ export default function VaultFileScreen() {
       {/* The stage runs under the status bar, so the chrome brings its own
           insets rather than sitting in a SafeAreaView that would letterbox it. */}
       <View className="flex-row items-center px-3 pb-2" style={{ paddingTop: insets.top + 8 }}>
-        <Pressable
+        <IconButton
           testID="vault-file-back"
-          accessibilityRole="button"
           accessibilityLabel={t("common.action.goBack")}
           hitSlop={8}
           className="h-10 w-10 items-center justify-center rounded-full"
           style={{ backgroundColor: palette.chrome }}
           onPress={() => router.back()}
-        >
-          <Icon name="chevron-back" size={22} color={palette.fg} />
-        </Pressable>
+          icon="chevron-back"
+          size={22}
+          color={palette.fg}
+        />
         <Text className="ms-3 flex-1 text-base" numberOfLines={1} style={{ color: palette.fg }}>{name}</Text>
       </View>
 

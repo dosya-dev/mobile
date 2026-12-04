@@ -63,7 +63,7 @@ it("describes Personas and links how it protects privacy; no region, owner, plan
   mount();
   expect(screen.getByText("Groups the photos in this workspace by the people in them, so you can name them and search by name.")).toBeTruthy();
   fireEvent.press(screen.getByText("How Personas protects your privacy"));
-  expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith("https://dosya.dev/biometric-data-policy");
+  expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith("https://dosya.dev/biometric-data-policy/");
   for (const gone of [/region/i, /owner/i, /plan/i, /agree/i]) expect(screen.queryByText(gone)).toBeNull();
 });
 

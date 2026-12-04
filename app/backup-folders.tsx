@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Platform, ScrollView, Switch, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { Stack } from "expo-router";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
@@ -105,13 +105,11 @@ export default function BackupFolders() {
                     label={a.title}
                     description={t("common.label.countItems", { count: a.count.toLocaleString() })}
                     border={i < albums.length - 1}
-                    right={
-                      <Switch
-                        testID={`album-${a.id}`}
-                        value={isOn(a.id, albums)}
-                        onValueChange={(v) => toggle(a.id, v, albums)}
-                      />
-                    }
+                    toggle={{
+                      testID: `album-${a.id}`,
+                      value: isOn(a.id, albums),
+                      onValueChange: (v) => toggle(a.id, v, albums),
+                    }}
                   />
                 ))}
               </View>

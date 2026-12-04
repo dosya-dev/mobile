@@ -11,6 +11,10 @@ export function Button(props: {
   /** "brand": the green call to action (the paywall's Continue). */
   variant?: "primary" | "ghost" | "brand";
   testID?: string;
+  /** Spoken name when the title alone is not enough. Defaults to the title, also while loading. */
+  accessibilityLabel?: string;
+  /** Spoken after the name: what pressing does, when that is not obvious (a destructive confirm). */
+  accessibilityHint?: string;
 }) {
   const disabled = props.disabled || props.loading;
   const isGhost = props.variant === "ghost";
@@ -20,6 +24,11 @@ export function Button(props: {
     <Pressable
       testID={props.testID}
       accessibilityRole="button"
+      // While loading the label is a spinner: keep the title as the name, and
+      // say it is busy rather than leave an unnamed dimmed button.
+      accessibilityLabel={props.accessibilityLabel ?? props.title}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={{ disabled: !!disabled, busy: !!props.loading }}
       disabled={disabled}
       onPress={props.onPress}
       className={

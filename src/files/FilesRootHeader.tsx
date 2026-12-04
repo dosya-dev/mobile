@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useRouter } from "expo-router";
-import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
@@ -13,6 +12,7 @@ import { FILES_VIEWS, useFilesView } from "./filesViewStore";
 import { useFilesMenu } from "./menu/menuStore";
 import { workspaceIconProps } from "./WorkspacePickerSheet";
 import { Avatar } from "@/ui/Avatar";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * The header of the Files root: menu button, the workspace logo, the current view as the title with
@@ -36,16 +36,16 @@ export function FilesRootHeader({ tools }: { tools?: ReactNode }) {
 
   return (
     <View className="flex-row items-center gap-3 px-5 pt-4 pb-2">
-      <Pressable
+      <IconButton
         testID="files-menu-open"
-        accessibilityRole="button"
         accessibilityLabel={t("navigation.accessibility.menu")}
         hitSlop={8}
         className="shrink-0"
         onPress={openMenu}
-      >
-        <Icon name="menu" size={24} color={tokens.foreground} />
-      </Pressable>
+        icon="menu"
+        size={24}
+        color={tokens.foreground}
+      />
       {workspace ? (
         <View testID="files-workspace-logo" className="shrink-0" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Avatar {...workspaceIconProps(workspace)} size={32} radius={8} />
@@ -59,16 +59,16 @@ export function FilesRootHeader({ tools }: { tools?: ReactNode }) {
           {workspaceName}
         </Text>
       </View>
-      <Pressable
+      <IconButton
         testID="open-search"
-        accessibilityRole="button"
         accessibilityLabel={t("common.tooltip.search")}
         hitSlop={8}
         className="shrink-0"
         onPress={() => router.push("/search")}
-      >
-        <Icon name="search" size={22} color={tokens.foreground} />
-      </Pressable>
+        icon="search"
+        size={22}
+        color={tokens.foreground}
+      />
       {tools ? <View className="shrink-0 flex-row items-center gap-3" testID="files-header-tools">{tools}</View> : null}
       <NotificationBell />
     </View>

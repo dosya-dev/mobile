@@ -6,7 +6,9 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { fonts } from "@/theme/fonts";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { useT } from "@/lib/i18n";
+import { HIDDEN_SWITCH, ToggleArea } from "@/ui/SettingsRow";
 import type { ExpiryChoice } from "./expiry";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * The controls the create sheet and the edit sheet both draw.
@@ -22,8 +24,8 @@ export function Sheet({ visible, onClose, children }: { visible: boolean; onClos
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View className="flex-1 justify-end bg-black/50">
-        <Pressable className="flex-1" accessibilityLabel={t("common.close")} onPress={onClose} />
-        <View className="max-h-[88%] rounded-t-2xl border-t border-border bg-card" style={{ paddingBottom: pad }}>
+        <Pressable className="flex-1" accessibilityRole="button" accessibilityLabel={t("common.close")} onPress={onClose} />
+        <View className="max-h-[88%] rounded-t-2xl border-t border-border bg-card" style={{ paddingBottom: pad }} onAccessibilityEscape={onClose}>
           <View className="items-center pt-2">
             <View className="h-1 w-9 rounded-full bg-border" />
           </View>
@@ -46,9 +48,7 @@ export function SheetTitle({ title, subtitle, onClose }: { title: string; subtit
     <View>
       <View className="flex-row items-center gap-3">
         <Text className="flex-1 text-base text-foreground" style={{ fontFamily: fonts.bold }}>{title}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("common.close")} hitSlop={10} onPress={onClose}>
-          <Icon name="close" size={18} color={tokens.mutedForeground} />
-        </Pressable>
+        <IconButton accessibilityLabel={t("common.close")} hitSlop={10} onPress={onClose} icon="close" size={18} color={tokens.mutedForeground} />
       </View>
       {subtitle ? <Text className="mt-1 text-[11px] text-muted-foreground">{subtitle}</Text> : null}
     </View>
@@ -180,14 +180,14 @@ export function ToggleRow({ icon, label, hint, value, onChange, testID }: {
 }) {
   const { tokens } = useColorTheme();
   return (
-    <View className="flex-row items-start gap-3">
+    <ToggleArea label={label} hint={hint} value={value} onValueChange={onChange} className="flex-row items-start gap-3">
       <Icon name={icon as never} size={16} color={tokens.mutedForeground} style={{ marginTop: 2 }} />
       <View className="flex-1">
         <Text className="text-sm text-foreground">{label}</Text>
         {hint ? <Text className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{hint}</Text> : null}
       </View>
-      <Switch value={value} onValueChange={onChange} testID={testID} />
-    </View>
+      <Switch value={value} onValueChange={onChange} testID={testID} {...HIDDEN_SWITCH} />
+    </ToggleArea>
   );
 }
 
@@ -212,15 +212,15 @@ export function EmailChips({ emails, onRemove }: { emails: string[]; onRemove: (
       {emails.map((e) => (
         <View key={e} className="flex-row items-center gap-1.5 rounded-full bg-muted py-1 ps-3 pe-1.5">
           <Text className="text-xs text-foreground">{e}</Text>
-          <Pressable
-            accessibilityRole="button"
+          <IconButton
             accessibilityLabel={t("common.accessibility.removeMName", { mName: e })}
             testID={`remove-${e}`}
             hitSlop={6}
             onPress={() => onRemove(e)}
-          >
-            <Icon name="close" size={12} color={tokens.mutedForeground} />
-          </Pressable>
+            icon="close"
+            size={12}
+            color={tokens.mutedForeground}
+          />
         </View>
       ))}
     </View>

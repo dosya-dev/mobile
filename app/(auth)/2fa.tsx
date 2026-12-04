@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
+import { ErrorBanner } from "@/ui/ErrorText";
 import { useAuthStore } from "@/auth/authStore";
 import { fonts } from "@/theme/fonts";
 import { AuthCard } from "@/ui/AuthCard";
@@ -37,11 +38,7 @@ export default function TwoFactorScreen() {
     <AuthCard>
       <BrandHeader title={t("common.heading.twoFactorAuthentication")} subtitle={hint} />
 
-      {error ? (
-        <View className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5">
-          <Text className="text-sm text-destructive" style={{ fontFamily: fonts.regular }}>{error}</Text>
-        </View>
-      ) : null}
+      <ErrorBanner message={error} />
 
       <TextField
         label={isRecovery ? t("two-factor.label.recoveryCode") : t("common.label.code")}
@@ -50,6 +47,8 @@ export default function TwoFactorScreen() {
         onChangeText={setCode}
         keyboardType={isRecovery ? "default" : "number-pad"}
         autoCapitalize="none"
+        textContentType={isRecovery ? "none" : "oneTimeCode"}
+        autoComplete={isRecovery ? "off" : "one-time-code"}
       />
 
       <Button title={t("common.action.verify")} onPress={onSubmit} loading={submitting} testID="verify" />

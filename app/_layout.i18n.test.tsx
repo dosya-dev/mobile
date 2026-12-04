@@ -24,6 +24,8 @@ jest.mock("@/backup/background", () => ({
   // file's "purge on sign-out" tests depend on surviving a signedIn render).
   startAutoBackupTriggers: jest.fn(() => () => {}),
   settleBackgroundUploads: jest.fn(async () => {}),
+  // The signed-in catch-up pass (settle + run); see app/_layout.tsx.
+  runOptInBackup: jest.fn(async () => "ran"),
 }));
 
 // The gates each withhold their children behind an async check; the Stack's

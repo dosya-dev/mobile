@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
+import { ErrorBanner } from "@/ui/ErrorText";
 import { AuthCard } from "@/ui/AuthCard";
 import { BrandHeader } from "@/ui/BrandHeader";
 import { TextField } from "@/ui/TextField";
@@ -52,13 +53,7 @@ export default function ForgotPasswordScreen() {
         subtitle={t("forgot-password.description.enterYourEmailAndWeLlSendYouA6DigitCode")}
       />
 
-      {error ? (
-        <View className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5">
-          <Text className="text-sm text-destructive" style={{ fontFamily: fonts.regular }} testID="forgot-error">
-            {error}
-          </Text>
-        </View>
-      ) : null}
+      <ErrorBanner message={error} testID="forgot-error" />
 
       <TextField
         label={t("common.label.email")}
@@ -67,6 +62,8 @@ export default function ForgotPasswordScreen() {
         onChangeText={setEmail}
         keyboardType="email-address"
         autoCapitalize="none"
+        textContentType="emailAddress"
+        autoComplete="email"
         placeholder={t("common.placeholder.nameExampleCom")}
       />
 
@@ -85,7 +82,7 @@ export default function ForgotPasswordScreen() {
         <Text className="text-sm text-muted-foreground" style={{ fontFamily: fonts.regular }}>
           {t("forgot-password.description.rememberedIt")}{" "}
         </Text>
-        <Pressable testID="back-to-login" onPress={() => router.back()}>
+        <Pressable testID="back-to-login" accessibilityRole="link" onPress={() => router.back()}>
           <Text className="text-sm text-foreground underline" style={{ fontFamily: fonts.medium }}>
             {t("common.action.logIn")}
           </Text>

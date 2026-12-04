@@ -8,10 +8,9 @@
 // one entry at a time through archiveSave.ts - so it also owns the progress
 // readout and the Cancel control while that runs.
 import { useRef, useState } from "react";
-import { FlatList, Pressable, View } from "react-native";
+import { FlatList, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useRouter } from "expo-router";
-import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { Button } from "@/ui/Button";
 import { toast } from "@/ui/toast";
@@ -24,6 +23,7 @@ import { apiRequest } from "@/api/client";
 import { runFolderSave } from "@/archive/archiveSave";
 import { useArchiveSaveStore, type ArchiveSaveJob } from "@/archive/archiveSaveStore";
 import { localDigits } from "@/lib/format-locale";
+import { IconButton } from "@/ui/IconButton";
 
 // The root crumb (id null) has no stored name: its label is produced at render, so it follows the language.
 type Crumb = { id: string | null; name: string };
@@ -133,16 +133,16 @@ export default function PickArchiveDestination() {
         <Text numberOfLines={1} className="text-xs text-muted-foreground">{t("archive.label.savingWhatFromArchiveName", { what, archiveName: job.archiveName })}</Text>
         <View className="mt-1 flex-row items-center gap-2">
           {crumbs.length > 1 && (
-            <Pressable
-              accessibilityRole="button"
+            <IconButton
               accessibilityLabel={t("archive.label.upOneFolder")}
               hitSlop={8}
               disabled={busy}
               onPress={() => setCrumbs((c) => c.slice(0, -1))}
               className="h-8 w-8 items-center justify-center"
-            >
-              <Icon name="chevron-back" size={18} color={tokens.foreground} />
-            </Pressable>
+              icon="chevron-back"
+              size={18}
+              color={tokens.foreground}
+            />
           )}
           <Text numberOfLines={1} className="text-base font-semibold text-foreground">
             {crumbs.map((c) => (c.id === null ? t("sync.label.root") : c.name)).join(" / ")}

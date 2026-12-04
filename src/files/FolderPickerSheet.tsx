@@ -34,7 +34,7 @@ export function FolderPickerSheet({ visible, loading, rows, title, onPick, onClo
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable className="flex-1 bg-black/40" onPress={onClose} accessibilityRole="button" accessibilityLabel={t("common.close")} />
-      <View testID={`${testIDPrefix}-folder-picker`} className="max-h-[70%] rounded-t-2xl bg-background" style={{ paddingBottom: bottomPad }}>
+      <View testID={`${testIDPrefix}-folder-picker`} className="max-h-[70%] rounded-t-2xl bg-background" style={{ paddingBottom: bottomPad }} onAccessibilityEscape={onClose}>
         <SheetHandle onDismiss={onClose} testID={`${testIDPrefix}-folder-picker-handle`}>
           <View className="flex-row items-center justify-between pb-2">
             <Text className="text-base text-foreground" style={{ fontFamily: fonts.bold }} accessibilityRole="header">{title}</Text>

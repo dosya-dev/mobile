@@ -1,6 +1,7 @@
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Screen } from "@/ui/Screen";
 import { Section } from "@/ui/Section";
 import { Avatar } from "@/ui/Avatar";
@@ -40,8 +41,8 @@ export default function WorkspaceDashboardScreen() {
           <View className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError || !data ? (
           <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("dashboard.error.couldnTLoadYourDashboard")}</Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("dashboard.error.couldnTLoadYourDashboard")}</ErrorText>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
           <DashboardBody data={data} onOpen={openWorkspace} />

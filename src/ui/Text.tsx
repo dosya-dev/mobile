@@ -1,11 +1,56 @@
-import { Platform, Text as RNText, StyleSheet, type TextProps } from "react-native";
+import { useSyncExternalStore, type Ref } from "react";
+import { AccessibilityInfo, Platform, Text as RNText, StyleSheet, type TextProps } from "react-native";
 import { fonts } from "@/theme/fonts";
 import { currentLocale } from "@/lib/i18n";
 import { layoutIsRtl } from "@/lib/direction";
 
 const ALIGN_CLASS = /(^|\s)text-(left|center|right|justify|start|end)(\s|$)/;
 
-type Props = TextProps & { className?: string };
+type Props = TextProps & { className?: string; ref?: Ref<RNText> };
+
+/**
+ * iOS "Bold Text" (Settings > Accessibility > Display & Text Size). The system
+ * emboldens its own fonts, never a bundled one, so the app's Space Grotesk
+ * stayed thin for people who turned it on. One subscription for the whole
+ * app, read by every Text through useSyncExternalStore.
+ */
+let boldText = false;
+let boldSubscribed = false;
+const boldListeners = new Set<() => void>();
+
+function setBoldText(on: boolean): void {
+  if (on === boldText) return;
+  boldText = on;
+  boldListeners.forEach((l) => l());
+}
+
+function subscribeBoldText(listener: () => void): () => void {
+  if (!boldSubscribed && Platform.OS === "ios") {
+    boldSubscribed = true;
+    try {
+      void AccessibilityInfo.isBoldTextEnabled?.().then((on) => setBoldText(!!on)).catch(() => {});
+      AccessibilityInfo.addEventListener?.("boldTextChanged", (on) => setBoldText(!!on));
+    } catch {
+      // No accessibility module (a test environment): stay at the regular weights.
+    }
+  }
+  boldListeners.add(listener);
+  return () => { boldListeners.delete(listener); };
+}
+
+const readBoldText = () => boldText;
+
+/** One weight heavier for Bold Text: regular -> medium -> bold. Mono and other families stay. */
+export function boldStep(family: string): string {
+  if (family === fonts.regular) return fonts.medium;
+  if (family === fonts.medium) return fonts.bold;
+  return family;
+}
+
+/** Test seam: what the Bold Text listener would set. */
+export function __setBoldTextForTest(on: boolean): void {
+  setBoldText(on);
+}
 
 /**
  * Text that renders in Space Grotesk - the same family the web app uses.
@@ -34,11 +79,13 @@ function familyForClassName(className: string): string | null {
 }
 
 export function Text({ className, style, ...rest }: Props) {
+  const bold = useSyncExternalStore(subscribeBoldText, readBoldText, readBoldText);
   const flat = (StyleSheet.flatten(style) ?? {}) as { fontFamily?: string; fontWeight?: string | number; textAlign?: string };
-  const family =
+  const resolved =
     flat.fontFamily ??
     (className ? familyForClassName(className) : null) ??
     familyForWeight(flat.fontWeight);
+  const family = bold ? boldStep(resolved) : resolved;
 
   // Family first so an explicit caller style still overrides it. Arabic and
   // Persian letters join, so tracking would break the words apart: it goes
@@ -59,7 +106,7 @@ export function Text({ className, style, ...rest }: Props) {
   return (
     <RNText
       className={className}
-      style={joined ? [start, style, { letterSpacing: 0 }] : [start, style]}
+      style={[start, style, ...(bold ? [{ fontFamily: family }] : []), ...(joined ? [{ letterSpacing: 0 }] : [])]}
       {...rest}
     />
   );

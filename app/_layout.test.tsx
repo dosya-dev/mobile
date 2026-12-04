@@ -22,6 +22,7 @@ jest.mock("@/backup/background", () => ({
   // file's "purge on sign-out" tests depend on surviving a signedIn render).
   startAutoBackupTriggers: jest.fn(() => () => {}),
   settleBackgroundUploads: jest.fn(async () => {}),
+  runOptInBackup: jest.fn(async () => "ran"),
 }));
 
 // Personas background scheduling (src/personas/device/schedule.ts) is tested
@@ -217,23 +218,24 @@ describe("launch: offline cold start", () => {
     expect(sweepSessionCaches).toHaveBeenCalled();
   });
 
-  it("settles the background uploads iOS finished while the app was not running", async () => {
-    // iOS relaunches the app to hand these results over; nothing else in the
-    // process asks for them, so a start that skips this leaves finished
-    // uploads unregistered and their staged copies on disk. It waits for the
-    // session, though: registering them is an API call.
-    const { settleBackgroundUploads } = jest.requireMock("@/backup/background");
+  it("settles finished background uploads and runs a catch-up pass once signed in", async () => {
+    // iOS relaunches the app to hand finished uploads over; nothing else in
+    // the process asks for them. runOptInBackup settles them first, then runs
+    // the pass a launch or a sign-in never got from the auto triggers (so a
+    // re-login with auto-backup on sat at "Protected" until a tap). It waits
+    // for the session: both are API calls.
+    const { runOptInBackup } = jest.requireMock("@/backup/background");
     useAuthStore.setState({ status: "signedIn", user: { id: "u1" }, hydrate: jest.fn(), pending2fa: null } as never);
     render(<RootLayout />);
-    await waitFor(() => expect(settleBackgroundUploads).toHaveBeenCalled());
+    await waitFor(() => expect(runOptInBackup).toHaveBeenCalled());
   });
 
-  it("does not settle in a signed-out process", async () => {
-    const { settleBackgroundUploads } = jest.requireMock("@/backup/background");
-    (settleBackgroundUploads as jest.Mock).mockClear();
+  it("does not settle or run in a signed-out process", async () => {
+    const { runOptInBackup } = jest.requireMock("@/backup/background");
+    (runOptInBackup as jest.Mock).mockClear();
     renderSignedOut();
     await waitFor(() => expect(jest.requireMock("@/lib/queryPersist").restoreQueryCache).toHaveBeenCalled());
-    expect(settleBackgroundUploads).not.toHaveBeenCalled();
+    expect(runOptInBackup).not.toHaveBeenCalled();
   });
 });
 

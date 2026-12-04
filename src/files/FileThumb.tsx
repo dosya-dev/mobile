@@ -83,6 +83,8 @@ export function FileThumb({ file, variant, live }: { file: FileItem; variant: "l
       <View testID="file-thumb" style={[variant === "photo" ? BOX.photo : isGrid ? BOX.grid : BOX.list, { backgroundColor: tokens.muted }]}>
         <ExpoImage
           testID={`thumb-img-${file.id}`}
+          // Smart Invert must leave photos (and coloured icons) as they are.
+          accessibilityIgnoresInvertColors
           source={{ uri: source.uri, headers: source.headers }}
           style={{ width: "100%", height: "100%" }}
           contentFit="cover"

@@ -10,7 +10,7 @@ it("the thumbnail a face is cropped from: 256 px, with the bearer token", () => 
 });
 
 it("the privacy link is the Biometric data policy", () => {
-  expect(PERSONAS_PRIVACY_URL).toBe("https://dosya.dev/biometric-data-policy");
+  expect(PERSONAS_PRIVACY_URL).toBe("https://dosya.dev/biometric-data-policy/");
 });
 
 describe("faceCrop", () => {

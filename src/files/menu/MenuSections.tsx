@@ -19,6 +19,7 @@ import type { FileItem } from "../types";
 import type { MessageKey } from "@/i18n/keys";
 import { useFilesMenu } from "./menuStore";
 import { MenuEnter, MenuRow, MenuSectionTitle } from "./MenuRow";
+import { IconButton } from "@/ui/IconButton";
 
 /** Favourites shown in the menu before "See all". */
 export const MENU_FAVOURITES_MAX = 8;
@@ -74,16 +75,16 @@ export function WorkspaceCard({ index }: { index: number }) {
           </View>
           <Icon name="chevron-down" size={16} color={tokens.mutedForeground} />
         </Pressable>
-        <Pressable
+        <IconButton
           testID="files-menu-workspace-settings"
-          accessibilityRole="button"
           accessibilityLabel={t("common.label.workspaceSettings")}
           hitSlop={8}
           className="h-9 w-9 items-center justify-center rounded-lg"
           onPress={() => pick(() => router.push("/workspace-settings"))}
-        >
-          <Icon name="settings-outline" size={20} color={tokens.mutedForeground} />
-        </Pressable>
+          icon="settings-outline"
+          size={20}
+          color={tokens.mutedForeground}
+        />
       </View>
       {/* Switching keeps the current Files view and leaves the menu open on the new workspace. */}
       <WorkspacePickerSheet visible={picking} onClose={() => setPicking(false)} />
@@ -230,15 +231,15 @@ export function GroupsSection({ index }: { index: number }) {
         index={index}
         label={t("settings.label.groups")}
         action={
-          <Pressable
+          <IconButton
             testID="files-menu-groups-add"
-            accessibilityRole="button"
             accessibilityLabel={t("groups.action.newGroup")}
             hitSlop={8}
             onPress={() => pick(() => router.push("/groups"))}
-          >
-            <Icon name="add" size={18} color={tokens.mutedForeground} />
-          </Pressable>
+            icon="add"
+            size={18}
+            color={tokens.mutedForeground}
+          />
         }
       />
       {data && data.length === 0 ? (

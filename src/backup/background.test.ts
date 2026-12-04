@@ -16,6 +16,7 @@ const mockManuallyStopped = { value: false };
 jest.mock("./orchestrator", () => ({
   runBackup: jest.fn(async () => ({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0 })),
   isManuallyStopped: jest.fn(() => mockManuallyStopped.value),
+  clearManualStop: jest.fn(() => { mockManuallyStopped.value = false; }),
 }));
 jest.mock("@/auth/authStore", () => ({ getAccessToken: jest.fn(() => "dosm_tok") }));
 // The iOS background transport, and the native module behind it. Both are
@@ -57,9 +58,10 @@ import * as TaskManager from "expo-task-manager";
 import {
   runBackupIfAllowed, startMediaChangeListener, startAutoBackupTriggers, registerBackupTask,
   defineBackupTask, startBackgroundUploadEvents, settleBackgroundUploads, __settleIdle, BACKUP_TASK,
+  runOptInBackup,
 } from "./background";
 import { useBackupRun } from "./runState";
-import { useBackupSettings, DEFAULT_BACKUP_SETTINGS, __resetBackupSettingsHydration } from "./settings";
+import { useBackupSettings, DEFAULT_BACKUP_SETTINGS, __resetBackupSettingsHydration, getLastRunAt } from "./settings";
 import { DEFAULT_BACKUP_FILTERS } from "./filters";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { runBackup } from "./orchestrator";
@@ -92,6 +94,50 @@ beforeEach(() => {
   mockSecureMem.clear();
   __resetUploadBlockHydration();
   jest.clearAllMocks();
+});
+
+describe("runBackupIfAllowed - records the run", () => {
+  // "Protected" needs a recorded run. Only the manual button wrote the time,
+  // so an automatic pass that checked everything still left the screen at
+  // "Start backup · Never run" (1.2.1 build 71).
+  it("records the last-run time after an automatic pass", async () => {
+    expect(await runBackupIfAllowed()).toBe("ran");
+    expect(await getLastRunAt()).not.toBeNull();
+  });
+
+  it("does not record one when the pass was skipped", async () => {
+    mockManuallyStopped.value = true;
+    try {
+      expect(await runBackupIfAllowed()).toBe("skipped-user-stopped");
+      expect(await getLastRunAt()).toBeNull();
+    } finally {
+      mockManuallyStopped.value = false;
+    }
+  });
+});
+
+describe("runOptInBackup", () => {
+  // Turning automatic backup on, or signing in, fires none of the auto
+  // triggers, so these call it. A sign-out's purge sets the manual-stop latch
+  // (stopBackup) and it outlived the next sign-in, blocking every auto run
+  // until a tap (Firat, 1.2.1 build 69).
+  it("runs now, clearing a manual stop left by a sign-out", async () => {
+    mockManuallyStopped.value = true;
+    expect(await runOptInBackup()).toBe("ran");
+    expect(runBackup).toHaveBeenCalled();
+    expect(mockManuallyStopped.value).toBe(false);
+  });
+
+  it("still applies every other gate", async () => {
+    // Signed out for the whole call (the settle step reads the token too).
+    (getAccessToken as jest.Mock).mockReturnValue(null);
+    try {
+      expect(await runOptInBackup()).toBe("skipped-no-auth");
+      expect(runBackup).not.toHaveBeenCalled();
+    } finally {
+      (getAccessToken as jest.Mock).mockReturnValue("dosm_tok");
+    }
+  });
 });
 
 describe("runBackupIfAllowed", () => {

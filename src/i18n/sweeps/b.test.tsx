@@ -213,7 +213,7 @@ describe("unit B in Turkish", () => {
     );
     await expectClean(wrap(<FileBrowser folderId={null} />), {
       after: async () => {
-        fireEvent.press(screen.getByTestId("more-folder-fo1"));
+        fireEvent.press(screen.getByTestId("more-folder-fo1", { includeHiddenElements: true }));
         fireEvent.press(screen.getByText("Gizlemeyi kaldır"));
       },
     });
@@ -450,7 +450,7 @@ describe("alerts", () => {
         listState({ data: { pages: [{ folders: [], files: [file({ id: "still", name: "IMG.heic", mime_type: "image/heic", extension: "heic", live_video_id: "vid" })], breadcrumbs: [], pagination: { page: 1, total_pages: 1 } }] } }),
       );
       await renderInLocale(wrap(<FileBrowser folderId={null} />), "tr");
-      fireEvent.press(screen.getByTestId("more-still"));
+      fireEvent.press(screen.getByTestId("more-still", { includeHiddenElements: true }));
       fireEvent.press(screen.getByText("Sil"));
       fireEvent.press(screen.getByTestId("confirm"));
       await waitFor(() => expect(alerts.calls.length).toBe(1));

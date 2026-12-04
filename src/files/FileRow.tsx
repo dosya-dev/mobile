@@ -18,12 +18,16 @@ import { SelectCheck } from "./SelectCheck";
 import { LONG_PRESS_MS } from "./dragTiming";
 import type { DragHandle } from "./dragHandle";
 import { OfflineFileBadge } from "@/offline/ui/OfflineBadge";
+import { useOfflineFileState } from "@/offline/ui/offlineState";
+import { fileRowLabel, rowActions } from "./rowA11y";
 
 const noop = () => {};
 
 /** Memoised: a tap in selection mode re-renders this row only, given stable callbacks from the caller. */
-export const FileRow = memo(function FileRow({ file, onPress, onMore, selectable, checks, selected, onToggleSelect, drag, row }: {
+export const FileRow = memo(function FileRow({ file, onPress, onMore, onSelect, onDelete, selectable, checks, selected, onToggleSelect, drag, row }: {
   file: FileItem; onPress: () => void; onMore?: () => void;
+  /** Screen-reader actions for the row's swipe buttons (SwipeRow): start a selection with this file, delete it. */
+  onSelect?: () => void; onDelete?: () => void;
   /** Selection mode: a tap toggles instead of opening, a check replaces the more button. */
   selectable?: boolean; selected?: boolean; onToggleSelect?: () => void;
   /** Check circle mounted (defaults to `selectable`); stays true through the selection exit fade. */
@@ -46,6 +50,9 @@ export const FileRow = memo(function FileRow({ file, onPress, onMore, selectable
   // row reports one whether or not the viewer that began it is still open.
   const download = useDownloadStore((s) => s.entries[file.id]);
   const dl = ringState(download);
+  const offline = useOfflineFileState(file.id);
+  const a11y = rowActions({ onPress, onMore, selectable, selected, onToggleSelect, onSelect, onDelete }, t);
+  const a11yExtra = twin ? t("common.label.livePhotoVideo") : still ? t("common.label.live") : dl === "idle" ? null : ringLabel(dl);
 
   const body = (
     <View testID={drag ? `drag-file-${file.id}` : undefined} collapsable={false}>
@@ -55,6 +62,10 @@ export const FileRow = memo(function FileRow({ file, onPress, onMore, selectable
         // Pressable from firing onPress when the finger lifts after a hold.
         onLongPress={drag ? noop : undefined}
         delayLongPress={drag ? LONG_PRESS_MS : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={fileRowLabel(file, { offline, extra: a11yExtra }, t)}
+        accessibilityActions={a11y.accessibilityActions}
+        onAccessibilityAction={a11y.onAccessibilityAction}
         accessibilityState={selectable ? { selected: !!selected } : undefined}
         className={`flex-row items-center gap-3 py-3 border-b border-border ${twin ? "ps-11 pe-5" : "px-5"} ${selected ? "bg-primary/10" : ""}`}
         testID={twin ? `live-twin-row-${file.id}` : undefined}
@@ -94,7 +105,18 @@ export const FileRow = memo(function FileRow({ file, onPress, onMore, selectable
         {file.is_hidden ? <Icon name="eye-off" size={16} color={tokens.mutedForeground} testID={`hidden-${file.id}`} /> : null}
         {file.share_count > 0 ? <Icon name="link" size={16} color={tokens.mutedForeground} /> : null}
         {onMore && !selectable ? (
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={onMore} testID={`more-${file.id}`}>
+          // Reached through the row's "More actions" action: a button nested
+          // in the row Pressable is not separately focusable on iOS. hitSlop
+          // makes the 20pt dots a 44pt target for touch.
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("files.action.moreActions")}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            hitSlop={12}
+            onPress={onMore}
+            testID={`more-${file.id}`}
+          >
             <MoreDots size={20} color={tokens.mutedForeground} />
           </Pressable>
         ) : null}

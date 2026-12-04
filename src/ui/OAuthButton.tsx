@@ -53,11 +53,13 @@ export function OAuthButton(props: {
       <Pressable
         testID={props.testID}
         accessibilityRole="button"
+        accessibilityLabel={t(LABEL[props.provider])}
+        accessibilityState={{ disabled: !!props.disabled }}
         disabled={props.disabled}
         onPress={props.onPress}
         style={isApple ? { backgroundColor: APPLE.bg, borderColor: APPLE.border } : undefined}
         className={
-          "h-12 flex-row items-center justify-center gap-2 rounded-lg border " +
+          "min-h-12 flex-row items-center justify-center gap-2 rounded-lg border " +
           (isApple ? "" : filled ? "border-transparent bg-primary" : "border-border bg-card") +
           (props.disabled ? " opacity-60" : "")
         }

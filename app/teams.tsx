@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { ActionSheet } from "@/ui/ActionSheet";
 import { Icon } from "@/ui/Icon";
 import { Pressable } from "react-native";
+import { IconButton } from "@/ui/IconButton";
 
 function errMessage(t: T, e: unknown): string {
   return e instanceof Error ? e.message : t("common.error.somethingWentWrongTryAgain");
@@ -145,7 +146,7 @@ export default function TeamsScreen() {
             <Text className="mb-3 text-center text-destructive" style={{ fontFamily: fonts.regular }}>
               {t("team.error.couldnTLoadMembersYourRoleMayNotAllowViewingThem")}
             </Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
           <>
@@ -253,15 +254,15 @@ export default function TeamsScreen() {
                         only outcome is a 403. Never on the caller's own row: the
                         server permits self-removal, so this button removed YOU. */}
                     {!item.is_you && item.role_id !== "role_owner" && canManageRoles ? (
-                      <Pressable
+                      <IconButton
                         testID={`remove-${item.membership_id}`}
-                        accessibilityRole="button"
                         accessibilityLabel={t("common.accessibility.removeMName", { mName: item.name || item.email })}
                         hitSlop={8}
                         onPress={() => setRemoving(item)}
-                      >
-                        <Icon name="close-circle-outline" size={20} color={tokens.destructive} />
-                      </Pressable>
+                        icon="close-circle-outline"
+                        size={20}
+                        color={tokens.destructive}
+                      />
                     ) : null}
                   </View>
                 )}

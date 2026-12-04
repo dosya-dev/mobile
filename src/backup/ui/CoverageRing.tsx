@@ -350,7 +350,7 @@ export function CoverageRing({
           </Svg>
         </View>
         <View pointerEvents="none" style={{ position: "absolute", width: FRAME, height: FRAME, zIndex: 1 }}>
-          <RingFiles mode={filesMode} files={files} box={FRAME} radius={FILES_RADIUS} />
+          <RingFiles mode={filesMode} files={files} box={FRAME} radius={FILES_RADIUS} ring={RADIUS} />
         </View>
         <Pressable
           testID={running ? "backup-stop" : "backup-now"}

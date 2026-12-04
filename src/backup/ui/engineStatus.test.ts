@@ -24,6 +24,23 @@ describe("deriveEngineStatus", () => {
   });
 });
 
+describe("deriveEngineStatus - Protected must be earned", () => {
+  // After a sign-out the ledger is empty and no run has happened, so an idle
+  // engine with auto-backup on has checked nothing. "Protected" there was a
+  // false claim (Firat, 1.2.1 build 69): it must read as ready to start.
+  it("is ready, not protected, until a pass has run since sign-in", () => {
+    const idle = { phase: "idle" as const, hasActiveUploads: false, blocked: false, autoBackup: true };
+    expect(deriveEngineStatus({ ...idle, unverified: true })).toBe("ready");
+    expect(deriveEngineStatus({ ...idle, unverified: false })).toBe("protected");
+  });
+
+  it("leaves running, paused and stopped states alone", () => {
+    expect(deriveEngineStatus({ phase: "scanning", hasActiveUploads: false, blocked: false, autoBackup: true, unverified: true })).toBe("scanning");
+    expect(deriveEngineStatus({ phase: "idle", hasActiveUploads: false, blocked: true, autoBackup: true, unverified: true })).toBe("paused");
+    expect(deriveEngineStatus({ phase: "idle", hasActiveUploads: false, blocked: false, autoBackup: true, stoppedWithPending: true, unverified: true })).toBe("stopped");
+  });
+});
+
 describe("engineLabel", () => {
   it.each([
     ["scanning", "Scanning…"],

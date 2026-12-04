@@ -1,5 +1,23 @@
-import FileProvider
 import Foundation
+
+/// Failures that are not an HTTP answer from the API. Each extension maps these
+/// onto its own UI (the Files target onto File Provider errors).
+enum DosyaAPIFailure: Error, LocalizedError {
+  /// No linked session, or the server rejected its refresh.
+  case notSignedIn
+  /// No network, a timeout, or a status the client cannot act on.
+  case unreachable
+  /// A presigned download answered 404.
+  case notFound
+
+  var errorDescription: String? {
+    switch self {
+    case .notSignedIn: return "Open the dosya.dev app to sign in."
+    case .unreachable: return "dosya.dev could not be reached."
+    case .notFound: return "That file no longer exists."
+    }
+  }
+}
 
 /// A refused API call, with the server's own message.
 struct APIError: Error, LocalizedError {
@@ -55,11 +73,7 @@ actor APIClient {
     return stored
   }
 
-  private func notSignedIn() -> Error {
-    NSFileProviderError(.notAuthenticated, userInfo: [
-      NSLocalizedDescriptionKey: "Open the dosya.dev app to sign in.",
-    ])
-  }
+  private func notSignedIn() -> Error { DosyaAPIFailure.notSignedIn }
 
   private func refresh(after failedAccess: String) async throws {
     if let running = refreshing {
@@ -72,13 +86,24 @@ actor APIClient {
     try await task.value
   }
 
+  /// Under RefreshLock: another extension process may be refreshing this same
+  /// session, and the keychain read below must see what it saved.
   private func performRefresh(after failedAccess: String) async throws {
-    // The app may have minted a fresh session since this one was read.
-    if let disk = SessionKeychain.load(), disk.access != failedAccess {
+    try await RefreshLock.withLock { try await self.performRefreshLocked(after: failedAccess) }
+  }
+
+  private func performRefreshLocked(after failedAccess: String) async throws {
+    let current: LinkedSession
+    switch RefreshPolicy.before(disk: SessionKeychain.load(), failedAccess: failedAccess) {
+    case .signedOut:
+      session = nil
+      throw notSignedIn()
+    case .adopt(let disk):
       session = disk
       return
+    case .refresh(let disk):
+      current = disk
     }
-    let current = try currentSession()
     for attempt in 0..<2 {
       var request = URLRequest(url: try url(current, "/api/auth/mobile/refresh", query: [:]))
       request.httpMethod = "POST"
@@ -91,37 +116,45 @@ actor APIClient {
         let tokens = try JSONDecoder().decode(TokenResponse.self, from: data)
         let next = LinkedSession(access: tokens.access_token, refresh: tokens.refresh_token,
                                  apiBaseUrl: current.apiBaseUrl, userId: current.userId)
-        SessionKeychain.save(next)
-        session = next
+        try apply(RefreshPolicy.afterSuccess(diskNow: SessionKeychain.load(), used: current, next: next))
         return
       case 401:
         // Rejected. Unless the app replaced the session meanwhile, it is dead:
         // clear it so the app mints a new one the next time it opens.
-        if let disk = SessionKeychain.load(), disk.refresh != current.refresh {
-          session = disk
-          return
-        }
-        SessionKeychain.clear()
-        session = nil
-        throw notSignedIn()
+        try apply(RefreshPolicy.afterRejected(diskNow: SessionKeychain.load(), used: current))
+        return
       case 503 where attempt == 0:
         // The server is finishing a concurrent rotation of this same token.
         try await Task.sleep(nanoseconds: 2_000_000_000)
       default:
-        throw NSFileProviderError(.serverUnreachable)
+        throw DosyaAPIFailure.unreachable
       }
     }
-    throw NSFileProviderError(.serverUnreachable)
+    throw DosyaAPIFailure.unreachable
+  }
+
+  private func apply(_ after: RefreshPolicy.After) throws {
+    switch after {
+    case .save(let next):
+      SessionKeychain.save(next)
+      session = next
+    case .adopt(let disk):
+      session = disk
+    case .signedOut:
+      SessionKeychain.clear()
+      session = nil
+      throw notSignedIn()
+    }
   }
 
   // MARK: Requests
 
   private func url(_ session: LinkedSession, _ path: String, query: [String: String?]) throws -> URL {
     let absolute = path.hasPrefix("http") ? path : session.apiBaseUrl + path
-    guard var components = URLComponents(string: absolute) else { throw NSFileProviderError(.serverUnreachable) }
+    guard var components = URLComponents(string: absolute) else { throw DosyaAPIFailure.unreachable }
     let items = query.compactMap { key, value in value.map { URLQueryItem(name: key, value: $0) } }
     if !items.isEmpty { components.queryItems = (components.queryItems ?? []) + items.sorted { $0.name < $1.name } }
-    guard let url = components.url else { throw NSFileProviderError(.serverUnreachable) }
+    guard let url = components.url else { throw DosyaAPIFailure.unreachable }
     return url
   }
 
@@ -134,7 +167,8 @@ actor APIClient {
     json: [String: Any]? = nil,
     body: Data? = nil,
     upload: URL? = nil,
-    contentType: String? = nil
+    contentType: String? = nil,
+    progress: ((Double) -> Void)? = nil
   ) async throws -> Data {
     var retried = false
     while true {
@@ -153,7 +187,8 @@ actor APIClient {
       let response: URLResponse
       do {
         if let upload {
-          (data, response) = try await urlSession.upload(for: request, fromFile: upload)
+          let delegate = progress.map(UploadProgressDelegate.init)
+          (data, response) = try await urlSession.upload(for: request, fromFile: upload, delegate: delegate)
         } else if let body {
           (data, response) = try await urlSession.upload(for: request, from: body)
         } else {
@@ -162,18 +197,24 @@ actor APIClient {
       } catch let error as URLError where error.code == .cancelled {
         throw CancellationError()
       } catch is URLError {
-        throw NSFileProviderError(.serverUnreachable)
+        throw DosyaAPIFailure.unreachable
       }
 
       let http = response as? HTTPURLResponse
       let status = http?.statusCode ?? 0
       noteServerDate(http)
-      if status == 401 && !retried {
+      switch RefreshPolicy.response(status: status, alreadyRetried: retried) {
+      case .ok:
+        return data
+      case .refreshAndRetry:
         retried = true
         try await refresh(after: current.access)
         continue
+      case .signedOut:
+        throw notSignedIn()
+      case .failed:
+        break
       }
-      if (200..<300).contains(status) { return data }
       let parsed = try? JSONDecoder().decode(ErrorBody.self, from: data)
       throw APIError(method: method, status: status, message: parsed?.error ?? "Request failed (\(status))",
                      code: parsed?.error_code ?? parsed?.error, currentVersion: parsed?.current_version)
@@ -205,7 +246,7 @@ actor APIClient {
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard (200..<300).contains(status) else {
       try? FileManager.default.removeItem(at: temp)
-      throw status == 404 ? NSFileProviderError(.noSuchItem) : NSFileProviderError(.serverUnreachable)
+      throw status == 404 ? DosyaAPIFailure.notFound : DosyaAPIFailure.unreachable
     }
     try? FileManager.default.removeItem(at: destination)
     try FileManager.default.moveItem(at: temp, to: destination)
@@ -213,7 +254,7 @@ actor APIClient {
 
   // MARK: Workspaces
 
-  /// Workspaces the Files location shows: every membership except Vault ones.
+  /// Workspaces the extensions show: every membership except Vault ones.
   /// Cached briefly because item lookups for workspace roots are frequent.
   func workspaces(fresh: Bool = false) async throws -> [WorkspaceDTO] {
     if !fresh, let cache = workspaceCache, Date().timeIntervalSince(cache.at) < 60 { return cache.list }
@@ -234,26 +275,15 @@ actor APIClient {
   }
 }
 
-/// Maps anything thrown while serving iOS onto the error domains the File
-/// Provider framework understands, so it knows whether to retry, ask the user to
-/// sign in, or give up on the item.
-func providerError(_ error: Error) -> Error {
-  if error is CancellationError { return CocoaError(.userCancelled) }
-  let ns = error as NSError
-  if ns.domain == NSFileProviderErrorDomain || ns.domain == NSCocoaErrorDomain { return error }
-  guard let api = error as? APIError else { return NSFileProviderError(.serverUnreachable) }
-  switch api.status {
-  case 401: return NSFileProviderError(.notAuthenticated)
-  case 403:
-    let code: CocoaError.Code = api.method == "GET" ? .fileReadNoPermission : .fileWriteNoPermission
-    return CocoaError(code, userInfo: [NSLocalizedDescriptionKey: api.message])
-  case 404: return NSFileProviderError(.noSuchItem)
-  case 409 where api.isNameCollision: return NSFileProviderError(.filenameCollision)
-  case 429, 500...599: return NSFileProviderError(.serverUnreachable)
-  default:
-    if api.message.localizedCaseInsensitiveContains("storage") {
-      return NSFileProviderError(.insufficientQuota)
-    }
-    return NSFileProviderError(.cannotSynchronize, userInfo: [NSLocalizedDescriptionKey: api.message])
+/// Reports the bytes sent by one upload task as 0...1.
+private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate {
+  private let report: (Double) -> Void
+
+  init(_ report: @escaping (Double) -> Void) { self.report = report }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                  totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+    guard totalBytesExpectedToSend > 0 else { return }
+    report(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
   }
 }

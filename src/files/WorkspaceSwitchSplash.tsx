@@ -7,6 +7,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { workspaceIconUrl } from "./workspace-format";
 import type { Workspace } from "./types";
 import { useT } from "@/lib/i18n";
+import { useReducedMotion } from "react-native-reanimated";
 
 /**
  * The switching-workspace splash, matching web's: the workspace's own icon over the app
@@ -22,16 +23,23 @@ export function WorkspaceSwitchSplash({ workspace }: { workspace: Workspace | nu
   const { tokens } = useColorTheme();
   const fade = useRef(new Animated.Value(0)).current;
   const zoom = useRef(new Animated.Value(0.75)).current;
+  const reduced = useReducedMotion();
 
   useEffect(() => {
     if (!workspace) return;
+    if (reduced) {
+      // Reduce Motion: the splash still covers the swap, it just appears.
+      fade.setValue(1);
+      zoom.setValue(1);
+      return;
+    }
     fade.setValue(0);
     zoom.setValue(0.75);
     Animated.parallel([
       Animated.timing(fade, { toValue: 1, duration: 200, useNativeDriver: true }),
       Animated.timing(zoom, { toValue: 1, duration: 300, easing: Easing.out(Easing.back(1.5)), useNativeDriver: true }),
     ]).start();
-  }, [workspace, fade, zoom]);
+  }, [workspace, fade, zoom, reduced]);
 
   if (!workspace) return null;
 

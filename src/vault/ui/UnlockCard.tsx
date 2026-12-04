@@ -11,6 +11,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Icon } from "@/ui/Icon";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
@@ -18,6 +19,7 @@ import { inputStartAlign } from "@/lib/direction";
 import { useVault } from "@/vault/store";
 import { useT } from "@/lib/i18n";
 import { PrimaryPill, QuietButton } from "./onboarding/OnboardingFrame";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * The lock screen for a Vault that already exists on this account.
@@ -152,21 +154,21 @@ export function UnlockCard(props: { variant?: "screen" | "card" }) {
           editable={!busy}
         />
         {!useRecoveryKey ? (
-          <Pressable
+          <IconButton
             testID="vault-unlock-pass-eye"
             onPress={() => setVisible((v) => !v)}
-            accessibilityRole="button"
             accessibilityLabel={visible ? t("common.accessibility.hidePassword") : t("common.accessibility.showPassword")}
             hitSlop={10}
-          >
-            <Icon name={visible ? "eye-off-outline" : "eye-outline"} size={20} color={tokens.mutedForeground} />
-          </Pressable>
+            icon={visible ? "eye-off-outline" : "eye-outline"}
+            size={20}
+            color={tokens.mutedForeground}
+          />
         ) : null}
       </Pressable>
       {showError ? (
         <View className="mt-2.5 flex-row items-start gap-1.5 px-1" accessibilityLiveRegion="polite">
           <Icon name="alert-circle-outline" size={16} color={tokens.destructive} />
-          <Text className="flex-1 text-sm text-destructive">{error}</Text>
+          <ErrorText className="flex-1 text-sm text-destructive">{error}</ErrorText>
         </View>
       ) : null}
     </Animated.View>

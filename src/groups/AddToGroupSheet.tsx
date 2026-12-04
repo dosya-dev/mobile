@@ -67,8 +67,8 @@ export function AddToGroupSheet({
   return (
     <>
       <Modal visible={visible && !creating} transparent animationType="slide" onRequestClose={onClose}>
-        <Pressable className="flex-1 bg-black/40" onPress={onClose} testID="add-to-group-backdrop" />
-        <View testID="add-to-group-sheet" className="max-h-[60%] rounded-t-2xl bg-card pt-2" style={{ paddingBottom: sheetPad }}>
+        <Pressable className="flex-1 bg-black/40" onPress={onClose} testID="add-to-group-backdrop" accessibilityRole="button" accessibilityLabel={t("common.close")} />
+        <View testID="add-to-group-sheet" className="max-h-[60%] rounded-t-2xl bg-card pt-2" style={{ paddingBottom: sheetPad }} onAccessibilityEscape={onClose}>
           <View className="mb-1 items-center">
             <View className="h-1 w-10 rounded-full bg-border" />
           </View>

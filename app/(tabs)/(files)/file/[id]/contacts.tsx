@@ -5,6 +5,7 @@ import { Icon } from "@/ui/Icon";
 import * as FileSystem from "expo-file-system/legacy";
 import { useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Button } from "@/ui/Button";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { toast } from "@/ui/toast";
@@ -22,6 +23,7 @@ import {
   MAX_VCF_PARSE_BYTES, type ContactView, type VCardDoc,
 } from "@/contacts/vcardFile";
 import { inputStartAlign } from "@/lib/direction";
+import { IconButton } from "@/ui/IconButton";
 
 type Phase = "loading" | "error" | "ready";
 
@@ -44,6 +46,7 @@ function FieldRow(props: {
         <Icon name={props.icon} size={16} color={tokens.mutedForeground} />
         <TextInput
           testID={`${props.testID}-input`}
+          accessibilityLabel={props.label}
           className="flex-1 rounded-lg border border-border bg-card px-3 py-2 text-foreground"
           style={{ fontFamily: fonts.regular, fontSize: 15, ...inputStartAlign() }}
           value={props.value}
@@ -52,9 +55,7 @@ function FieldRow(props: {
           placeholder={props.label}
           placeholderTextColor={tokens.mutedForeground}
         />
-        <Pressable testID={`${props.testID}-remove`} hitSlop={8} onPress={props.onRemove} accessibilityRole="button" accessibilityLabel={t("common.accessibility.removeMName", { mName: props.label })}>
-          <Icon name="close-circle" size={20} color={tokens.mutedForeground} />
-        </Pressable>
+        <IconButton testID={`${props.testID}-remove`} hitSlop={12} onPress={props.onRemove} accessibilityLabel={t("common.accessibility.removeMName", { mName: props.label })} icon="close-circle" size={20} color={tokens.mutedForeground} />
       </View>
     );
   }
@@ -94,6 +95,7 @@ function ContactCard(props: {
           {props.editing ? (
             <TextInput
               testID={`contact-${cardIndex}-name-input`}
+              accessibilityLabel={t("common.label.name")}
               className="rounded-lg border border-border bg-background px-3 py-2 text-foreground"
               style={{ fontFamily: fonts.medium, fontSize: 16, ...inputStartAlign() }}
               value={view.displayName}
@@ -109,15 +111,15 @@ function ContactCard(props: {
           ) : null}
         </View>
         {props.editable ? (
-          <Pressable
+          <IconButton
             testID={`contact-${cardIndex}-edit`}
             hitSlop={8}
             onPress={props.onToggleEdit}
-            accessibilityRole="button"
             accessibilityLabel={props.editing ? t("contacts.action.doneEditingContact") : t("contacts.action.editContact")}
-          >
-            <Icon name={props.editing ? "checkmark" : "pencil"} size={18} color={tokens.mutedForeground} />
-          </Pressable>
+            icon={props.editing ? "checkmark" : "pencil"}
+            size={18}
+            color={tokens.mutedForeground}
+          />
         ) : null}
       </View>
 
@@ -314,7 +316,7 @@ export default function ContactsRoute() {
     return (
       <View className="flex-1 items-center justify-center gap-3 bg-background px-8">
         <Stack.Screen options={{ headerShown: true, title: file.name }} />
-        <Text className="text-center text-destructive">{errorMessage}</Text>
+        <ErrorText className="text-center text-destructive">{errorMessage}</ErrorText>
         <View className="w-40"><Button title={t("common.retry")} onPress={load} testID="retry-contacts" /></View>
       </View>
     );
@@ -329,6 +331,7 @@ export default function ContactsRoute() {
           <Icon name="search" size={16} color={tokens.mutedForeground} />
           <TextInput
             testID="contact-search"
+            accessibilityLabel={t("common.placeholder.searchContacts")}
             className="flex-1 py-2 text-foreground"
             style={{ fontFamily: fonts.regular, fontSize: 15, ...inputStartAlign() }}
             value={query}
@@ -339,9 +342,7 @@ export default function ContactsRoute() {
             autoCorrect={false}
           />
           {query ? (
-            <Pressable testID="contact-search-clear" hitSlop={8} onPress={() => setQuery("")} accessibilityRole="button" accessibilityLabel={t("common.action.clearSearch")}>
-              <Icon name="close-circle" size={16} color={tokens.mutedForeground} />
-            </Pressable>
+            <IconButton testID="contact-search-clear" hitSlop={14} onPress={() => setQuery("")} accessibilityLabel={t("common.action.clearSearch")} icon="close-circle" size={16} color={tokens.mutedForeground} />
           ) : null}
         </View>
         <View className="mt-2 flex-row items-center">

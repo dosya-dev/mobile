@@ -17,6 +17,12 @@ export interface RingFile { key: string; kind: RingFileKind; uri: string | null 
 export type RingFilesMode = "none" | "checking" | "uploading" | "waiting";
 
 export const RING_FILES_MAX = 6;
+/**
+ * How many files the ring draws from. It shows only a few at a time but keeps
+ * bringing new ones in, so a run never looks like the same six photos on a
+ * loop (1.2.1 TestFlight report).
+ */
+export const RING_POOL_MAX = 48;
 
 export function ringFilesMode(status: EngineStatus, running: boolean): RingFilesMode {
   // Stopped by the user with files left: they stay in view, parked, so the
@@ -37,13 +43,13 @@ export function ringFileKind(mime: string | null | undefined, name?: string | nu
 }
 
 /** The backup items that are moving or about to, oldest first. */
-export function liveBackupItems(items: UploadItem[]): UploadItem[] {
+export function liveBackupItems(items: UploadItem[], max = RING_FILES_MAX): UploadItem[] {
   const out: UploadItem[] = [];
   for (const i of items) {
     if (!i.id.startsWith("bk_")) continue;
     if (i.status !== "uploading" && i.status !== "queued") continue;
     out.push(i);
-    if (out.length === RING_FILES_MAX) break;
+    if (out.length === max) break;
   }
   return out;
 }
@@ -51,15 +57,21 @@ export function liveBackupItems(items: UploadItem[]): UploadItem[] {
 async function recentLibraryFiles(): Promise<RingFile[]> {
   try {
     const page = await MediaLibrary.getAssetsAsync({
-      first: RING_FILES_MAX,
+      first: RING_POOL_MAX,
       mediaType: [MediaLibrary.MediaType.photo, MediaLibrary.MediaType.video],
       sortBy: [[MediaLibrary.SortBy.creationTime, false]],
     });
-    return page.assets.map((a) => ({
+    const files = page.assets.map((a) => ({
       key: `lib:${a.id}`,
       kind: a.mediaType === MediaLibrary.MediaType.video ? ("video" as const) : ("photo" as const),
       uri: a.uri,
     }));
+    // Mixed up, so a burst of near-identical shots does not come round together.
+    for (let i = files.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [files[i], files[j]] = [files[j], files[i]];
+    }
+    return files;
   } catch {
     // No access, or the library is unreadable: the ring simply shows no files.
     return [];
@@ -74,9 +86,9 @@ async function recentLibraryFiles(): Promise<RingFile[]> {
 export function useRingFiles(mode: RingFilesMode): RingFile[] {
   // A string, so the store's per-progress updates do not re-render the ring:
   // it changes only when the set of live items does.
-  const liveKey = useUploadStore((s) => liveBackupItems(s.items).map((i) => i.id).join("|"));
+  const liveKey = useUploadStore((s) => liveBackupItems(s.items, RING_POOL_MAX).map((i) => i.id).join("|"));
   const live = useMemo(
-    () => liveBackupItems(useUploadStore.getState().items).map((i) => ({ key: i.id, kind: ringFileKind(i.mime, i.name), uri: i.uri || null })),
+    () => liveBackupItems(useUploadStore.getState().items, RING_POOL_MAX).map((i) => ({ key: i.id, kind: ringFileKind(i.mime, i.name), uri: i.uri || null })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [liveKey],
   );

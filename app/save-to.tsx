@@ -177,6 +177,8 @@ export default function SaveTo() {
             <Pressable
               key={w.id}
               testID={`pick-workspace-${w.id}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: w.id === workspaceId }}
               onPress={() => pickWorkspace(w.id)}
               className={`rounded-full border px-3 py-1.5 ${
                 w.id === workspaceId ? "border-primary bg-primary/10" : "border-border"
@@ -196,7 +198,13 @@ export default function SaveTo() {
         className="border-b border-border"
         contentContainerClassName="items-center gap-1 px-5 py-2"
       >
-        <Pressable testID="crumb-root" onPress={() => setTrail([])}>
+        <Pressable
+          testID="crumb-root"
+          accessibilityRole="link"
+          // The last crumb is where you are: say so instead of offering it as a link.
+          accessibilityState={{ selected: trail.length === 0 }}
+          onPress={() => setTrail([])}
+        >
           <Text className={trail.length === 0 ? "text-sm text-foreground" : "text-sm text-muted-foreground"}>
             {workspaces.data?.find((w) => w.id === workspaceId)?.name ?? t("common.label.files")}
           </Text>
@@ -204,7 +212,12 @@ export default function SaveTo() {
         {trail.map((c, i) => (
           <View key={c.id ?? i} className="flex-row items-center gap-1">
             <Icon name="chevron-forward" size={14} color={tokens.mutedForeground} />
-            <Pressable testID={`crumb-${c.id}`} onPress={() => setTrail(trail.slice(0, i + 1))}>
+            <Pressable
+              testID={`crumb-${c.id}`}
+              accessibilityRole="link"
+              accessibilityState={{ selected: i === trail.length - 1 }}
+              onPress={() => setTrail(trail.slice(0, i + 1))}
+            >
               <Text className={i === trail.length - 1 ? "text-sm text-foreground" : "text-sm text-muted-foreground"}>
                 {c.name}
               </Text>

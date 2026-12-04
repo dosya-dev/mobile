@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Icon } from "@/ui/Icon";
+import { useSeekBarA11y } from "@/ui/seekBarA11y";
 import { Text } from "@/ui/Text";
 import { useT } from "@/lib/i18n";
 import { stagePalette } from "../stageTheme";
 import { BUFFER_TIMEOUT_MS } from "../videoSupport";
 import { vlcVideoView, type VlcViewRef } from "../vlcPlayer";
 import { StageMessage } from "./StageMessage";
+import { IconButton } from "@/ui/IconButton";
 
 function fmt(s: number): string {
   const m = Math.floor(s / 60);
@@ -31,6 +32,8 @@ function fmt(s: number): string {
  */
 export function VlcVideoStage(props: {
   uri: string | null;
+  /** A presigned caption file libVLC loads alongside the stream; null for none. */
+  subtitleUri?: string | null;
   onDuration?: (seconds: number) => void;
   onSave?: () => void;
   onRetry?: () => void;
@@ -65,6 +68,18 @@ export function VlcVideoStage(props: {
     const t = setTimeout(() => setStalled(true), BUFFER_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [props.uri, loaded, failed]);
+
+  // Before the early returns: hooks run on every render.
+  const seekA11y = useSeekBarA11y({
+    position: time,
+    duration,
+    disabled: !(loaded && duration > 0),
+    onSeek: (target) => {
+      setEnded(false);
+      setTime(target);
+      void ref.current?.seekTo(target);
+    },
+  });
 
   const NativeView = vlcVideoView();
 
@@ -101,6 +116,7 @@ export function VlcVideoStage(props: {
       <NativeView
         ref={ref}
         uri={props.uri}
+        subtitleUri={props.subtitleUri ?? null}
         paused={paused}
         style={{ flex: 1 }}
         onLoaded={(e) => {
@@ -158,9 +174,8 @@ export function VlcVideoStage(props: {
             className="flex-row items-center gap-3 rounded-2xl px-3.5 py-2.5"
             style={{ backgroundColor: "rgba(2,8,14,0.72)", direction: "ltr" }}
           >
-            <Pressable
+            <IconButton
               testID="vlc-play-pause"
-              accessibilityRole="button"
               accessibilityLabel={ended ? t("common.action.replay") : paused ? t("common.accessibility.play") : t("common.accessibility.pause")}
               onPress={() => {
                 if (ended) {
@@ -172,11 +187,13 @@ export function VlcVideoStage(props: {
                   setPaused((p) => !p);
                 }
               }}
+              hitSlop={4}
               className="h-9 w-9 items-center justify-center rounded-full"
               style={{ backgroundColor: palette.chrome }}
-            >
-              <Icon name={ended ? "refresh" : paused ? "play" : "pause"} size={18} color={palette.fg} />
-            </Pressable>
+              icon={ended ? "refresh" : paused ? "play" : "pause"}
+              size={18}
+              color={palette.fg}
+            />
 
             <Text className="w-11 text-right text-[11px] tabular-nums" style={{ color: palette.fgMuted }}>
               {fmt(time)}
@@ -184,6 +201,7 @@ export function VlcVideoStage(props: {
 
             <Pressable
               testID="vlc-seek-bar"
+              {...seekA11y}
               disabled={!seekable}
               onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
               onPress={(e) => {

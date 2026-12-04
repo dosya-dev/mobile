@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
+import { ErrorBanner } from "@/ui/ErrorText";
 import { AuthCard } from "@/ui/AuthCard";
 import { BrandHeader } from "@/ui/BrandHeader";
 import { TextField } from "@/ui/TextField";
@@ -100,13 +101,7 @@ export default function ResetPasswordScreen() {
           : t("reset-password.description.enterTheCodeLengthDigitCodeWeEmailedYou", { codeLength: localDigits(CODE_LENGTH) })}
       />
 
-      {error ? (
-        <View className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5">
-          <Text className="text-sm text-destructive" style={{ fontFamily: fonts.regular }} testID="reset-error">
-            {error}
-          </Text>
-        </View>
-      ) : null}
+      <ErrorBanner message={error} testID="reset-error" />
 
       <TextField
         label={t("common.label.code")}
@@ -115,6 +110,8 @@ export default function ResetPasswordScreen() {
         onChangeText={(text) => setCode(normaliseCode(text))}
         keyboardType="number-pad"
         autoCapitalize="none"
+        textContentType="oneTimeCode"
+        autoComplete="one-time-code"
         placeholder="000000"
         mono
         maxLength={CODE_LENGTH}
@@ -141,6 +138,8 @@ export default function ResetPasswordScreen() {
         onChangeText={setPassword}
         secureTextEntry
         autoCapitalize="none"
+        textContentType="newPassword"
+        autoComplete="new-password"
         placeholder="••••••••"
       />
       <TextField
@@ -150,6 +149,8 @@ export default function ResetPasswordScreen() {
         onChangeText={setConfirm}
         secureTextEntry
         autoCapitalize="none"
+        textContentType="newPassword"
+        autoComplete="new-password"
         placeholder="••••••••"
       />
       {/* QA MOB-REG-013: the disabled button alone never said WHY. Say it
@@ -169,7 +170,7 @@ export default function ResetPasswordScreen() {
       />
 
       <View className="mt-6 flex-row justify-center">
-        <Pressable testID="back-to-login" onPress={() => router.replace("/(auth)/login")}>
+        <Pressable testID="back-to-login" accessibilityRole="link" onPress={() => router.replace("/(auth)/login")}>
           <Text className="text-sm text-muted-foreground underline" style={{ fontFamily: fonts.regular }}>
             {t("reset-password.action.backToLogIn")}
           </Text>

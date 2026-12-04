@@ -130,3 +130,20 @@ jest.mock("@shopify/flash-list", () => require("./src/test-support/flashListMock
 // The native map view; see src/test-support/mapLibreMock.tsx.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock("@maplibre/maplibre-react-native", () => require("./src/test-support/mapLibreMock"));
+
+// No analytics batch outlives its test file. analytics.ts sends a batch 15 s
+// after the first event; a file that tracked something and finished sooner
+// left that timer behind, and when it fired the module it reached for was
+// already torn down. Jest answers that by setting process.exitCode = 1
+// (jest-runtime, "import a file after the Jest environment has been torn
+// down"). With workers it lands in a worker and is lost; on the gate's 2-core
+// runner jest runs in band, in the main process, so a suite that passed
+// every test still exited 1 ("Jest did not exit one second after...").
+afterAll(() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require("./src/analytics/analytics") as { __resetAnalytics?: () => void }).__resetAnalytics?.();
+  } catch {
+    /* a file that mocks the module away has no batch to drop */
+  }
+});

@@ -30,3 +30,16 @@ it("both buttons are disabled while busy", () => {
   fireEvent.press(screen.getByTestId("exit-reason-continue"));
   expect(onContinue).not.toHaveBeenCalled();
 });
+
+it("Too slow sends too_slow; Other asks what it was", () => {
+  const onContinue = jest.fn();
+  render(<ExitReasonStep onContinue={onContinue} />);
+  fireEvent.press(screen.getByText("Too slow"));
+  fireEvent.press(screen.getByText("Continue"));
+  expect(onContinue).toHaveBeenLastCalledWith({ reason: "too_slow" });
+  fireEvent.press(screen.getByText("Other"));
+  expect(screen.getByLabelText("What was it? (optional)")).toBeTruthy();
+  expect(screen.queryByLabelText("Anything else? (optional)")).toBeNull();
+  fireEvent.press(screen.getByText("Continue"));
+  expect(onContinue).toHaveBeenLastCalledWith({ reason: "other" });
+});

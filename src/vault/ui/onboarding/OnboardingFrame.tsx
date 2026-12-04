@@ -6,6 +6,7 @@ import { Icon } from "@/ui/Icon";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * The page every Vault first-run screen sits on: a top row (back on the
@@ -46,25 +47,27 @@ export function OnboardingFrame(props: {
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View className="h-11 flex-row items-center justify-between px-3">
           {props.onBack ? (
-            <Pressable
+            <IconButton
               testID="onboarding-back"
-              accessibilityRole="button"
               accessibilityLabel={t("common.back")}
               onPress={props.onBack}
               className="h-11 w-11 items-center justify-center"
-            >
-              <Icon name="chevron-back" size={22} color={tokens.foreground} />
-            </Pressable>
+              icon="chevron-back"
+              size={22}
+              color={tokens.foreground}
+              hitSlop={0}
+            />
           ) : props.onClose ? (
-            <Pressable
+            <IconButton
               testID="onboarding-close"
-              accessibilityRole="button"
               accessibilityLabel={t("common.close")}
               onPress={props.onClose}
               className="h-11 w-11 items-center justify-center"
-            >
-              <Icon name="close" size={22} color={tokens.foreground} />
-            </Pressable>
+              icon="close"
+              size={22}
+              color={tokens.foreground}
+              hitSlop={0}
+            />
           ) : (
             <View className="h-11 w-11" />
           )}

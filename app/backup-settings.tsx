@@ -3,7 +3,7 @@ import { Platform, ScrollView, Switch, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
 import { Screen } from "@/ui/Screen";
-import { SettingsRow } from "@/ui/SettingsRow";
+import { HIDDEN_SWITCH, SettingsRow, ToggleArea } from "@/ui/SettingsRow";
 import { ActionSheet, type SheetAction } from "@/ui/ActionSheet";
 import { useBackupSettings } from "@/backup/settings";
 import { useWorkspaces } from "@/files/hooks";
@@ -47,6 +47,20 @@ export default function BackupSettingsScreen() {
   const update = useBackupSettings((s) => s.update);
   const updateFilters = useBackupSettings((s) => s.updateFilters);
   const hydrate = useBackupSettings((s) => s.hydrate);
+  // Saving the switch fires none of the auto triggers, so turning it on starts
+  // the first pass itself - after the save, since the run re-reads settings.
+  const onAutoBackup = (v: boolean) => {
+    // Loaded on demand: background.ts defines the OS task (ExpoTaskManager)
+    // at import, which this settings screen should not pull in just to render.
+    void update({ autoBackup: v })
+      .then(() => {
+        if (!v) return;
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { runOptInBackup } = require("@/backup/background") as typeof import("@/backup/background");
+        return runOptInBackup();
+      })
+      .catch(() => {});
+  };
   const workspaces = useWorkspaces();
   const activeId = useWorkspaceStore((s) => s.activeId);
 
@@ -113,30 +127,26 @@ export default function BackupSettingsScreen() {
             {t("backup.description.chooseWhatGetsBackedUpAndWhenAutomaticBackupRunsInTheBackgroundWhen")}
           </Text>
 
-          <Text className="mb-2 text-sm font-semibold text-muted-foreground">{t("backup.heading.whatToBackUp")}</Text>
+          <Text accessibilityRole="header" className="mb-2 text-sm font-semibold text-muted-foreground">{t("backup.heading.whatToBackUp")}</Text>
           <View className="rounded-lg border border-border bg-card">
             <SettingsRow
               label={t("common.label.photos")}
               border
-              right={
-                <Switch
-                  testID="filter-photos"
-                  value={filters.mediaTypes.includes("photo")}
-                  onValueChange={(v) => toggleMediaType("photo", v)}
-                />
-              }
+              toggle={{
+                testID: "filter-photos",
+                value: filters.mediaTypes.includes("photo"),
+                onValueChange: (v) => toggleMediaType("photo", v),
+              }}
             />
             <SettingsRow
               label={t("common.label.videos")}
               description={t("backup.description.videosAreUsuallyMostOfTheStorageABackupUses")}
               border
-              right={
-                <Switch
-                  testID="filter-videos"
-                  value={filters.mediaTypes.includes("video")}
-                  onValueChange={(v) => toggleMediaType("video", v)}
-                />
-              }
+              toggle={{
+                testID: "filter-videos",
+                value: filters.mediaTypes.includes("video"),
+                onValueChange: (v) => toggleMediaType("video", v),
+              }}
             />
             <SettingsRow
               testID="filter-folders"
@@ -165,9 +175,9 @@ export default function BackupSettingsScreen() {
             />
           </View>
 
-          <Text className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">{t("backup.heading.whenToBackUp")}</Text>
+          <Text accessibilityRole="header" className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">{t("backup.heading.whenToBackUp")}</Text>
           <View className="rounded-lg border border-border bg-card">
-            <Row label={t("backup.label.automaticBackup")} value={settings.autoBackup} onChange={(v) => update({ autoBackup: v })} testID="backup-auto" border />
+            <Row label={t("backup.label.automaticBackup")} value={settings.autoBackup} onChange={onAutoBackup} testID="backup-auto" border />
             <Row label={t("backup.label.wiFiOnly")} value={settings.wifiOnly} onChange={(v) => update({ wifiOnly: v })} testID="backup-wifi-only" border />
             <Row
               label={t("backup.label.onlyWhileCharging")}
@@ -186,7 +196,7 @@ export default function BackupSettingsScreen() {
             ) : null}
           </View>
 
-          <Text className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">{t("backup.heading.storageOnThisDevice")}</Text>
+          <Text accessibilityRole="header" className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">{t("backup.heading.storageOnThisDevice")}</Text>
           <View className="rounded-lg border border-border bg-card">
             <SettingsRow
               testID="free-up-space"
@@ -200,7 +210,7 @@ export default function BackupSettingsScreen() {
 
           {(workspaces.data?.length ?? 0) > 1 ? (
             <>
-              <Text className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">{t("backup.heading.backUpTo")}</Text>
+              <Text accessibilityRole="header" className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">{t("backup.heading.backUpTo")}</Text>
               <Text className="mb-3 text-xs text-muted-foreground">
                 {t("backup.description.everyBackupRunCopiesYourPhotosToEachSelectedWorkspaceWithNoneSelectedBackups")}
               </Text>
@@ -229,9 +239,14 @@ export default function BackupSettingsScreen() {
 
 function Row(props: { label: string; value: boolean; onChange: (v: boolean) => void; testID: string; border?: boolean }) {
   return (
-    <View className={"flex-row items-center justify-between px-4 py-3" + (props.border ? " border-b border-border" : "")}>
+    <ToggleArea
+      label={props.label}
+      value={props.value}
+      onValueChange={props.onChange}
+      className={"flex-row items-center justify-between px-4 py-3" + (props.border ? " border-b border-border" : "")}
+    >
       <Text className="flex-1 text-base text-foreground">{props.label}</Text>
-      <Switch value={props.value} onValueChange={props.onChange} testID={props.testID} />
-    </View>
+      <Switch value={props.value} onValueChange={props.onChange} testID={props.testID} {...HIDDEN_SWITCH} />
+    </ToggleArea>
   );
 }

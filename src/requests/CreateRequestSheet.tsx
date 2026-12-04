@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, View } from "react-native";
+import { Modal, ScrollView, View } from "react-native";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { fonts } from "@/theme/fonts";
@@ -10,6 +10,7 @@ import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { useT } from "@/lib/i18n";
 import { parseEmails, validatePassword } from "./status";
 import { localDigits } from "@/lib/format-locale";
+import { IconButton } from "@/ui/IconButton";
 
 export interface CreateRequestValues {
   title: string;
@@ -88,20 +89,20 @@ export function CreateRequestSheet(props: {
         {/* A Modal renders in its own window, outside the screen's SafeAreaView -
             the bottom inset has to be asked for here or the submit button sits
             behind Android's three-button navigation bar. */}
-        <View testID="create-sheet-panel" className="max-h-[88%] rounded-t-[22px] bg-card px-5 pt-5" style={{ paddingBottom: sheetPad }}>
+        <View testID="create-sheet-panel" className="max-h-[88%] rounded-t-[22px] bg-card px-5 pt-5" style={{ paddingBottom: sheetPad }} onAccessibilityEscape={close}>
           <View className="mb-4 flex-row items-center justify-between">
             <Text className="text-lg text-foreground" style={{ fontFamily: fonts.medium }}>
               {t("file-requests.label.newFileRequest")}
             </Text>
-            <Pressable
+            <IconButton
               testID="create-cancel"
-              accessibilityRole="button"
               accessibilityLabel={t("common.close")}
               hitSlop={10}
               onPress={close}
-            >
-              <Icon name="close" size={20} color={tokens.mutedForeground} />
-            </Pressable>
+              icon="close"
+              size={20}
+              color={tokens.mutedForeground}
+            />
           </View>
 
           {props.resultUrl ? (
@@ -198,6 +199,8 @@ export function CreateRequestSheet(props: {
                 onChangeText={(text) => { set("password", text); if (pwBad) setPwBad(false); }}
                 secureTextEntry
                 autoCapitalize="none"
+                textContentType="none"
+                autoComplete="off"
                 placeholder={t("common.placeholder.atLeast8Characters")}
                 testID="create-password"
               />
@@ -221,15 +224,16 @@ export function CreateRequestSheet(props: {
                     testID="create-emails"
                   />
                 </View>
-                <Pressable
+                <IconButton
                   testID="create-email-add"
-                  accessibilityRole="button"
                   accessibilityLabel={t("file-requests.action.addRecipient")}
                   onPress={addEmails}
                   className="h-[46px] w-[46px] items-center justify-center rounded-lg bg-secondary"
-                >
-                  <Icon name="add" size={20} color={tokens.foreground} />
-                </Pressable>
+                  icon="add"
+                  size={20}
+                  color={tokens.foreground}
+                  hitSlop={0}
+                />
               </View>
               {v.emails.length ? (
                 <View className="mb-3 flex-row flex-wrap gap-2">
@@ -240,15 +244,15 @@ export function CreateRequestSheet(props: {
                       className="flex-row items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1"
                     >
                       <Text className="text-xs text-foreground">{email}</Text>
-                      <Pressable
+                      <IconButton
                         testID={`create-email-remove-${email}`}
-                        accessibilityRole="button"
                         accessibilityLabel={t("common.accessibility.removeMName", { mName: email })}
                         hitSlop={8}
                         onPress={() => set("emails", v.emails.filter((e) => e !== email))}
-                      >
-                        <Icon name="close" size={12} color={tokens.mutedForeground} />
-                      </Pressable>
+                        icon="close"
+                        size={12}
+                        color={tokens.mutedForeground}
+                      />
                     </View>
                   ))}
                 </View>

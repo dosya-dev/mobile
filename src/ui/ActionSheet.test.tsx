@@ -1,5 +1,5 @@
 import { Modal, Platform } from "react-native";
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { ActionSheet } from "./ActionSheet";
 import { DISMISS_FALLBACK_MS } from "./afterDismiss";
 
@@ -80,5 +80,41 @@ describe("ActionSheet on Android", () => {
     mount(onPress);
     fireEvent.press(screen.getByText("Upload a file"));
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ActionSheet for screen readers", () => {
+  // The bug: the backdrop Pressable wrapped the panel, and a Pressable is one
+  // accessible element, so VoiceOver read the whole sheet as a single button.
+  it("keeps the backdrop a labelled sibling of the panel, not its parent", () => {
+    render(<ActionSheet visible onClose={jest.fn()} actions={[{ label: "Rename", onPress: jest.fn() }]} />);
+    // The panel is modal, so the backdrop is hidden from VoiceOver; escape closes.
+    const backdrop = screen.getByTestId("action-sheet-backdrop", { includeHiddenElements: true });
+    const panel = screen.getByTestId("action-sheet");
+    expect(backdrop.props.accessibilityLabel).toBe("Close");
+    expect(backdrop.props.accessibilityRole).toBe("button");
+    expect(within(backdrop).queryByText("Rename", { includeHiddenElements: true })).toBeNull();
+    expect(panel.props.accessibilityViewIsModal).toBe(true);
+    expect(screen.getByRole("button", { name: "Rename" })).toBeTruthy();
+  });
+
+  it("closes on the escape gesture and on a backdrop tap", () => {
+    const onClose = jest.fn();
+    render(<ActionSheet visible onClose={onClose} actions={[{ label: "Rename", onPress: jest.fn() }]} />);
+    screen.getByTestId("action-sheet").props.onAccessibilityEscape();
+    fireEvent.press(screen.getByTestId("action-sheet-backdrop", { includeHiddenElements: true }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("hints that a destructive item removes something, and only that item", () => {
+    render(
+      <ActionSheet
+        visible
+        onClose={jest.fn()}
+        actions={[{ label: "Rename", onPress: jest.fn() }, { label: "Delete", destructive: true, onPress: jest.fn() }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Delete" }).props.accessibilityHint).toBe("Destructive action");
+    expect(screen.getByRole("button", { name: "Rename" }).props.accessibilityHint).toBeUndefined();
   });
 });

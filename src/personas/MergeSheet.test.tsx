@@ -62,7 +62,7 @@ it("Cancel, the backdrop and a swipe down close it, but not while a merge runs",
   let finish: (v: string) => void = () => {};
   render(<MergeSheet visible engine={engineOf([ALEX, SAM], () => new Promise((r) => { finish = r; }))} target={ALEX} onClose={onClose} onMerged={jest.fn()} />);
   fireEvent.press(screen.getByTestId("merge-cancel"));
-  fireEvent.press(screen.getByTestId("merge-sheet-backdrop"));
+  fireEvent.press(screen.getByTestId("merge-sheet-backdrop", { includeHiddenElements: true }));
   expect(dragSheetHandle(screen.getByTestId("merge-sheet-handle"), 0, SHEET_DISMISS_DY + 20)).toBe(true);
   expect(onClose).toHaveBeenCalledTimes(3);
   fireEvent.press(screen.getByTestId("merge-option-p2"));

@@ -74,7 +74,7 @@ describe("a Live Photo in list view", () => {
   it("keeps the twin's own More button", () => {
     const onMore = jest.fn();
     render(<FileRow file={twin} onPress={() => {}} onMore={onMore} />);
-    fireEvent.press(screen.getByTestId("more-v1"));
+    fireEvent.press(screen.getByTestId("more-v1", { includeHiddenElements: true }));
     expect(onMore).toHaveBeenCalled();
   });
 });

@@ -52,7 +52,9 @@ object Format {
     unixSeconds: Long,
     now: Long = System.currentTimeMillis() / 1000,
     locale: Locale = Locale.getDefault(),
-    zone: TimeZone = TimeZone.getDefault()
+    zone: TimeZone = TimeZone.getDefault(),
+    /** "Today <clock>" in the widget's language; %1$s is the clock. */
+    todayTime: String = "Today %1\$s",
   ): String {
     val date = Date(unixSeconds * 1000)
     val calendar = Calendar.getInstance(zone, locale)
@@ -64,7 +66,7 @@ object Format {
     val today = calendar.get(Calendar.YEAR) * 1000 + calendar.get(Calendar.DAY_OF_YEAR)
 
     val clock = SimpleDateFormat("HH:mm", locale).apply { timeZone = zone }.format(date)
-    if (day == today) return "Today $clock"
+    if (day == today) return String.format(locale, todayTime, clock)
 
     val monthDay = SimpleDateFormat("MMM d", locale).apply { timeZone = zone }.format(date)
     return "$monthDay, $clock"

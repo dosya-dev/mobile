@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
+import { ActivityIndicator, FlatList, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Screen } from "@/ui/Screen";
 import { Button } from "@/ui/Button";
 import { PromptDialog } from "@/ui/PromptDialog";
@@ -15,6 +15,7 @@ import type { T } from "@/i18n/translator";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { getGroups, createGroup, deleteGroup, type Group } from "@/groups/api";
+import { IconButton } from "@/ui/IconButton";
 
 function errMessage(t: T, e: unknown): string {
   return e instanceof Error ? e.message : t("common.error.somethingWentWrongTryAgain");
@@ -73,8 +74,8 @@ export default function GroupsScreen() {
           <View testID="groups-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError ? (
           <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("groups.error.couldnTLoadYourGroups")}</Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("groups.error.couldnTLoadYourGroups")}</ErrorText>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
           <>
@@ -106,15 +107,15 @@ export default function GroupsScreen() {
                       {countsLine(t, item.folders.length, item.files.length)}
                     </Text>
                   </View>
-                  <Pressable
+                  <IconButton
                     testID={`group-delete-${item.id}`}
-                    accessibilityRole="button"
                     accessibilityLabel={t("common.action.deleteCount", { count: item.name })}
                     hitSlop={8}
                     onPress={() => setRemoving(item)}
-                  >
-                    <Icon name="trash-outline" size={18} color={tokens.destructive} />
-                  </Pressable>
+                    icon="trash-outline"
+                    size={18}
+                    color={tokens.destructive}
+                  />
                 </View>
               )}
             />

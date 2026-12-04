@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Share, View } from "react-native";
+import { ActivityIndicator, ScrollView, Share, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Icon, type IconName } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
@@ -10,6 +10,7 @@ import { toast } from "@/ui/toast";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { kindLabel, splitLines } from "@/files/format";
 import { codeTokenColors, languageForExtension, tokenizeLine, type TokenKind } from "../codeHighlight";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * Roughly the height of the viewer sheet's collapsed content (grabber, name,
@@ -167,16 +168,16 @@ function ToolbarButton(props: {
   onPress: () => void;
 }) {
   return (
-    <Pressable
+    <IconButton
       testID={props.testID}
-      accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.active }}
       hitSlop={8}
       className="rounded-md p-1.5"
       onPress={props.onPress}
-    >
-      <Icon name={props.icon} size={14} color={props.active ? props.activeColor : props.color} />
-    </Pressable>
+      icon={props.icon}
+      size={14}
+      color={props.active ? props.activeColor : props.color}
+    />
   );
 }

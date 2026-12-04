@@ -109,4 +109,22 @@ class WidgetRendererTest {
     )
     assertEquals(palettes.light.go, f[2].accent)
   }
+
+  // The launcher passes WidgetLabels.from(context), the strings.xml for the
+  // device language; the facts must carry those words, not English.
+  @Test fun `facts use the given labels`() {
+    val de = WidgetLabels.ENGLISH.copy(
+      free = "Frei", used = "Belegt", lastBackup = "Letzte Sicherung",
+      lastSpeed = "Letztes Tempo", todayTime = "Heute %1\$s",
+    )
+    val f = WidgetRenderer.facts(
+      snap(lastRunAt = 500, used = 50, total_ = 100),
+      running = false,
+      palette = palettes.light,
+      now = 1_000,
+      labels = de,
+    )
+    assertEquals(listOf("Frei", "Belegt", "Letzte Sicherung", "Letztes Tempo"), f.map { it.label })
+    assertTrue(f[2].value.startsWith("Heute "))
+  }
 }

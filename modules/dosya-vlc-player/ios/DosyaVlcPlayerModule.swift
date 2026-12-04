@@ -22,6 +22,11 @@ public class DosyaVlcPlayerModule: Module {
         view.setUri(uri)
       }
 
+      // A sidecar caption file (.srt, .vtt), see src/viewer/subtitles.ts.
+      Prop("subtitleUri") { (view: VlcPlayerView, uri: String?) in
+        view.setSubtitleUri(uri)
+      }
+
       Prop("paused") { (view: VlcPlayerView, paused: Bool) in
         view.setPaused(paused)
       }

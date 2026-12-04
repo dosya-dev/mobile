@@ -312,12 +312,14 @@ describe("file detail in Turkish", () => {
     ]));
   });
 
-  it("the offline notice and the stage accessibility label are translated", async () => {
+  it("the offline notice is translated, and a text page is no longer a show/hide button", async () => {
     mockFileError = true;
     const view = await renderTr(<FileViewerRoute />);
     expect(await screen.findByTestId("viewer-offline-notice")).toBeTruthy();
     expect(collectTexts()).toContain(t("files.label.offlineShowingTheSavedCopy"));
-    expect(collectTexts()).toContain(t("files.action.hideControls"));
+    // Only a photo stage carries the toggle (as its hint): a text page is not
+    // one big "Hide controls" button any more, so its content stays reachable.
+    expect(collectTexts()).not.toContain(t("files.action.hideControls"));
     expect(view.leftover({ allow: OTHER_UNITS })).toEqual([]);
   });
 

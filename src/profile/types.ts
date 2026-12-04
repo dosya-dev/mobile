@@ -33,6 +33,8 @@ export interface MeUser {
    * Absent on older servers.
    */
   plan?: { id: string; name: string };
+  /** "Where did you hear about dosya?" already answered, on any app. Absent on older servers. */
+  heard_from_answered?: boolean;
 }
 
 /** PUT /api/me/email either starts a pending change, or no-ops when the email is unchanged. */

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, View, type Text as RNText } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
+import { ErrorBanner } from "@/ui/ErrorText";
+import { useFocusOnChange } from "@/ui/announce";
 import { Button } from "@/ui/Button";
 import { TextField } from "@/ui/TextField";
 import { fonts } from "@/theme/fonts";
@@ -69,6 +71,8 @@ export default function DeleteAccountScreen() {
   const hasPassword = me.data?.has_password === true;
 
   const [step, setStep] = useState<Step>("preview");
+  // Each step replaces the last in place: take the screen reader to its title.
+  const stepTitleRef = useFocusOnChange<RNText>(step);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -194,20 +198,14 @@ export default function DeleteAccountScreen() {
     <SafeAreaView className="flex-1 bg-background" edges={["bottom"]}>
       <Stack.Screen options={{ headerShown: true, title: t("profile.heading.deleteAccount") }} />
       <View className="flex-1 px-5 pt-4">
-        {error ? (
-          <View className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5">
-            <Text className="text-sm text-destructive" style={{ fontFamily: fonts.regular }} testID="delete-error">
-              {error}
-            </Text>
-          </View>
-        ) : null}
+        <ErrorBanner message={error} testID="delete-error" />
 
         {/* ── Done: it is scheduled, here is when ─────────────── */}
         {step === "done" && scheduledFor != null ? (
           <View testID="done-state">
             <View className="mb-4 flex-row items-center gap-2">
               <Icon name="checkmark-circle" size={22} color={tokens.foreground} />
-              <Text className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
+              <Text ref={stepTitleRef} accessibilityRole="header" className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
                 {t("profile.label.deletionScheduled")}
               </Text>
             </View>
@@ -224,7 +222,7 @@ export default function DeleteAccountScreen() {
         ) : scheduledFor != null ? (
           /* ── Already scheduled ─────────────────────────────── */
           <View testID="scheduled-state">
-            <Text className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
+            <Text ref={stepTitleRef} accessibilityRole="header" className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
               {t("profile.label.deletionScheduled")}
             </Text>
             <Text className="mt-2 text-sm text-muted-foreground">
@@ -239,7 +237,7 @@ export default function DeleteAccountScreen() {
         ) : step === "preview" ? (
           /* ── Step 1: what this destroys ───────────────────── */
           <View testID="preview-state">
-            <Text className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
+            <Text ref={stepTitleRef} accessibilityRole="header" className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
               {t("delete-account.label.thisDeletesEverything")}
             </Text>
             <Text className="mt-2 text-sm text-muted-foreground">
@@ -298,7 +296,7 @@ export default function DeleteAccountScreen() {
         ) : step === "password" ? (
           /* ── Step 2a: confirm with the password ───────────── */
           <View testID="password-state">
-            <Text className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
+            <Text ref={stepTitleRef} accessibilityRole="header" className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
               {t("delete-account.label.confirmWithYourPassword")}
             </Text>
             <Text className="mt-2 mb-4 text-sm text-muted-foreground">
@@ -312,6 +310,8 @@ export default function DeleteAccountScreen() {
               onChangeText={setPassword}
               secureTextEntry
               autoCapitalize="none"
+              textContentType="password"
+              autoComplete="current-password"
             />
 
             <Button
@@ -325,7 +325,7 @@ export default function DeleteAccountScreen() {
         ) : (
           /* ── Step 2b: confirm with the emailed code ───────── */
           <View testID="code-state">
-            <Text className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
+            <Text ref={stepTitleRef} accessibilityRole="header" className="text-lg text-foreground" style={{ fontFamily: fonts.bold }}>
               {t("delete-account.label.enterYourCode")}
             </Text>
             <Text className="mt-2 mb-4 text-sm text-muted-foreground">
@@ -339,6 +339,8 @@ export default function DeleteAccountScreen() {
               onChangeText={(v) => setCode(normaliseCode(v))}
               keyboardType="number-pad"
               autoCapitalize="none"
+              textContentType="oneTimeCode"
+              autoComplete="one-time-code"
               placeholder="000000"
               mono
               maxLength={CODE_LENGTH}

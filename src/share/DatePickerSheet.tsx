@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 import { Text } from "@/ui/Text";
-import { Icon } from "@/ui/Icon";
 import { Button } from "@/ui/Button";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { fonts } from "@/theme/fonts";
@@ -9,6 +8,7 @@ import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { useT } from "@/lib/i18n";
 import { formatDateGregorian } from "@/lib/format-locale";
 import { addMonths, dayLabel, expiryForDay, lastDayEndingBy, monthGrid, monthLabel, startOfDay, weekdayInitials } from "./calendar";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * Pick an expiry date.
@@ -54,34 +54,34 @@ export function DatePickerSheet({ visible, initial, maxAt, onCancel, onPick }: {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onCancel}>
       <View className="flex-1 justify-end bg-black/50">
-        <Pressable className="flex-1" accessibilityLabel={t("common.action.closeDatePicker")} onPress={onCancel} />
-        <View className="rounded-t-2xl border-t border-border bg-card px-5 pt-2" style={{ paddingBottom: pad }}>
+        <Pressable className="flex-1" accessibilityRole="button" accessibilityLabel={t("common.action.closeDatePicker")} onPress={onCancel} />
+        <View className="rounded-t-2xl border-t border-border bg-card px-5 pt-2" style={{ paddingBottom: pad }} onAccessibilityEscape={onCancel}>
           <View className="items-center pb-2">
             <View className="h-1 w-9 rounded-full bg-border" />
           </View>
 
           <View className="mb-2 flex-row items-center">
-            <Pressable
-              accessibilityRole="button"
+            <IconButton
               accessibilityLabel={t("common.action.previousMonth")}
               testID="cal-prev"
               hitSlop={10}
               onPress={() => setMonth((m) => addMonths(m, -1))}
-            >
-              <Icon name="chevron-back" size={18} color={tokens.foreground} />
-            </Pressable>
+              icon="chevron-back"
+              size={18}
+              color={tokens.foreground}
+            />
             <Text className="flex-1 text-center text-sm text-foreground" style={{ fontFamily: fonts.bold }} testID="cal-month">
               {monthLabel(month)}
             </Text>
-            <Pressable
-              accessibilityRole="button"
+            <IconButton
               accessibilityLabel={t("common.action.nextMonth")}
               testID="cal-next"
               hitSlop={10}
               onPress={() => setMonth((m) => addMonths(m, 1))}
-            >
-              <Icon name="chevron-forward" size={18} color={tokens.foreground} />
-            </Pressable>
+              icon="chevron-forward"
+              size={18}
+              color={tokens.foreground}
+            />
           </View>
 
           <View className="flex-row">

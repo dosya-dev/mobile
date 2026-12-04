@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Alert, Dimensions } from "react-native";
+import { AccessibilityInfo, Alert, Dimensions } from "react-native";
 import { __setLayoutRtlForTests } from "@/lib/direction";
 
 // expo-video has no JS implementation under jest-expo; the Live Photo stage
@@ -13,6 +13,7 @@ jest.mock("expo-video", () => ({
 import FileViewerRoute from "./[id]";
 import { finishSheetDismissal } from "@/ui/sheetTesting";
 import { useViewerList } from "@/viewer/viewerStore";
+import { resetScreenReaderForTests } from "@/lib/useScreenReader";
 import { useCastStore } from "@/cast/castStore";
 
 const mockPush = jest.fn();
@@ -484,6 +485,37 @@ describe("file viewer", () => {
   });
 
   // ── paging ────────────────────────────────────────────────────────────────
+
+  // ── screen readers ────────────────────────────────────────────────────────
+
+  it("hides the chrome on a tap when no screen reader is running", async () => {
+    renderViewer();
+    await waitFor(() => expect(screen.getByTestId("viewer-stage")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("viewer-stage"));
+    await waitFor(() => expect(screen.getByTestId("viewer-chrome", { includeHiddenElements: true }).props.accessibilityElementsHidden).toBe(true));
+  });
+
+  // The page is not a button for VoiceOver or TalkBack, and a user who cannot
+  // see the chrome go cannot tell it is gone: with a reader on, it stays.
+  it("keeps the chrome on screen while a screen reader is running", async () => {
+    const spy = jest.spyOn(AccessibilityInfo, "isScreenReaderEnabled").mockResolvedValue(true);
+    try {
+      renderViewer();
+      await waitFor(() => expect(screen.getByTestId("viewer-stage")).toBeTruthy());
+      const stage = screen.getByTestId("viewer-stage");
+      expect(stage.props.accessible).toBe(false);
+      await waitFor(() => expect(spy).toHaveBeenCalled());
+      await waitFor(() => {
+        fireEvent.press(screen.getByTestId("viewer-stage"));
+        expect(screen.getByTestId("viewer-chrome").props.accessibilityElementsHidden).toBe(false);
+      });
+      fireEvent.press(screen.getByTestId("viewer-stage"));
+      expect(screen.getByTestId("viewer-chrome").props.accessibilityElementsHidden).toBe(false);
+    } finally {
+      spy.mockRestore();
+      resetScreenReaderForTests();
+    }
+  });
 
   it("does not page when it was reached without a list - a deep link, say", async () => {
     renderViewer();

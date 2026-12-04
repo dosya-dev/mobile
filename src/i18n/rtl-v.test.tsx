@@ -99,7 +99,7 @@ describe("viewer screens in RTL", () => {
 describe("viewer screens in English are unchanged", () => {
   it("TocSheet", async () => {
     await renderInLocale(<TocSheet {...tocProps} />, "en");
-    expect(collectTexts(screen.toJSON() as never)).toEqual(["Contents", "Bookmarks", "Chapter 1", "Part A"]);
+    expect(collectTexts(screen.toJSON() as never)).toEqual(["Close", "Contents", "Bookmarks", "Chapter 1", "Part A"]);
   });
   it("ReaderMenu", async () => {
     await renderInLocale(<ReaderMenu {...menuProps} />, "en");

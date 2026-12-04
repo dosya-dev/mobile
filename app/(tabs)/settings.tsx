@@ -173,7 +173,13 @@ export default function SettingsScreen() {
             name/email still come from the auth store so the card fills in before it lands. */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={t("settings.action.openYourProfile")}
+          // Speak what the card shows; where it goes is the hint.
+          accessibilityLabel={[
+            user?.name,
+            user?.email,
+            total ? t("settings.label.usedOfTotalUsed", { used: formatBytes(total.used_bytes), total: formatBytes(total.limit_bytes) }) : null,
+          ].filter(Boolean).join(", ") || t("settings.action.openYourProfile")}
+          accessibilityHint={t("settings.action.openYourProfile")}
           onPress={() => router.push("/profile")}
           testID="settings-account"
           className="mb-6 flex-row items-center gap-3 rounded-lg border border-border bg-card p-4"
@@ -270,6 +276,7 @@ export default function SettingsScreen() {
           />
           {/* For when the TV's QR code is not scanned: type the code shown on the TV. */}
           <SettingsRow icon="tv-outline" label={t("tv.heading.signInOnATv")} border testID="settings-tv" onPress={() => router.push("/tv")} />
+          <SettingsRow icon="ban-outline" label={t("moderation.heading.blockedPeople")} border testID="settings-blocked-people" onPress={() => router.push("/blocked-people")} />
           <SettingsRow icon="shield-checkmark-outline" label={t("settings.action.security")} description={t("settings.label.password2FABiometricUnlock")} border={chatOn} testID="settings-security" onPress={() => router.push("/security")} />
           {chatOn ? (
             <SettingsRow

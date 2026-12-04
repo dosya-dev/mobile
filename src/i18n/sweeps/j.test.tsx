@@ -491,10 +491,11 @@ describe("settings", () => {
     }
     await renderInLocale(<><SettingsScreen /><Probe /></>, "en");
     expect(screen.getByText("Preferences")).toBeTruthy();
-    expect(screen.getByLabelText("Open your profile")).toBeTruthy();
+    // The card is labelled with what it shows; where it goes is the hint.
+    expect(screen.getByTestId("settings-account").props.accessibilityHint).toBe("Open your profile");
     await act(async () => { await setPref("de"); });
     expect(screen.queryByText("Preferences")).toBeNull();
-    expect(screen.queryByLabelText("Open your profile")).toBeNull();
+    expect(screen.getByTestId("settings-account").props.accessibilityHint).not.toBe("Open your profile");
     expect(collectTexts()).toContain(makeT("de", await loadMessages("de"), en)("settings.heading.preferences"));
     expect(leftoverEnglish(collectTexts(), "de", { allow: ["A", "a@b.com"] })).toEqual([]);
   });

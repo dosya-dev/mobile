@@ -8,6 +8,7 @@ import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
 import { PIN_LENGTH } from "./appLock";
+import { IconButton } from "@/ui/IconButton";
 
 const ROWS = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]];
 
@@ -87,29 +88,31 @@ export function PinPad(props: {
         ))}
         <View className="flex-row gap-6">
           {props.biometric ? (
-            <Pressable
+            <IconButton
               testID="pin-key-biometric"
-              accessibilityRole="button"
               accessibilityLabel={props.biometric.label}
               onPress={props.biometric.onPress}
               className="h-20 w-20 items-center justify-center rounded-full active:opacity-60"
-            >
-              <Icon name={props.biometric.icon} size={30} color={tokens.foreground} />
-            </Pressable>
+              icon={props.biometric.icon}
+              size={30}
+              color={tokens.foreground}
+              hitSlop={0}
+            />
           ) : (
             <View className="h-20 w-20" />
           )}
           {key("0")}
-          <Pressable
+          <IconButton
             testID="pin-key-delete"
-            accessibilityRole="button"
             accessibilityLabel={t("security.action.deleteDigit")}
             onPress={() => setDigits((s) => s.slice(0, -1))}
             disabled={busy || digits.length === 0}
             className={"h-20 w-20 items-center justify-center rounded-full active:opacity-60" + (digits.length === 0 ? " opacity-0" : "")}
-          >
-            <Icon name="backspace-outline" size={28} color={tokens.foreground} />
-          </Pressable>
+            icon="backspace-outline"
+            size={28}
+            color={tokens.foreground}
+            hitSlop={0}
+          />
         </View>
       </View>
 

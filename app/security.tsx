@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Modal, ScrollView, Switch, View } from "react-native";
+import { ActivityIndicator, Modal, ScrollView, View } from "react-native";
 import { Stack } from "expo-router";
 import QRCode from "react-native-qrcode-svg";
 import * as Clipboard from "expo-clipboard";
 import { useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Screen } from "@/ui/Screen";
 import { Section } from "@/ui/Section";
 import { SettingsRow } from "@/ui/SettingsRow";
@@ -65,8 +66,8 @@ export default function SecurityScreen() {
           <View testID="security-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError || !status ? (
           <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("security.error.couldnTLoadSecuritySettings")}</Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("security.error.couldnTLoadSecuritySettings")}</ErrorText>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
           <ScrollView showsVerticalScrollIndicator={false}>
@@ -118,25 +119,23 @@ function AppLockSection() {
         label={t("security.label.requireAPin")}
         description={t("security.description.askForYourPinWhenYouComeBack")}
         border={pinOn}
-        right={<Switch testID="pin-toggle" value={pinOn} onValueChange={(v) => setFlow(v ? "setup" : "turnOff")} />}
+        toggle={{ testID: "pin-toggle", value: pinOn, onValueChange: (v) => setFlow(v ? "setup" : "turnOff") }}
       />
       {pinOn && bioAvailable ? (
         <SettingsRow
           icon="finger-print"
           label={t("security.label.unlockWithBiometrics")}
           border
-          right={
-            <Switch
-              testID="bio-toggle"
-              value={bioOn}
-              onValueChange={async (v) => {
-                // Prove the scan works before relying on it.
-                if (v && !(await authenticateBiometric({ pinFallback: true }))) return;
-                setBioOn(v);
-                await setBiometricUnlock(v);
-              }}
-            />
-          }
+          toggle={{
+            testID: "bio-toggle",
+            value: bioOn,
+            onValueChange: async (v) => {
+              // Prove the scan works before relying on it.
+              if (v && !(await authenticateBiometric({ pinFallback: true }))) return;
+              setBioOn(v);
+              await setBiometricUnlock(v);
+            },
+          }}
         />
       ) : null}
       {pinOn ? (
@@ -225,9 +224,9 @@ function PasswordSection() {
   return (
     <Section title={t("security.heading.password")}>
       <View className="gap-2 px-4 py-4">
-        <TextField label={t("profile.label.currentPassword")} testID="pw-current" value={current} onChangeText={setCurrent} secureTextEntry autoCapitalize="none" />
-        <TextField label={t("common.label.newPassword")} testID="pw-new" value={next} onChangeText={setNext} secureTextEntry autoCapitalize="none" />
-        <TextField label={t("common.label.confirmNewPassword")} testID="pw-confirm" value={confirm} onChangeText={setConfirm} secureTextEntry autoCapitalize="none" />
+        <TextField label={t("profile.label.currentPassword")} testID="pw-current" value={current} onChangeText={setCurrent} secureTextEntry autoCapitalize="none" textContentType="password" autoComplete="current-password" />
+        <TextField label={t("common.label.newPassword")} testID="pw-new" value={next} onChangeText={setNext} secureTextEntry autoCapitalize="none" textContentType="newPassword" autoComplete="new-password" />
+        <TextField label={t("common.label.confirmNewPassword")} testID="pw-confirm" value={confirm} onChangeText={setConfirm} secureTextEntry autoCapitalize="none" textContentType="newPassword" autoComplete="new-password" />
         <Text className="mb-1 text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>{passwordRules()}</Text>
         <Button
           title={t("common.action.updatePassword")}
@@ -314,7 +313,7 @@ function TwoFactorSection({ status, hasPassword }: { status: TwoFaStatus; hasPas
           >
             {setup.secret}
           </Text>
-          <TextField label={t("common.label.sixDigitCode")} testID="totp-code" value={code} onChangeText={setCode} keyboardType="number-pad" autoCapitalize="none" placeholder="123456" />
+          <TextField label={t("common.label.sixDigitCode")} testID="totp-code" value={code} onChangeText={setCode} keyboardType="number-pad" autoCapitalize="none" textContentType="oneTimeCode" autoComplete="one-time-code" placeholder="123456" />
           <Button title={t("profile.action.verifyEnable")} testID="totp-verify" onPress={confirmTotp} loading={busy} />
           <Button title={t("common.cancel")} variant="ghost" testID="totp-cancel" onPress={cancelTotp} />
         </View>

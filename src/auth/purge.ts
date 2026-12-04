@@ -15,6 +15,7 @@ import { clearBackupAlertReport } from "@/backup/alertReport";
 import { clearWidgetLastStats, clearWidgetSnapshot } from "@/backup/statusBridge";
 import { clearWatermarks } from "@/backup/watermark";
 import { clearIncarHistory } from "@/incar/recents";
+import { clearPlacesCache } from "@/map/places";
 import { useUploadStore } from "@/upload/store";
 import { clearPersistedUploads } from "@/upload/persist";
 import { resetManualRunOverride } from "@/upload/pacing";
@@ -181,6 +182,7 @@ export async function purgeAccountData(accountId: string | null): Promise<void> 
     () => clearLedger(),
     () => clearHistory(),
     () => clearIncarHistory(), // CarPlay Continue Listening / Recently Played (incar.db)
+    () => clearPlacesCache(), // the Map list's place names say where the photos were taken
     () => queryClient.clear(), // again: a screen may have refetched across the awaits above
     () => clearPersistedQueryCache(), // and its on-disk copy (offline cold start)
     // Image caches first, then the directory wipe. Glide keeps an in-memory

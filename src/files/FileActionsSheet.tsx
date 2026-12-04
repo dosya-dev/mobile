@@ -6,6 +6,7 @@ import { describeProtection } from "./protection";
 import type { FileItem } from "./types";
 import { useT } from "@/lib/i18n";
 import { useOfflineRow } from "@/offline/ui/offlineActions";
+import { openReport } from "@/moderation/openReport";
 
 /**
  * Every entry is gated on the permission its endpoint actually checks. This
@@ -75,6 +76,16 @@ export function FileActionsSheet(props: {
       label: isHidden ? t("files.label.unhideValue", { value: hideState ? ` - ${hideState}` : "" }) : t("files.action.hide"),
       icon: isHidden ? ("eye-outline" as const) : ("eye-off-outline" as const),
       onPress: () => props.onToggleHidden(props.file),
+    }] : []),
+    // Guideline 1.2: anything another member uploaded can be reported. Not
+    // offered on your own uploads.
+    ...(props.file.uploaded_by !== userId ? [{
+      label: t("moderation.action.report"),
+      icon: "flag" as const,
+      onPress: () => openReport({
+        type: "file", id: props.file.id, workspaceId,
+        reportedUserId: props.file.uploaded_by, name: props.file.name,
+      }),
     }] : []),
     ...(canDelete ? [{ label: t("common.delete"), icon: "trash-outline" as const, destructive: true, onPress: () => props.onDelete(props.file) }] : []),
   ];

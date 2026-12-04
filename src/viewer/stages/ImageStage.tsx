@@ -33,6 +33,8 @@ export function ImageStage(props: {
     <View className="flex-1 items-center justify-center">
       <ExpoImage
         testID="image-stage"
+        // Smart Invert must leave photos (and coloured icons) as they are.
+        accessibilityIgnoresInvertColors
         source={{ uri: props.uri, headers: props.headers }}
         placeholder={props.placeholder ?? undefined}
         placeholderContentFit="contain"

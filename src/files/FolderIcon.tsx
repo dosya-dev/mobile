@@ -25,6 +25,8 @@ export function FolderIcon({ folder, size, testID }: { folder: IconInput; size: 
   return (
     <ExpoImage
       testID={testID}
+      // Smart Invert must leave photos (and coloured icons) as they are.
+      accessibilityIgnoresInvertColors
       source={folderIconSource(folder)}
       style={{ width: size, height: size }}
       contentFit="contain"

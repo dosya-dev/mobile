@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -29,13 +30,26 @@ if (!js || js.trim().length === 0) {
   process.exit(1);
 }
 const template = readFileSync(join(root, "src/reader/reader-page/index.html"), "utf8");
-const html = template.replace("<!--INJECT:BUNDLE-->", () => `<script>${js.replace(/<\/script>/gi, "<\\/script>")}</script>`);
+const script = js.replace(/<\/script>/gi, "<\\/script>");
+// The CSP allows this one script by its hash instead of 'unsafe-inline'.
+// Book chapters render in blob: iframes that inherit the policy and keep
+// allow-scripts (WebKit needs it for events), so with 'unsafe-inline' a
+// <script> inside an EPUB ran and could post to the native bridge
+// (bounty 2026-12-04). injectJavaScript from the host is not subject to it.
+const hash = createHash("sha256").update(script, "utf8").digest("base64");
+if (!template.includes("%READER_SCRIPT_HASH%")) {
+  console.error("build-reader: %READER_SCRIPT_HASH% placeholder missing from the CSP in index.html.");
+  process.exit(1);
+}
+const html = template
+  .replace("%READER_SCRIPT_HASH%", `'sha256-${hash}'`)
+  .replace("<!--INJECT:BUNDLE-->", () => `<script>${script}</script>`);
 
 // String.prototype.replace() silently returns the input unchanged when the
 // pattern isn't found (e.g. the marker was typo'd or removed from
 // index.html), which would otherwise write out a "successful" READER_HTML
 // with no reader code in it at all. Fail hard instead of shipping that.
-if (html === template || html.includes("<!--INJECT:BUNDLE-->") || !html.includes("<script>")) {
+if (html.includes("<!--INJECT:BUNDLE-->") || html.includes("%READER_SCRIPT_HASH%") || !html.includes("<script>")) {
   console.error("build-reader: failed to inject the bundle into index.html - <!--INJECT:BUNDLE--> marker not found/replaced.");
   process.exit(1);
 }

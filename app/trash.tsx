@@ -20,6 +20,7 @@ import { toast } from "@/ui/toast";
 import type { FileItem, FileListPage, FolderItem } from "@/files/types";
 import { rtlLine, useT } from "@/lib/i18n";
 import { byteCount } from "@/lib/format-locale";
+import { IconButton } from "@/ui/IconButton";
 
 type Pending =
   | { kind: "file"; file: FileItem }
@@ -233,10 +234,25 @@ export default function TrashScreen() {
             const f = item.item;
             const actionable = f.is_trash_root === true && canDeleteFolder(f);
             const size = f.trashed_size_bytes ?? 0;
+            const countLabel = t("common.label.item", { count: f.file_count });
             return (
               <Pressable
                 onPress={() => openFolder(f)}
                 accessibilityRole="button"
+                accessibilityLabel={[f.name, t("common.label.folder"), countLabel, size > 0 ? formatBytes(size) : null].filter(Boolean).join(", ")}
+                // Restore and delete sit inside this Pressable, where VoiceOver
+                // cannot focus them, so they are offered as actions on the row.
+                accessibilityActions={actionable ? [
+                  { name: "activate" },
+                  { name: "restore", label: t("files.action.restore") },
+                  { name: "delete", label: t("files.action.deletePermanently") },
+                ] : undefined}
+                onAccessibilityAction={actionable ? (e) => {
+                  const name = e.nativeEvent.actionName;
+                  if (name === "activate") openFolder(f);
+                  else if (name === "restore") { if (!restoring.has(f.id)) void onRestoreFolder(f); }
+                  else if (name === "delete") setPending({ kind: "folder", folder: f });
+                } : undefined}
                 className="flex-row items-center gap-3 px-5 py-3 border-b border-border"
                 testID={`trash-folder-${f.id}`}
               >
@@ -244,32 +260,38 @@ export default function TrashScreen() {
                 <View className="flex-1">
                   <Text className="text-base text-foreground" numberOfLines={1}>{f.name}</Text>
                   <Text className="text-xs text-muted-foreground">
-                    {rtlLine(size > 0 ? `${t("common.label.item", { count: f.file_count })} · ${formatBytes(size)}` : t("common.label.item", { count: f.file_count }))}
+                    {rtlLine(size > 0 ? `${countLabel} · ${formatBytes(size)}` : countLabel)}
                   </Text>
                 </View>
                 {actionable ? (
                   <>
-                    <Pressable
-                      accessibilityRole="button"
+                    <IconButton
                       accessibilityLabel={t("trash.action.restoreName", { name: f.name })}
                       disabled={restoring.has(f.id)}
                       onPress={() => void onRestoreFolder(f)}
                       testID={`restore-folder-${f.id}`}
+                      // Reached through the row's actions; see above.
+                      accessibilityElementsHidden
+                      importantForAccessibility="no-hide-descendants"
                       hitSlop={8}
                       className="px-1"
-                    >
-                      <Icon name="arrow-undo" size={20} color={tokens.primary} />
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
+                      icon="arrow-undo"
+                      size={20}
+                      color={tokens.primary}
+                    />
+                    <IconButton
                       accessibilityLabel={t("trash.action.deleteNamePermanently", { name: f.name })}
                       onPress={() => setPending({ kind: "folder", folder: f })}
                       testID={`purge-folder-${f.id}`}
+                      // Reached through the row's actions; see above.
+                      accessibilityElementsHidden
+                      importantForAccessibility="no-hide-descendants"
                       hitSlop={8}
                       className="px-1"
-                    >
-                      <Icon name="trash" size={20} color={tokens.destructive} />
-                    </Pressable>
+                      icon="trash"
+                      size={20}
+                      color={tokens.destructive}
+                    />
                   </>
                 ) : (
                   <Icon name="chevron-forward" size={18} color={tokens.mutedForeground} />
@@ -290,27 +312,27 @@ export default function TrashScreen() {
                 <>
                   {/* Restore stays the primary action and keeps the accent colour;
                       permanent delete is destructive and reads as such. */}
-                  <Pressable
-                    accessibilityRole="button"
+                  <IconButton
                     accessibilityLabel={t("trash.action.restoreName", { name: f.name })}
                     disabled={restoring.has(f.id)}
                     onPress={() => void onRestoreFile(f)}
                     testID={`restore-${f.id}`}
                     hitSlop={8}
                     className="px-1"
-                  >
-                    <Icon name="arrow-undo" size={20} color={tokens.primary} />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
+                    icon="arrow-undo"
+                    size={20}
+                    color={tokens.primary}
+                  />
+                  <IconButton
                     accessibilityLabel={t("trash.action.deleteNamePermanently", { name: f.name })}
                     onPress={() => setPending({ kind: "file", file: f })}
                     testID={`purge-${f.id}`}
                     hitSlop={8}
                     className="px-1"
-                  >
-                    <Icon name="trash" size={20} color={tokens.destructive} />
-                  </Pressable>
+                    icon="trash"
+                    size={20}
+                    color={tokens.destructive}
+                  />
                 </>
               ) : null}
             </View>

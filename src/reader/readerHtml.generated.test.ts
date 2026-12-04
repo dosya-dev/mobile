@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { READER_HTML } from "./readerHtml.generated";
 
 /**
@@ -39,5 +40,20 @@ describe("READER_HTML", () => {
     // page turns to animate. If flow ever stops being set, the animation
     // assertion above would pass while doing nothing on device.
     expect(READER_HTML).toContain('setAttribute?.("flow","paginated")');
+  });
+
+  it("lets only its own bundle run: a script inside a book is blocked", () => {
+    // Chapters render in blob: iframes that inherit this policy, and their
+    // sandbox keeps allow-scripts (a WebKit event bug), so the CSP is what
+    // stops a <script> or onload= in an EPUB/MOBI chapter from running and
+    // posting to the native bridge (bounty 2026-12-04). 'unsafe-inline'
+    // allowed any inline script; the hash allows exactly this bundle.
+    const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(READER_HTML)?.[1] ?? "";
+    const scriptSrc = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src")) ?? "";
+    expect(scriptSrc).not.toContain("unsafe-inline");
+    const scripts = [...READER_HTML.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    expect(scripts).toHaveLength(1);
+    const hash = createHash("sha256").update(scripts[0], "utf8").digest("base64");
+    expect(scriptSrc).toBe(`script-src 'sha256-${hash}'`);
   });
 });

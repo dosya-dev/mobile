@@ -46,9 +46,18 @@ export function FolderInfoDialog({
   const items = t("common.label.item", { count: folder.file_count });
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable className="flex-1 items-center justify-center bg-black/40 px-8" onPress={onClose} testID="folder-info-backdrop">
-        {/* Swallow taps inside the card so they don't close it. */}
-        <Pressable className="w-full rounded-xl bg-card p-5" onPress={() => {}}>
+      <View className="flex-1 items-center justify-center bg-black/40 px-8">
+        {/* The backdrop sits behind the card as a sibling, so taps inside the
+            card never close it and screen readers reach every row. Done is
+            the labelled way out, so the backdrop itself stays silent. */}
+        <Pressable
+          className="absolute inset-0"
+          onPress={onClose}
+          testID="folder-info-backdrop"
+          accessible={false}
+          importantForAccessibility="no"
+        />
+        <View className="w-full rounded-xl bg-card p-5" accessibilityViewIsModal onAccessibilityEscape={onClose} testID="folder-info-card">
           <View className="mb-3 flex-row items-center gap-3">
             <FolderIcon folder={folder} size={36} />
             <View className="min-w-0 flex-1">
@@ -64,8 +73,8 @@ export function FolderInfoDialog({
           <Pressable accessibilityRole="button" onPress={onClose} className="mt-4 items-center py-2" testID="folder-info-close">
             <Text className="text-base text-primary" style={{ fontFamily: fonts.medium }}>{t("common.done")}</Text>
           </Pressable>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }

@@ -221,7 +221,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         NSLocalizedDescriptionKey: "Folder names on dosya.dev can't contain / or \\.",
       ])
     }
-    for candidate in candidateNames(name) {
+    for candidate in Uploader.candidateNames(name) {
       let data: Data
       do {
         data = try await api.send("POST", "/api/folders", json: [
@@ -252,72 +252,27 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 
   /// "Report.pdf", then "Report 2.pdf", "Report 3.pdf"... Files expects the
   /// provider to settle name clashes; the returned item carries the final name.
-  private func candidateNames(_ name: String) -> [String] {
-    let ns = name as NSString
-    let ext = ns.pathExtension
-    let stem = ext.isEmpty ? name : ns.deletingPathExtension
-    return [name] + (2...20).map { ext.isEmpty ? "\(stem) \($0)" : "\(stem) \($0).\(ext)" }
-  }
-
-  /// Uploads a brand-new file. `expected_version: 0` makes the server refuse
-  /// with version_conflict when the name is already taken, instead of silently
-  /// turning this upload into a new version of the file that owns the name.
+  /// A brand-new file under the first free candidate name.
   private func uploadNewFile(_ source: URL, named name: String, type: UTType, workspaceId: String,
                              folderId: String?, progress: Progress) async throws -> FileDTO {
-    for candidate in candidateNames(name) {
-      do {
-        return try await upload(source, name: candidate, type: type, workspaceId: workspaceId, folderId: folderId,
-                                extra: ["expected_version": 0], progress: progress)
-      } catch let error as APIError where error.isNameCollision {
-        continue
-      }
+    do {
+      return try await Uploader.uploadNew(source, name: name, mime: mime(type), workspaceId: workspaceId,
+                                          folderId: folderId, progress: report(progress))
+    } catch is Uploader.NameCollision {
+      throw NSFileProviderError(.filenameCollision)
     }
-    throw NSFileProviderError(.filenameCollision)
   }
 
-  /// POST /api/upload/init, then one PUT (up to 50 MB) or 10 MB parts plus
-  /// complete. Parts are read one at a time to stay inside the extension's
-  /// memory limit.
   private func upload(_ source: URL, name: String, type: UTType, workspaceId: String, folderId: String?,
                       extra: [String: Any], progress: Progress) async throws -> FileDTO {
-    let size = (try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? NSNumber)?.int64Value ?? 0
-    let mime = type.preferredMIMEType ?? "application/octet-stream"
-    var body: [String: Any] = [
-      "workspace_id": workspaceId,
-      "file_name": name,
-      "file_size": size,
-      "mime_type": mime,
-      "folder_id": jsonValue(folderId),
-    ]
-    body.merge(extra) { _, new in new }
-    let initData = try await api.send("POST", "/api/upload/init", json: body)
-    let session = try JSONDecoder().decode(UploadInitResponse.self, from: initData)
+    try await Uploader.upload(source, name: name, mime: mime(type), workspaceId: workspaceId, folderId: folderId,
+                              extra: extra, progress: report(progress))
+  }
 
-    let resultData: Data
-    if let parts = session.resumable {
-      let handle = try FileHandle(forReadingFrom: source)
-      defer { try? handle.close() }
-      for part in 1...max(parts.total_parts, 1) {
-        try Task.checkCancellation()
-        try handle.seek(toOffset: UInt64(part - 1) * UInt64(parts.part_size))
-        let chunk = try handle.read(upToCount: parts.part_size) ?? Data()
-        _ = try await api.send("PUT", "\(parts.part_upload_url)/\(part)", body: chunk,
-                               contentType: "application/octet-stream")
-        progress.completedUnitCount = Int64(95 * part / max(parts.total_parts, 1))
-      }
-      resultData = try await api.send("POST", parts.complete_url, json: [:])
-    } else {
-      resultData = try await api.send("PUT", session.upload_url, upload: source, contentType: mime)
-    }
-    progress.completedUnitCount = 100
+  private func mime(_ type: UTType) -> String { type.preferredMIMEType ?? "application/octet-stream" }
 
-    let uploaded = try JSONDecoder().decode(UploadedFileResponse.self, from: resultData).file
-    let now = Date().timeIntervalSince1970
-    return FileDTO(id: uploaded.id, name: uploaded.name, size_bytes: uploaded.size_bytes ?? size,
-                   mime_type: uploaded.mime_type ?? mime, extension: nil, folder_id: folderId,
-                   workspace_id: workspaceId, lock_mode: "none", current_version: uploaded.version ?? 1,
-                   created_at: uploaded.created_at ?? now, updated_at: uploaded.created_at ?? now, source_modified_at: nil,
-                   deleted_at: nil)
+  private func report(_ progress: Progress) -> (Double) -> Void {
+    { progress.completedUnitCount = Int64(($0 * 100).rounded()) }
   }
 
   // MARK: Modify

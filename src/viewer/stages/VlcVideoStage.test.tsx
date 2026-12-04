@@ -59,6 +59,13 @@ it("hands the presigned url straight to libVLC and autoplays", () => {
   expect(mockNativeProps.paused).toBe(false);
 });
 
+it("passes a sidecar caption file to libVLC, and none when there is none", () => {
+  renderStage({ subtitleUri: "https://r2.test/presigned.srt" });
+  expect(mockNativeProps.subtitleUri).toBe("https://r2.test/presigned.srt");
+  renderStage();
+  expect(mockNativeProps.subtitleUri).toBeNull();
+});
+
 it("keeps the transport controls clear of the Android navigation bar", () => {
   // The stage fills the screen with no SafeAreaView anywhere above it, and in
   // immersive mode the viewer sheet that normally covers this bar is slid away

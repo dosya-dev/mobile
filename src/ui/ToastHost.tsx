@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { AccessibilityInfo, Pressable, StyleSheet, View } from "react-native";
+import { useEffect, useState } from "react";
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, View } from "react-native";
 import Animated, { FadeInDown, FadeInUp, FadeOutDown, FadeOutUp, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/ui/Icon";
@@ -15,8 +15,29 @@ export const TOAST_MS = 2600;
 const TOAST_MS_PER_CHAR = 45;
 export const TOAST_MAX_MS = 7000;
 
-export function toastDuration(message: string): number {
-  return Math.min(TOAST_MAX_MS, TOAST_MS + Math.max(0, message.length - 40) * TOAST_MS_PER_CHAR);
+/** With a screen reader on, a message stays at least this long (it is spoken, then perhaps found by swiping). */
+export const TOAST_SCREEN_READER_MIN_MS = 10_000;
+
+export function toastDuration(message: string, screenReader = false): number {
+  const base = Math.min(TOAST_MAX_MS, TOAST_MS + Math.max(0, message.length - 40) * TOAST_MS_PER_CHAR);
+  // Reading it out takes longer than glancing at it, and reaching it by swipe
+  // longer still: three times the time, never under ten seconds.
+  return screenReader ? Math.max(TOAST_SCREEN_READER_MIN_MS, base * 3) : base;
+}
+
+/** Whether VoiceOver / TalkBack is on, kept current. */
+function useScreenReader(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void AccessibilityInfo.isScreenReaderEnabled?.()
+      // Starts off; only an actual "on" needs a render.
+      .then((v) => { if (live && v) setOn(true); })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.("screenReaderChanged", (v: boolean) => setOn(!!v));
+    return () => { live = false; sub?.remove(); };
+  }, []);
+  return on;
 }
 
 /**
@@ -41,19 +62,26 @@ export function ToastHost() {
   const top = useToastStore((s) => s.top);
   const atTop = top !== null;
   const reduced = useReducedMotion();
+  const screenReader = useScreenReader();
 
   useEffect(() => {
     useToastStore.setState((s) => ({ hosts: s.hosts + 1 }));
     return () => useToastStore.setState((s) => ({ hosts: Math.max(0, s.hosts - 1) }));
   }, []);
 
+  // Spoken once per message: Android reads the live region below by itself
+  // (announcing as well read it twice on TalkBack); iOS needs to be told, and
+  // queued so it does not cut off what VoiceOver was saying.
+  useEffect(() => {
+    if (!current || Platform.OS !== "ios") return;
+    AccessibilityInfo.announceForAccessibilityWithOptions(current.message, { queue: true });
+  }, [current]);
+
   useEffect(() => {
     if (!current) return;
-    // Android reads the live region below; iOS needs to be told.
-    AccessibilityInfo.announceForAccessibility(current.message);
-    const timer = setTimeout(() => dismissToast(current.id), toastDuration(current.message));
+    const timer = setTimeout(() => dismissToast(current.id), toastDuration(current.message, screenReader));
     return () => clearTimeout(timer);
-  }, [current]);
+  }, [current, screenReader]);
 
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { justifyContent: atTop ? "flex-start" : "flex-end", alignItems: "center" }]}>

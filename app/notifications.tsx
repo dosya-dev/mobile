@@ -3,7 +3,6 @@ import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useRouter } from "expo-router";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
@@ -18,6 +17,9 @@ import {
 } from "@/notifications/inbox";
 import { mapActionPath } from "@/notifications/actionPath";
 import { NotificationIcon } from "@/notifications/NotificationIcon";
+import { IconButton } from "@/ui/IconButton";
+import { useBlockPerson } from "@/moderation/useBlockPerson";
+import { inviteTokenOf } from "@/moderation/inviteToken";
 
 type Row =
   | { kind: "header"; label: string }
@@ -28,6 +30,7 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const { tokens } = useColorTheme();
   const qc = useQueryClient();
+  const block = useBlockPerson();
 
   const q = useInfiniteQuery({
     queryKey: ["notifications", "list"],
@@ -150,10 +153,47 @@ export default function NotificationsScreen() {
           const item = row.item;
           const unread = isUnread(item);
           const actions = parseActions(item.actions);
+          const inviteToken = inviteTokenOf(item);
+          const askBlock = inviteToken
+            ? () => block.ask({
+                target: { invite_token: inviteToken },
+                name: item.actor_name,
+                onBlocked: () => { onDismiss(item); void q.refetch(); },
+              })
+            : null;
+          const meta = `${relativeTime(item.created_at, now)}${item.actor_name ? ` · ${item.actor_name}` : ""}`;
+          // What each visible action button does. A navigate action with no
+          // mobile equivalent renders nothing at all: showing it and doing
+          // nothing would be worse than its absence.
+          const runners = actions.map((a) => {
+            const to = a.handler === "navigate" ? mapActionPath(a.params?.path) : null;
+            if (a.handler === "navigate" && !to) return null;
+            return () => {
+              if (a.handler === "dismiss") onDismiss(item);
+              else if (to) { onRead(item); router.push(to as never); }
+            };
+          });
           return (
             <Pressable
               testID={`notification-${item.id}`}
               accessibilityRole="button"
+              // Unread is only a dot on screen, so it is said first.
+              accessibilityLabel={[unread ? t("notifications.accessibility.unread") : null, item.title, item.body, meta].filter(Boolean).join(", ")}
+              // The action buttons and dismiss sit inside this Pressable, where
+              // VoiceOver cannot focus them, so they are actions on the row.
+              accessibilityActions={[
+                { name: "activate" },
+                ...actions.flatMap((a, i) => (runners[i] ? [{ name: `action-${i}`, label: a.label }] : [])),
+                { name: "dismiss", label: t("common.action.dismiss") },
+                ...(askBlock ? [{ name: "block", label: t("moderation.action.blockThisPerson") }] : []),
+              ]}
+              onAccessibilityAction={(e) => {
+                const name = e.nativeEvent.actionName;
+                if (name === "activate") openItem(item);
+                else if (name === "dismiss") onDismiss(item);
+                else if (name === "block") askBlock?.();
+                else if (name.startsWith("action-")) runners[Number(name.slice(7))]?.();
+              }}
               onPress={() => openItem(item)}
               className="flex-row gap-3 border-b border-border px-5 py-3"
             >
@@ -189,26 +229,23 @@ export default function NotificationsScreen() {
                   </Text>
                 ) : null}
                 <Text className="mt-1 text-xs text-muted-foreground">
-                  {rtlLine(`${relativeTime(item.created_at, now)}${item.actor_name ? ` · ${item.actor_name}` : ""}`)}
+                  {rtlLine(meta)}
                 </Text>
-                {actions.length > 0 ? (
+                {actions.length > 0 || inviteToken ? (
                   <View className="mt-2 flex-row gap-4">
                     {actions.map((a, i) => {
-                      const to = a.handler === "navigate" ? mapActionPath(a.params?.path) : null;
-                      // A navigate action with no mobile equivalent renders
-                      // nothing at all. Showing it and doing nothing would be
-                      // worse than its absence.
-                      if (a.handler === "navigate" && !to) return null;
+                      const run = runners[i];
+                      if (!run) return null;
                       return (
                         <Pressable
                           key={i}
                           testID={`action-${item.id}-${i}`}
-                          hitSlop={6}
+                          hitSlop={12}
                           accessibilityRole="button"
-                          onPress={() => {
-                            if (a.handler === "dismiss") onDismiss(item);
-                            else if (to) { onRead(item); router.push(to as never); }
-                          }}
+                          // Reached through the row's actions; see above.
+                          accessibilityElementsHidden
+                          importantForAccessibility="no-hide-descendants"
+                          onPress={run}
                         >
                           <Text className="text-sm text-primary" style={{ fontFamily: fonts.medium }}>
                             {a.label}
@@ -216,18 +253,36 @@ export default function NotificationsScreen() {
                         </Pressable>
                       );
                     })}
+                    {/* Guideline 1.2: an invitation can come from a stranger. The
+                        server finds the inviter from the token; once blocked,
+                        their invite rows drop out of the inbox. */}
+                    {inviteToken ? (
+                      <Pressable
+                        testID={`block-inviter-${item.id}`}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel={t("moderation.action.blockThisPerson")}
+                        onPress={() => askBlock?.()}
+                      >
+                        <Text className="text-sm text-destructive" style={{ fontFamily: fonts.medium }}>
+                          {t("moderation.action.blockThisPerson")}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 ) : null}
               </View>
-              <Pressable
+              <IconButton
                 testID={`dismiss-${item.id}`}
-                accessibilityRole="button"
                 accessibilityLabel={t("notifications.accessibility.dismissTitle", { title: item.title })}
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
                 hitSlop={8}
                 onPress={() => onDismiss(item)}
-              >
-                <Icon name="close" size={18} color={tokens.mutedForeground} />
-              </Pressable>
+                icon="close"
+                size={18}
+                color={tokens.mutedForeground}
+              />
             </Pressable>
           );
         }}
@@ -246,6 +301,7 @@ export default function NotificationsScreen() {
           ) : null
         }
       />
+      {block.dialog}
     </SafeAreaView>
   );
 }

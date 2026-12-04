@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { Icon } from "@/ui/Icon";
@@ -378,6 +379,9 @@ function RecipientGate({ token, onVerified }: { token: string; onVerified: () =>
             placeholder={t("shared-link.placeholder.youCompanyCom")}
             keyboardType="email-address"
             autoCapitalize="none"
+            textContentType="emailAddress"
+            autoComplete="email"
+            accessibilityLabel={t("common.label.email")}
             testID="recipient-email"
           />
           <Button title={t("shared-link.action.sendMeACode")} onPress={() => void send()} loading={busy} testID="send-code" />
@@ -391,6 +395,9 @@ function RecipientGate({ token, onVerified }: { token: string; onVerified: () =>
             keyboardType="number-pad"
             mono
             maxLength={6}
+            textContentType="oneTimeCode"
+            autoComplete="one-time-code"
+            accessibilityLabel={t("common.label.code")}
             testID="recipient-code"
           />
           <Button title={t("common.action.verify")} onPress={() => void verify()} loading={busy} testID="verify-code" />
@@ -400,7 +407,7 @@ function RecipientGate({ token, onVerified }: { token: string; onVerified: () =>
         </>
       )}
 
-      {error ? <Text className="text-center text-xs text-destructive" testID="recipient-error">{error}</Text> : null}
+      {error ? <ErrorText className="text-center text-xs text-destructive" testID="recipient-error">{error}</ErrorText> : null}
       <Text className="text-center text-[11px] text-muted-foreground">{t("shared-link.description.noDosyaAccountNeeded")}</Text>
     </ScrollView>
   );

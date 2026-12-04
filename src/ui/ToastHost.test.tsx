@@ -146,3 +146,37 @@ describe("where the message sits", () => {
     expect(anchor()).not.toHaveProperty("marginBottom");
   });
 });
+
+describe("toast and screen readers", () => {
+  const { AccessibilityInfo, Platform } = jest.requireActual("react-native");
+
+  it("stays at least ten seconds, and three times as long, while a screen reader is on", () => {
+    expect(toastDuration("Renamed", true)).toBe(10_000);
+    expect(toastDuration("x".repeat(2000), true)).toBe(TOAST_MAX_MS * 3);
+  });
+
+  it("is queued behind what VoiceOver is saying on iOS", () => {
+    const spy = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions").mockImplementation(() => {});
+    mountHost();
+    act(() => toast("Renamed"));
+    expect(spy).toHaveBeenCalledWith("Renamed", { queue: true });
+    spy.mockRestore();
+  });
+
+  it("leaves Android to the live region, so TalkBack reads it once", () => {
+    const os = Platform.OS;
+    Object.defineProperty(Platform, "OS", { configurable: true, get: () => "android" });
+    const plain = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
+    const queued = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions").mockImplementation(() => {});
+    try {
+      mountHost();
+      act(() => toast("Renamed"));
+      expect(plain).not.toHaveBeenCalled();
+      expect(queued).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(Platform, "OS", { configurable: true, get: () => os });
+      plain.mockRestore();
+      queued.mockRestore();
+    }
+  });
+});

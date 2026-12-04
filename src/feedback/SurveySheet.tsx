@@ -12,6 +12,7 @@ import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { useKeyboardLift } from "@/ui/useKeyboardLift";
 import type { ClientQuestion, ClientSurvey, SurveyAnswer } from "./api";
 import { useSurvey } from "./useSurvey";
+import { IconButton } from "@/ui/IconButton";
 
 const TEXT_MAX = 2000;
 const SCORES = Array.from({ length: 11 }, (_, i) => i);
@@ -69,7 +70,7 @@ export function SurveySheetView({ survey, onAnswer, onSkip }: {
   return (
     <Modal visible transparent animationType="slide" onRequestClose={() => onSkip(done)}>
       <View className="flex-1 justify-end bg-black/40">
-        <View className="rounded-t-2xl bg-card px-5 pt-4" style={{ paddingBottom: pad + lift }}>
+        <View className="rounded-t-2xl bg-card px-5 pt-4" style={{ paddingBottom: pad + lift }} onAccessibilityEscape={() => onSkip(done)}>
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center gap-1.5">
               <Icon name="chatbubble-ellipses-outline" size={15} color={tokens.primary} />
@@ -81,15 +82,15 @@ export function SurveySheetView({ survey, onAnswer, onSkip }: {
                   {t("feedback.label.questionProgress", { current: localDigits(index + 1), total: localDigits(total) })}
                 </Text>
               ) : null}
-              <Pressable
+              <IconButton
                 testID="survey-close"
-                accessibilityRole="button"
                 accessibilityLabel={t("feedback.accessibility.dismiss")}
                 hitSlop={12}
                 onPress={() => onSkip(done)}
-              >
-                <Icon name="close" size={20} color={tokens.mutedForeground} />
-              </Pressable>
+                icon="close"
+                size={20}
+                color={tokens.mutedForeground}
+              />
             </View>
           </View>
 

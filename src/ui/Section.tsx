@@ -8,7 +8,7 @@ export function Section(props: { title?: string; children: ReactNode }) {
   return (
     <View className="mb-6">
       {props.title ? (
-        <Text className="mb-2 text-base text-foreground" style={{ fontFamily: fonts.bold }}>{props.title}</Text>
+        <Text accessibilityRole="header" className="mb-2 text-base text-foreground" style={{ fontFamily: fonts.bold }}>{props.title}</Text>
       ) : null}
       <View className="overflow-hidden rounded-lg border border-border bg-card">{props.children}</View>
     </View>

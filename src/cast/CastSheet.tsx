@@ -81,8 +81,8 @@ export function CastSheet(props: {
   return (
     <Modal visible={props.visible} transparent animationType="fade" onRequestClose={props.onClose} onDismiss={after.onDismiss}>
       <View className="flex-1 justify-end">
-        <Pressable className="absolute inset-0 bg-black/50" onPress={props.onClose} testID="cast-scrim" />
-        <View className="rounded-t-[22px] bg-card px-2" style={{ paddingBottom: pad }}>
+        <Pressable className="absolute inset-0 bg-black/50" onPress={props.onClose} testID="cast-scrim" accessibilityRole="button" accessibilityLabel={t("common.close")} />
+        <View className="rounded-t-[22px] bg-card px-2" style={{ paddingBottom: pad }} onAccessibilityEscape={props.onClose}>
           <View className="items-center py-2.5">
             <View className="h-1 w-9 rounded-full bg-border" />
           </View>

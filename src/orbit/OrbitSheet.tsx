@@ -27,6 +27,7 @@ import { useVaultActivity } from "@/vault/status";
 import { targetLabel, useUploadTarget } from "./uploadTargetStore";
 import { itemErrorText } from "@/upload/uploadError";
 import { localDigits } from "@/lib/format-locale";
+import { IconButton } from "@/ui/IconButton";
 /**
  * Everything the orbit button stands for, spelled out.
  *
@@ -102,9 +103,24 @@ export function OrbitSheet(props: { visible: boolean; onClose: () => void }) {
   return (
     <>
     <Modal visible={props.visible} transparent animationType="slide" onRequestClose={props.onClose} onDismiss={after.onDismiss}>
-      <Pressable testID="orbit-sheet-scrim" className="flex-1 justify-end bg-black/40" onPress={props.onClose}>
-        {/* The card swallows presses so a tap inside it never closes the sheet. */}
-        <Pressable testID="orbit-sheet" className="rounded-t-3xl bg-card" onPress={() => {}} style={{ paddingBottom: pad }}>
+      <View className="flex-1 justify-end bg-black/40">
+        {/* The scrim is a sibling behind the card, not its parent, so a tap
+            inside the card never closes the sheet and screen readers reach
+            every row instead of one "close" element. */}
+        <Pressable
+          testID="orbit-sheet-scrim"
+          className="absolute inset-0"
+          onPress={props.onClose}
+          accessibilityRole="button"
+          accessibilityLabel={t("common.close")}
+        />
+        <View
+          testID="orbit-sheet"
+          className="rounded-t-3xl bg-card"
+          style={{ paddingBottom: pad }}
+          accessibilityViewIsModal
+          onAccessibilityEscape={props.onClose}
+        >
           <View className="items-center pb-1 pt-2.5">
             <View className="h-1 w-9 rounded-full bg-border" />
           </View>
@@ -203,8 +219,8 @@ export function OrbitSheet(props: { visible: boolean; onClose: () => void }) {
               </View>
             ) : null}
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
     {creating ? <NewFolderPrompt workspaceId={creating.workspaceId} parentId={creating.parentId} onClose={() => setCreating(null)} /> : null}
     </>
@@ -351,16 +367,16 @@ function Source(props: { label: string; icon: IconName; testID: string; onPress:
 
 function RoundButton(props: { label: string; icon: IconName; testID: string; onPress: () => void; color: string }) {
   return (
-    <Pressable
+    <IconButton
       testID={props.testID}
-      accessibilityRole="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
       hitSlop={6}
       className="h-9 w-9 items-center justify-center rounded-full bg-secondary"
-    >
-      <Icon name={props.icon} size={16} color={props.color} />
-    </Pressable>
+      icon={props.icon}
+      size={16}
+      color={props.color}
+    />
   );
 }
 

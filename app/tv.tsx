@@ -67,7 +67,7 @@ function EnterCode({ initial, invalid, onCode }: { initial: string; invalid: boo
 
   return (
     <View>
-      <Text className="mb-1 text-2xl text-foreground" style={{ fontFamily: fonts.bold }}>{t("tv.heading.signInOnATv")}</Text>
+      <Text accessibilityRole="header" className="mb-1 text-2xl text-foreground" style={{ fontFamily: fonts.bold }}>{t("tv.heading.signInOnATv")}</Text>
       <Text className="mb-5 text-base text-muted-foreground" style={{ fontFamily: fonts.regular }}>
         {t("tv.description.enterTheCodeShownOnYourTv")}
       </Text>
@@ -172,7 +172,7 @@ function Approve({ code }: { code: string }) {
       return (
         <View testID="tv-ready" className="gap-5">
           <View className="gap-1.5">
-            <Text className="text-2xl text-foreground" style={{ fontFamily: fonts.bold }}>{t("tv.heading.signInOnATvQuestion")}</Text>
+            <Text accessibilityRole="header" className="text-2xl text-foreground" style={{ fontFamily: fonts.bold }}>{t("tv.heading.signInOnATvQuestion")}</Text>
             <Text className="text-base text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t("tv.description.checkThisMatchesTheCodeOnYourTv")}</Text>
           </View>
 

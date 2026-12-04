@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import Svg, { Circle } from "react-native-svg";
@@ -14,6 +14,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { useColorTheme } from "@/theme/useColorTheme";
@@ -35,19 +36,25 @@ const TICK = 16;
 export const CHECK_APPEAR_DELAY_MS = 600;
 const ORBIT_MS = 26_000;
 const SWEEP_MS = 4_200;
-const TICK_CYCLE_MS = 6_000;
-const FLY_MS = 3_600;
-const FLY_STAGGER_MS = 600;
-
-/** Where each file starts its flight, as a fraction of the orbit radius. */
-const FLY_FROM: ReadonlyArray<readonly [number, number]> = [
-  [-0.89, -0.7],
-  [0.88, -0.76],
-  [-0.91, 0.56],
-  [0.89, 0.5],
-  [-0.24, -0.95],
-  [0.27, 0.95],
-];
+/** Places on the orbit; each shows one file at a time. */
+const ORBIT_SLOTS = 6;
+/** One file's time on the orbit before it is ticked... */
+const CHECK_LOOK_MS = 900;
+/** ...and how long it stays ticked before the next file takes its place. */
+const CHECK_HOLD_MS = 1_100;
+const CHECK_TURN_MS = 300 + CHECK_LOOK_MS + 260 + CHECK_HOLD_MS + 300;
+/** One file's trip into the ring, and how often a new one sets off. */
+const FLY_MS = 2_400;
+const FLY_STAGGER_MS = 700;
+const FLIGHTS_LIVE = Math.ceil(FLY_MS / FLY_STAGGER_MS) + 1;
+/** Share of the trip spent reaching the ring, then crossing into it. */
+const FLY_APPROACH = 0.72;
+const FLY_ENTER = 0.16;
+/** How far inside the ring's middle a file shrinks away: short of the core. */
+const RING_ENTRY_DEPTH = 12;
+const FLASH = 14;
+/** Successive trips come from sides ~137.5 degrees apart, so they never bunch up. */
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 const WAIT_AT: ReadonlyArray<readonly [number, number]> = [
   [-1, 0],
   [1, 0],
@@ -93,31 +100,61 @@ const FileTile = memo(function FileTile({ file, size }: { file: RingFile; size: 
   );
 });
 
-/** One file on the orbit: carried round by its parent, turned back so it stays upright, ticked in turn. */
-function OrbitFile({ file, index, count, radius, box, spin, reduced }: {
-  file: RingFile; index: number; count: number; radius: number; box: number; spin: SharedValue<number>; reduced: boolean;
+/**
+ * Hands out the files one after another, round and round. The ring shows only
+ * a few at a time; each one that has had its turn makes room for the next, so
+ * the run reads as a stream through the library, not the same few on a loop.
+ */
+function useFileFeed(files: RingFile[], start: number): () => RingFile {
+  const latest = useRef(files);
+  const cursor = useRef(start);
+  useEffect(() => {
+    latest.current = files;
+  }, [files]);
+  return useCallback(() => {
+    const list = latest.current;
+    const file = list[cursor.current % list.length];
+    cursor.current += 1;
+    return file;
+  }, []);
+}
+
+/**
+ * One place on the orbit. Its file fades in, is looked at, gets its tick, and
+ * fades out - then the next file from the feed takes the place.
+ */
+function OrbitSlot({ initial, next, index, count, radius, box, spin, reduced }: {
+  initial: RingFile; next: () => RingFile; index: number; count: number; radius: number; box: number; spin: SharedValue<number>; reduced: boolean;
 }) {
   const { tokens } = useColorTheme();
+  const [turn, setTurn] = useState({ n: 0, file: initial });
+  const fade = useSharedValue(reduced ? 1 : 0);
   const tick = useSharedValue(reduced ? 1 : 0);
   useEffect(() => {
     if (reduced) return;
-    const shown = TICK_CYCLE_MS * 0.6;
-    tick.value = withDelay(
-      CHECK_APPEAR_DELAY_MS + 400 + index * (TICK_CYCLE_MS / Math.max(1, count)),
-      withRepeat(
-        withSequence(
-          withTiming(1, { duration: 260 }),
-          withTiming(1, { duration: shown }),
-          withTiming(0, { duration: 300 }),
-          withTiming(0, { duration: TICK_CYCLE_MS - shown - 560 }),
-        ),
-        -1,
-        false,
+    const swap = () => setTurn((t) => ({ n: t.n + 1, file: next() }));
+    // The first files arrive one after another round the ring; after that each
+    // place runs on its own clock.
+    const wait = turn.n === 0 ? CHECK_APPEAR_DELAY_MS + index * (CHECK_TURN_MS / Math.max(1, count)) : 0;
+    tick.value = 0;
+    fade.value = 0;
+    fade.value = withDelay(
+      wait,
+      withSequence(
+        withTiming(1, { duration: 300 }),
+        withTiming(1, { duration: CHECK_LOOK_MS + 260 + CHECK_HOLD_MS }),
+        withTiming(0, { duration: 300 }, (done) => {
+          if (done) scheduleOnRN(swap);
+        }),
       ),
     );
-    return () => cancelAnimation(tick);
-  }, [count, index, reduced, tick]);
-  const upright = useAnimatedStyle(() => ({ transform: [{ rotate: `${-spin.value}deg` }] }));
+    tick.value = withDelay(wait + 300 + CHECK_LOOK_MS, withTiming(1, { duration: 260 }));
+    return () => {
+      cancelAnimation(fade);
+      cancelAnimation(tick);
+    };
+  }, [count, fade, index, next, reduced, tick, turn.n]);
+  const upright = useAnimatedStyle(() => ({ opacity: fade.value, transform: [{ rotate: `${-spin.value}deg` }, { scale: 0.85 + 0.15 * fade.value }] }));
   const tickStyle = useAnimatedStyle(() => ({ opacity: tick.value, transform: [{ scale: 0.5 + 0.5 * tick.value }] }));
   const angle = (index / count) * 2 * Math.PI;
   const cx = box / 2 + radius * Math.cos(angle);
@@ -125,7 +162,7 @@ function OrbitFile({ file, index, count, radius, box, spin, reduced }: {
   return (
     // rtl-ok: mirrored (a circle: the same either way)
     <Animated.View style={[{ position: "absolute", left: cx - TILE / 2, top: cy - TILE / 2, width: TILE, height: TILE }, upright]}>
-      <FileTile file={file} size={TILE} />
+      <FileTile file={turn.file} size={TILE} />
       <Animated.View
         testID="ring-file-tick"
         style={[
@@ -146,6 +183,8 @@ function CheckingFiles({ files, box, radius }: { files: RingFile[]; box: number;
   const spin = useSharedValue(0);
   const sweep = useSharedValue(0);
   const appear = useSharedValue(0);
+  const slots = Math.min(ORBIT_SLOTS, files.length);
+  const next = useFileFeed(files, slots);
   useEffect(() => {
     appear.value = withDelay(CHECK_APPEAR_DELAY_MS, withTiming(1, { duration: 350 }));
     if (!reduced) {
@@ -177,81 +216,111 @@ function CheckingFiles({ files, box, radius }: { files: RingFile[]; box: number;
         </Animated.View>
       )}
       <Animated.View style={[{ position: "absolute", width: box, height: box }, orbit]}>
-        {files.map((f, i) => (
-          <OrbitFile key={f.key} file={f} index={i} count={files.length} radius={radius} box={box} spin={spin} reduced={reduced} />
+        {Array.from({ length: slots }, (_, i) => (
+          <OrbitSlot key={i} initial={files[i]} next={next} index={i} count={slots} radius={radius} box={box} spin={spin} reduced={reduced} />
         ))}
       </Animated.View>
     </Animated.View>
   );
 }
 
-/** One file flying from the edge into the centre of the ring, over and over. */
-function FlyingFile({ file, index, box, radius }: { file: RingFile; index: number; box: number; radius: number }) {
+/**
+ * One file's single trip into the ring: it appears outside, is drawn in,
+ * crosses the ring's stroke and shrinks into it, and the ring flashes where it
+ * went in. Then it is gone for good - the next trip is a new file.
+ */
+function FlyingFile({ file, angle, box, from, ring }: { file: RingFile; angle: number; box: number; from: number; ring: number }) {
+  const { tokens } = useColorTheme();
   const p = useSharedValue(0);
   useEffect(() => {
-    p.value = withDelay(index * FLY_STAGGER_MS, withRepeat(withTiming(1, { duration: FLY_MS, easing: Easing.linear }), -1, false));
+    p.value = withTiming(1, { duration: FLY_MS, easing: Easing.linear });
     return () => cancelAnimation(p);
-  }, [index, p]);
-  const from = FLY_FROM[index % FLY_FROM.length];
-  const fx = from[0] * radius;
-  const fy = from[1] * radius;
-  const style = useAnimatedStyle(() => {
+  }, [p]);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  // The file is gone before the core's edge: one drawn over the core showed
+  // above the pause button on Android, where the core's elevation does not
+  // lift it over an animated sibling.
+  const gone = ring - RING_ENTRY_DEPTH;
+  const tileStyle = useAnimatedStyle(() => {
     const t = p.value;
-    // Two legs. The approach takes most of the cycle, so the file is plainly
-    // seen travelling: from ~150 pt out to the ring's stroke (100 pt), eased
-    // in and out. Then it crosses the stroke and is gone before the core's
-    // edge (78 pt) - a file that kept going was drawn over the pause button
-    // on Android, where the core's elevation does not put it above an
-    // animated sibling. The rest of the cycle it waits, unseen, for its turn.
-    const APPROACH = 0.6;
-    const CROSS = 0.16;
-    let travelled: number; // 0 at the start, 1 at the centre
+    let dist: number;
     let opacity: number;
     let scale: number;
-    if (t <= APPROACH) {
-      const u = t / APPROACH;
-      const eased = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
-      travelled = 0.36 * eased;
-      opacity = Math.min(1, t / 0.08);
-      scale = 1;
-    } else if (t <= APPROACH + CROSS) {
-      const u = (t - APPROACH) / CROSS;
-      travelled = 0.36 + 0.14 * u;
+    if (t <= FLY_APPROACH) {
+      // Drawn in: slow at first, quicker as it nears the ring.
+      const u = t / FLY_APPROACH;
+      dist = from - (from - ring) * (0.3 * u + 0.7 * u * u);
+      opacity = Math.min(1, t / 0.1);
+      scale = 0.8 + 0.2 * Math.min(1, t / 0.1);
+    } else if (t <= FLY_APPROACH + FLY_ENTER) {
+      const u = (t - FLY_APPROACH) / FLY_ENTER;
+      dist = ring - (ring - gone) * u;
       opacity = 1 - u;
-      scale = 1 - 0.35 * u;
+      scale = 1 - 0.75 * u;
     } else {
-      travelled = 0.5;
+      dist = gone;
       opacity = 0;
-      scale = 0.65;
+      scale = 0.25;
     }
     return {
       opacity,
-      transform: [
-        // rtl-ok: mirrored (files converge on the centre from every side)
-        { translateX: fx * (1 - travelled) },
-        { translateY: fy * (1 - travelled) },
-        { scale },
-      ],
+      // rtl-ok: mirrored (files converge on the centre from every side)
+      transform: [{ translateX: cos * dist }, { translateY: sin * dist }, { scale }],
+    };
+  });
+  const flashStyle = useAnimatedStyle(() => {
+    const u = Math.min(1, Math.max(0, (p.value - FLY_APPROACH) / (1 - FLY_APPROACH)));
+    return {
+      opacity: u === 0 ? 0 : 0.9 * (1 - u),
+      // rtl-ok: mirrored (the flash sits where the file crossed the ring)
+      transform: [{ translateX: cos * ring }, { translateY: sin * ring }, { scale: 0.4 + 1.4 * u }],
     };
   });
   return (
-    // rtl-ok: centering
-    <Animated.View style={[{ position: "absolute", left: box / 2 - TILE / 2, top: box / 2 - TILE / 2, width: TILE, height: TILE }, style]}>
-      <FileTile file={file} size={TILE} />
-    </Animated.View>
+    <>
+      <Animated.View
+        // rtl-ok: centering
+        style={[{ position: "absolute", left: box / 2 - FLASH / 2, top: box / 2 - FLASH / 2, width: FLASH, height: FLASH, borderRadius: FLASH / 2, backgroundColor: tokens.primary }, flashStyle]}
+      />
+      {/* rtl-ok: centering */}
+      <Animated.View style={[{ position: "absolute", left: box / 2 - TILE / 2, top: box / 2 - TILE / 2, width: TILE, height: TILE }, tileStyle]}>
+        <FileTile file={file} size={TILE} />
+      </Animated.View>
+    </>
   );
 }
 
-function UploadingFiles({ files, box, radius }: { files: RingFile[]; box: number; radius: number }) {
+function UploadingFiles({ files, box, radius, ring }: { files: RingFile[]; box: number; radius: number; ring: number }) {
   const reduced = useReducedMotion();
+  const next = useFileFeed(files, 0);
+  const [flights, setFlights] = useState<{ id: number; file: RingFile }[]>([]);
+  useEffect(() => {
+    if (reduced) return;
+    let id = 0;
+    const launch = () => {
+      const n = id++;
+      const file = next();
+      // A trip lasts FLY_MS; older ones are finished and leave.
+      setFlights((fs) => [...fs.filter((f) => n - f.id < FLIGHTS_LIVE), { id: n, file }]);
+    };
+    launch();
+    const timer = setInterval(launch, FLY_STAGGER_MS);
+    return () => clearInterval(timer);
+  }, [next, reduced]);
   if (reduced) return <WaitingFiles files={files} box={box} radius={radius} dim={1} testID="ring-files-uploading" />;
-  // Always a full set of flights: with one file left in the queue the ring
-  // would otherwise show a single tile every few seconds.
-  const slots = FLY_FROM.map((_, i) => files[i % files.length]);
   return (
     <View testID="ring-files-uploading" pointerEvents="none" style={{ position: "absolute", width: box, height: box }}>
-      {slots.map((f, i) => (
-        <FlyingFile key={`${i}:${f.key}`} file={f} index={i} box={box} radius={radius} />
+      {flights.map((f) => (
+        <FlyingFile
+          key={f.id}
+          file={f.file}
+          // Each trip comes in from a new side, spread evenly round the ring.
+          angle={f.id * GOLDEN_ANGLE - Math.PI / 2}
+          box={box}
+          from={box / 2}
+          ring={ring}
+        />
       ))}
     </View>
   );
@@ -277,16 +346,18 @@ function WaitingFiles({ files, box, radius, dim = 0.45, testID = "ring-files-wai
   );
 }
 
-export function RingFiles({ mode, files, box, radius }: {
+export function RingFiles({ mode, files, box, radius, ring }: {
   mode: RingFilesMode;
   files: RingFile[];
   /** The square the ring is centred in. */
   box: number;
   /** Distance from the centre to the middle of a circling file. */
   radius: number;
+  /** Distance from the centre to the middle of the ring's stroke, where uploading files go in. */
+  ring: number;
 }) {
   if (mode === "none" || files.length === 0) return null;
   if (mode === "checking") return <CheckingFiles files={files} box={box} radius={radius} />;
-  if (mode === "uploading") return <UploadingFiles files={files} box={box} radius={radius} />;
+  if (mode === "uploading") return <UploadingFiles files={files} box={box} radius={radius} ring={ring} />;
   return <WaitingFiles files={files} box={box} radius={radius} />;
 }

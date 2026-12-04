@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["DosyaGeocoderModule"]
+  },
+  "android": {
+    "modules": ["dev.dosya.geocoder.DosyaGeocoderModule"]
+  }
+}

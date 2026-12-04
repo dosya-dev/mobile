@@ -24,6 +24,12 @@ export interface VlcProgressEvent {
 
 export interface VlcViewProps {
   uri: string | null;
+  /**
+   * A caption file (.srt, .vtt) libVLC adds to the stream as a subtitle
+   * slave. A build from before this prop existed ignores it and plays
+   * without captions.
+   */
+  subtitleUri?: string | null;
   paused: boolean;
   style?: StyleProp<ViewStyle>;
   onLoaded?: (e: { nativeEvent: { duration: number } }) => void;

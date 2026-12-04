@@ -372,6 +372,8 @@ export function CreateShareSheet({ visible, target, onClose }: {
           placeholder={t("common.placeholder.atLeast8Characters")}
           secureTextEntry
           autoCapitalize="none"
+          textContentType="none"
+          autoComplete="off"
           testID="password-field"
         />
       ) : null}

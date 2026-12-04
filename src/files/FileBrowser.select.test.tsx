@@ -104,7 +104,7 @@ const rerenderBrowser = (view: ReturnType<typeof render>, folderId: string | nul
  * (unticking the last item would end selection mode again).
  */
 const enterSelect = () => {
-  fireEvent.press(screen.getByTestId("more-f2"));
+  fireEvent.press(screen.getByTestId("more-f2", { includeHiddenElements: true }));
   fireEvent.press(screen.getByText("Select"));
 };
 
@@ -199,7 +199,7 @@ describe("FileBrowser selection mode", () => {
 
   it("the actions sheet offers Select, which ticks that item", () => {
     renderBrowser();
-    fireEvent.press(screen.getByTestId("more-f2"));
+    fireEvent.press(screen.getByTestId("more-f2", { includeHiddenElements: true }));
     fireEvent.press(screen.getByText("Select"));
     expect(screen.getByText("1 selected")).toBeTruthy();
     expect(screen.getByTestId("select-f2", { includeHiddenElements: true }).props.accessibilityState).toEqual({ checked: true });
@@ -233,8 +233,36 @@ describe("FileBrowser selection mode", () => {
     mockCan.mockImplementation((perm) => perm !== "upload_files" && perm !== "rename_folders");
     renderBrowser();
     expect(screen.queryByTestId("select-mode")).toBeNull();
-    fireEvent.press(screen.getByTestId("more-f2"));
+    fireEvent.press(screen.getByTestId("more-f2", { includeHiddenElements: true }));
     expect(screen.queryByText("Select")).toBeNull();
+  });
+
+  // Long press and swipe are the other ways in, and a screen reader can
+  // perform neither: the view menu carries a plain Select.
+  it("the sort menu offers Select, which turns on selection mode with nothing ticked", async () => {
+    renderBrowser();
+    fireEvent.press(screen.getByTestId("open-sort"));
+    fireEvent.press(screen.getByRole("button", { name: "Select" }));
+    // The pick runs once the sheet is gone; Jest never reports the dismiss, so it lands on the 1 s backstop.
+    await waitFor(() => expect(screen.getByText("0 selected")).toBeTruthy(), { timeout: 2500 });
+    fireEvent.press(screen.getByText("doc.pdf"));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("the sort menu has no Select for a role that can move nothing", () => {
+    mockCan.mockImplementation((perm) => perm !== "upload_files" && perm !== "rename_folders");
+    renderBrowser();
+    fireEvent.press(screen.getByTestId("open-sort"));
+    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+  });
+
+  it("a row's Select action starts selection mode with that item ticked", () => {
+    renderBrowser();
+    const row = screen.getByRole("button", { name: /^doc\.pdf, / });
+    fireEvent(row, "accessibilityAction", { nativeEvent: { actionName: "select" } });
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(screen.getByTestId("select-f1", { includeHiddenElements: true }).props.accessibilityState).toEqual({ checked: true });
   });
 });
 
@@ -245,7 +273,7 @@ describe("FileBrowser selection header", () => {
     renderBrowser(null, rootHeader);
     expect(screen.getByTestId("files-view-title")).toBeTruthy();
     expect(screen.queryByTestId("selection-header")).toBeNull();
-    fireEvent.press(screen.getByTestId("more-f2"));
+    fireEvent.press(screen.getByTestId("more-f2", { includeHiddenElements: true }));
     fireEvent.press(screen.getByText("Select"));
     expect(screen.getByTestId("selection-header")).toBeTruthy();
     expect(screen.getByTestId("selection-count")).toHaveTextContent("1 selected");
@@ -293,7 +321,7 @@ describe("FileBrowser selection header", () => {
     const haptics = jest.requireMock("expo-haptics") as { impactAsync: jest.Mock };
     renderBrowser();
     haptics.impactAsync.mockClear();
-    fireEvent.press(screen.getByTestId("more-f2"));
+    fireEvent.press(screen.getByTestId("more-f2", { includeHiddenElements: true }));
     fireEvent.press(screen.getByText("Select"));
     expect(haptics.impactAsync).toHaveBeenCalledTimes(1);
     expect(haptics.impactAsync).toHaveBeenCalledWith("light");

@@ -19,7 +19,6 @@ import { Keyboard, Modal, Pressable, ScrollView, TextInput, View } from "react-n
 import { ApiError } from "@/api/errors";
 import { Button } from "@/ui/Button";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
-import { Icon } from "@/ui/Icon";
 import { SheetHandle } from "@/ui/SheetHandle";
 import { Text } from "@/ui/Text";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
@@ -36,6 +35,7 @@ import { personColor, tint, warnTone } from "./colors";
 import { formatGigabytes, gbUnit, sizeGb } from "./format";
 import type { FamilyPerson } from "./people";
 import type { FamilyMemberView } from "./types";
+import { IconButton } from "@/ui/IconButton";
 
 const STEP_GB = 10;
 
@@ -116,6 +116,7 @@ export function ReservationSheet({ member, personKey, people, poolLimit, onClose
         <View
           className="max-h-[92%] rounded-t-3xl bg-card"
           testID="reservation-sheet"
+          onAccessibilityEscape={close}
           accessibilityElementsHidden={confirmRemove}
           importantForAccessibility={confirmRemove ? "no-hide-descendants" : "auto"}
           style={{ marginBottom: lift }}
@@ -136,11 +137,13 @@ export function ReservationSheet({ member, personKey, people, poolLimit, onClose
           </SheetHandle>
           <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: sheetPad }} showsVerticalScrollIndicator={false}>
             <View className="mt-4 flex-row items-center gap-2.5">
-              <Pressable testID="reservation-less" accessibilityRole="button" accessibilityLabel={t("family.accessibility.less")} disabled={lessOff}
+              <IconButton testID="reservation-less" accessibilityLabel={t("family.accessibility.less")} disabled={lessOff}
                 onPress={() => setGb((valid ? v : 1) - STEP_GB)}
-                className={`h-[52px] w-[46px] items-center justify-center rounded-2xl bg-secondary ${lessOff ? "opacity-40" : ""}`}>
-                <Icon name="remove" size={20} color={tokens.foreground} />
-              </Pressable>
+                className={`h-[52px] w-[46px] items-center justify-center rounded-2xl bg-secondary ${lessOff ? "opacity-40" : ""}`}
+                icon="remove"
+                size={20}
+                color={tokens.foreground}
+                hitSlop={12} />
               <View className={`h-[52px] min-w-0 flex-1 flex-row items-center rounded-2xl border-2 bg-secondary px-4 ${over ? "border-destructive" : "border-foreground"}`}>
                 <TextInput
                   testID="reservation-gb"
@@ -159,11 +162,13 @@ export function ReservationSheet({ member, personKey, people, poolLimit, onClose
                 />
                 <Text className="text-base text-muted-foreground" style={{ fontFamily: fonts.medium }} importantForAccessibility="no">{gbUnit()}</Text>
               </View>
-              <Pressable testID="reservation-more" accessibilityRole="button" accessibilityLabel={t("family.accessibility.more")} disabled={moreOff}
+              <IconButton testID="reservation-more" accessibilityLabel={t("family.accessibility.more")} disabled={moreOff}
                 onPress={() => setGb(Math.min((valid ? v : 0) + STEP_GB, limitGb))}
-                className={`h-[52px] w-[46px] items-center justify-center rounded-2xl bg-secondary ${moreOff ? "opacity-40" : ""}`}>
-                <Icon name="add" size={20} color={tokens.foreground} />
-              </Pressable>
+                className={`h-[52px] w-[46px] items-center justify-center rounded-2xl bg-secondary ${moreOff ? "opacity-40" : ""}`}
+                icon="add"
+                size={20}
+                color={tokens.foreground}
+                hitSlop={12} />
             </View>
 
             {(picks.length > 0 || limitGb >= 1) && (

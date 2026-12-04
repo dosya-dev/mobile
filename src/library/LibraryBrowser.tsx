@@ -6,6 +6,7 @@ import Animated from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { Icon, type IconName } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { FileThumb } from "@/files/FileThumb";
 import { FileRow } from "@/files/FileRow";
@@ -257,8 +258,8 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
   if (q.isError) {
     return (
       <View className="flex-1 items-center justify-center px-6">
-        <Text className="text-destructive mb-3">{t(keys.loadError)}</Text>
-        <Pressable onPress={() => q.refetch()} className="rounded-lg bg-primary px-4 py-2">
+        <ErrorText className="text-destructive mb-3">{t(keys.loadError)}</ErrorText>
+        <Pressable accessibilityRole="button" onPress={() => q.refetch()} className="rounded-lg bg-primary px-4 py-2">
           <Text className="text-primary-foreground">{t("common.retry")}</Text>
         </Pressable>
       </View>

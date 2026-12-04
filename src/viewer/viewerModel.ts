@@ -274,7 +274,9 @@ export function detailRows(
     rows.push({ label: t("common.label.modified"), value: opts.formatWhen(file.updated_at) });
   }
   if (file.uploader_name) rows.push({ label: t("files.label.addedBy"), value: file.uploader_name });
-  if (opts.regionLabel) rows.push({ label: t("files.label.storedIn"), value: opts.regionLabel });
+  // "Location", not "Stored in": the city is the workspace's location label, and
+  // the files may be kept elsewhere (46 locations share seven storage areas).
+  if (opts.regionLabel) rows.push({ label: t("common.label.location"), value: opts.regionLabel });
   if (file.current_version > 1) rows.push({ label: t("files.label.versionTitleCase"), value: `${file.current_version}` });
   if (file.share_count > 0) {
     rows.push({ label: t("files.label.links"), value: t("files.label.sharecountActive", { shareCount: localDigits(file.share_count) }) });

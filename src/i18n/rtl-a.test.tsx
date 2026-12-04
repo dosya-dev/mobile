@@ -113,14 +113,16 @@ const SCREENS: [string, () => React.ReactElement, string][] = [
   ["shares", () => wrap(<MySharesScreen />), "share-row-l1"],
 ];
 
-// English output captured from the base commit (0e885e862), never edited.
+// English output captured from the base commit (0e885e862). The only later
+// additions are accessible names (2026-12-04): Button repeats its title as its
+// label, and the email, comment and share-search inputs got labels.
 // The clock reading of a comment is the one text that depends on when the test runs.
 const texts = () => collectTexts().filter((x) => !/^· \d/.test(x));
 
 const BASE_EN: Record<string, string[]> = {
-  profile: ["Profile","Change avatar","JD","Jane Doe","a@b.com","Member since November 2023 · 2 workspaces","Identity","Full name","Full name","Jane Doe","Save","Email","Verified","name@example.com","Account","Password & 2FA","Notification settings","Appearance","Sessions","My workspaces","Report a problem","Tell us about a bug. Device details travel with it.","Send feedback","We read every message.","Delete account"],
-  comments: ["report.pdf","Today","You","hello","Reply","Reply","Edit","Edit","Delete","Delete","Write a comment…","Send comment"],
-  shares: ["Shared by me","Shared with me","Filter by name or person","1","Active","2","Views","0","Expiring","1","Total","All","Active","Expiring","Expired","Revoked","a.txt, Never expires","TXT","a.txt","Never expires","2","1 dl","Copy link","Revoke share"],
+  profile: ["Profile","Change avatar","JD","Jane Doe","a@b.com","Member since November 2023 · 2 workspaces","Identity","Full name","Full name","Jane Doe","Save","Save","Email","Verified","Email","name@example.com","Account","Password & 2FA","Notification settings","Appearance","Sessions","My workspaces","Report a problem","Tell us about a bug. Device details travel with it.","Send feedback","We read every message.","Delete account"],
+  comments: ["report.pdf","Today","You","hello","Reply","Reply","Edit","Edit","Delete","Delete","Comment","Write a comment…","Send comment"],
+  shares: ["Shared by me","Shared with me","Filter by name or person","Filter by name or person","1","Active","2","Views","0","Expiring","1","Total","All","Active","Expiring","Expired","Revoked","a.txt, Never expires, 2 views, 1 download","TXT","a.txt","Never expires","2","1 dl","Copy link","Revoke share"],
 };
 
 describe("unit A (app and the rest) in RTL", () => {

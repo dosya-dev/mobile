@@ -11,7 +11,8 @@ export function Checkbox(props: { checked: boolean; onChange: (v: boolean) => vo
       accessibilityState={{ checked: props.checked }}
       accessibilityLabel={props.accessibilityLabel}
       onPress={() => props.onChange(!props.checked)}
-      hitSlop={8}
+      // 22pt box + 11 on each side: the 44pt target.
+      hitSlop={11}
     >
       <Icon
         name={props.checked ? "checkbox" : "square-outline"}

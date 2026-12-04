@@ -119,6 +119,9 @@ jest.mock("@tanstack/react-query", () => ({
   ...jest.requireActual("@tanstack/react-query"),
   useQueryClient: () => ({ invalidateQueries: jest.fn(async () => {}) }),
 }));
+// The last onboarding screens show the "Where did you hear about dosya?" card
+// while /api/me says it is unanswered; render it so the sweep reads it too.
+jest.mock("@/profile/hooks", () => ({ useMe: () => ({ data: { heard_from_answered: false } }), ME_KEY: ["me"] }));
 
 import { estimateLibrary } from "@/onboarding/librarySize";
 import { useWorkspaceStorage } from "@/files/hooks";
@@ -584,7 +587,7 @@ describe("English stays as it was, except the approved rewordings", () => {
   it("the locations error says could not", async () => {
     (getRegions as jest.Mock).mockRejectedValue(new Error("down"));
     render(<WorkspaceStep onDone={jest.fn()} />);
-    await screen.findByText("Locations could not be loaded. Your workspace will be created in the one closest to you.");
+    await screen.findByText("Locations could not be loaded. We'll pick a location near you.");
   });
 
   it("the choose step counts and the plan line read as before", async () => {

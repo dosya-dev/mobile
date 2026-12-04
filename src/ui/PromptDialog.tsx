@@ -20,8 +20,18 @@ export function PromptDialog(props: {
     <Modal visible={props.visible} transparent animationType="fade" onRequestClose={props.onCancel} onDismiss={props.onDismiss}>
       <View className="flex-1 items-center justify-center bg-black/40 px-8">
         <View className="w-full rounded-xl bg-card p-5">
-          <Text className="mb-3 text-lg font-semibold text-foreground">{props.title}</Text>
-          <TextField value={text} onChangeText={setText} placeholder={props.placeholder} autoCapitalize="sentences" secureTextEntry={props.secure} testID="prompt-input" />
+          <Text accessibilityRole="header" className="mb-3 text-lg font-semibold text-foreground">{props.title}</Text>
+          {/* No visible label: the dialog's title names the field (the placeholder is only an example). */}
+          <TextField
+            value={text}
+            onChangeText={setText}
+            placeholder={props.placeholder}
+            autoCapitalize="sentences"
+            secureTextEntry={props.secure}
+            accessibilityLabel={props.title}
+            hint={props.hint}
+            testID="prompt-input"
+          />
           {props.hint ? (
             <Text className="mt-2 text-xs text-muted-foreground" testID="prompt-hint">{props.hint}</Text>
           ) : null}

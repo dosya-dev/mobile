@@ -74,8 +74,12 @@ export function MergeSheet({ visible, engine, target, onClose, onMerged }: Merge
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
-      <Pressable className="flex-1 justify-end bg-black/40" onPress={close} accessibilityRole="button" accessibilityLabel={t("common.cancel")} testID="merge-sheet-backdrop">
-        <Pressable className="max-h-[90%] rounded-t-2xl bg-background" onPress={() => {}} testID="merge-sheet" accessibilityRole="none">
+      <View className="flex-1 justify-end bg-black/40">
+        {/* The backdrop is a sibling behind the panel, not its parent: a
+            Pressable is one accessible element, so wrapping the panel in it
+            would hide the persona list from screen readers. */}
+        <Pressable className="absolute inset-0" onPress={close} accessibilityRole="button" accessibilityLabel={t("common.cancel")} testID="merge-sheet-backdrop" />
+        <View className="max-h-[90%] rounded-t-2xl bg-background" testID="merge-sheet" accessibilityViewIsModal onAccessibilityEscape={close}>
           <SheetHandle onDismiss={close} testID="merge-sheet-handle">
             <Text className="mt-3 text-xl text-foreground" style={{ fontFamily: fonts.bold }} accessibilityRole="header">
               {name ? t("personas.heading.mergeWithName", { name: named(name) }) : t("personas.heading.mergeWithThisPersona")}
@@ -135,8 +139,8 @@ export function MergeSheet({ visible, engine, target, onClose, onMerged }: Merge
               </View>
             </View>
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }

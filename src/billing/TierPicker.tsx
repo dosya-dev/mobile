@@ -1,9 +1,9 @@
 import { Pressable, View } from "react-native";
 import { useT } from "@/lib/i18n";
-import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { stepTier, tickLabelIndexes } from "./paywallModel";
+import { IconButton } from "@/ui/IconButton";
 
 /** Width of one dot's slot; the track line runs between the first and last slot centres. */
 const SLOT = 22;
@@ -70,6 +70,9 @@ export function TierPicker(props: {
                 <Pressable
                   key={tier.planId}
                   testID={`tier-dot-${tier.planId}`}
+                  // A tap target only: the track around it is the one adjustable
+                  // control a screen reader sees, so the dots stay out of focus.
+                  accessible={false}
                   // 12 pt up and down; sideways only 4 pt so neighbouring dots' tap areas never overlap.
                   hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
                   disabled={frozen}
@@ -122,9 +125,8 @@ function StepButton(props: {
   onPress: () => void;
 }) {
   return (
-    <Pressable
+    <IconButton
       testID={props.testID}
-      accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: props.disabled }}
       disabled={props.disabled}
@@ -132,8 +134,9 @@ function StepButton(props: {
       onPress={props.onPress}
       className={"items-center justify-center rounded-full border border-border bg-card" + (props.disabled ? " opacity-40" : "")}
       style={{ width: 36, height: 36 }}
-    >
-      <Icon name={props.icon} size={18} color={props.color} />
-    </Pressable>
+      icon={props.icon}
+      size={18}
+      color={props.color}
+    />
   );
 }

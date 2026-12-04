@@ -10,11 +10,15 @@ jest.mock("../vlcPlayer", () => ({
   isVlcAvailable: () => mockVlcAvailable,
 }));
 
+let mockVlcStageProps: Record<string, unknown> = {};
 jest.mock("./VlcVideoStage", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { View } = jest.requireActual("react-native");
   return {
-    VlcVideoStage: () => React.createElement(View, { testID: "vlc-stage" }),
+    VlcVideoStage: (props: Record<string, unknown>) => {
+      mockVlcStageProps = props;
+      return React.createElement(View, { testID: "vlc-stage" });
+    },
   };
 });
 
@@ -81,6 +85,11 @@ describe("with libVLC in the build", () => {
     expect(screen.getByTestId("vlc-stage")).toBeTruthy();
     expect(screen.queryByTestId("video-unplayable")).toBeNull();
     expect(screen.queryByTestId("video-stage")).toBeNull();
+  });
+
+  it("hands the sidecar caption file to the libVLC stage", () => {
+    renderStage({ mimeType: "video/x-matroska", extension: ".mkv", subtitleUri: "https://r2.test/Trip.srt" });
+    expect(mockVlcStageProps.subtitleUri).toBe("https://r2.test/Trip.srt");
   });
 
   it("keeps the card for a view-only file, whose bytes need an auth header libVLC cannot send", () => {

@@ -107,6 +107,9 @@ export function PersonasProgressCard({ status, supported = true, heldReason = nu
           </Text>
         </Pressable>
       </View>
+      {/* The range gives TalkBack its progress semantics and the text is what
+          both readers speak; React Native accepts the pair, the rule does not. */}
+      {/* eslint-disable-next-line react-native-a11y/has-valid-accessibility-value */}
       <View
         accessibilityRole="progressbar"
         accessibilityLabel={t("personas.label.photosRead")}

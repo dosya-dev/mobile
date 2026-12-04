@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useRouter } from "expo-router";
-import { Icon } from "@/ui/Icon";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { NotificationBell } from "@/notifications/NotificationBell";
 import { DeletionBanner } from "@/account/DeletionBanner";
 import { useT } from "@/lib/i18n";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * The workspace context bar. Shown on every tab (Files, Backup, Settings) so it's always
@@ -42,41 +42,41 @@ export function WorkspaceHeader({
     <>
     <View className="flex-row items-center gap-3 px-5 pt-4 pb-2">
       {back ? (
-        <Pressable
+        <IconButton
           testID="header-back"
-          accessibilityRole="button"
           accessibilityLabel={t("common.action.goBack")}
           hitSlop={8}
           className="shrink-0"
           onPress={() => router.back()}
-        >
-          <Icon name="chevron-back" size={24} color={tokens.foreground} />
-        </Pressable>
+          icon="chevron-back"
+          size={24}
+          color={tokens.foreground}
+        />
       ) : null}
       <WorkspaceSwitcher />
       {settings ? (
-        <Pressable
+        <IconButton
           testID="open-workspace-settings"
-          accessibilityRole="button"
           accessibilityLabel={t("common.label.workspaceSettings")}
           hitSlop={8}
           className="shrink-0"
           onPress={() => router.push("/workspace-settings")}
-        >
-          <Icon name="settings-outline" size={22} color={tokens.mutedForeground} />
-        </Pressable>
+          icon="settings-outline"
+          size={22}
+          color={tokens.mutedForeground}
+        />
       ) : null}
       {search ? (
-        <Pressable
+        <IconButton
           testID="open-search"
-          accessibilityRole="button"
           accessibilityLabel={t("common.tooltip.search")}
           hitSlop={8}
           className="shrink-0"
           onPress={() => router.push("/search")}
-        >
-          <Icon name="search" size={22} color={tokens.foreground} />
-        </Pressable>
+          icon="search"
+          size={22}
+          color={tokens.foreground}
+        />
       ) : null}
       {notifications ? <NotificationBell /> : null}
       {right ? <View className="shrink-0">{right}</View> : null}

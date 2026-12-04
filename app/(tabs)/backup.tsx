@@ -289,6 +289,10 @@ export default function BackupScreen() {
     holdReason,
     stoppedWithPending: !isActive && coverage.pending > 0 && isManuallyStopped(),
     resuming,
+    // No pass since sign-in (a sign-out clears the last-run time). Pending
+    // files alone do not count: a few unreadable iCloud originals would keep
+    // it from ever saying Protected.
+    unverified: lastRun == null,
   });
   const networkKind = useNetworkKind(isActive);
   const [cellularConfirm, setCellularConfirm] = useState(false);
@@ -519,7 +523,8 @@ export default function BackupScreen() {
           <Pressable
             testID="choose-what-card"
             accessibilityRole="button"
-            accessibilityLabel={t("backup.label.whatGetsBackedUp")}
+            // The summary is what the card is for: say it, not just the title.
+            accessibilityLabel={`${t("backup.label.whatGetsBackedUp")}, ${coverageSummary(filters)}`}
             onPress={openFolderPicker}
             className="flex-row items-center gap-3 px-3 py-2.5"
           >

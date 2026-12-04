@@ -8,12 +8,16 @@ import { Stack, useLocalSearchParams } from "expo-router";
 import { Icon, type IconName } from "@/ui/Icon";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
+import { useAnnounceNew } from "@/ui/announce";
 import { fonts } from "@/theme/fonts";
 import { toast } from "@/ui/toast";
 import { rtlLine, useT } from "@/lib/i18n";
 import { richText } from "@/lib/rich-text";
 import { formatDateWith } from "@/lib/format-locale";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { ActionSheet } from "@/ui/ActionSheet";
+import { useBlockPerson } from "@/moderation/useBlockPerson";
+import { openReport } from "@/moderation/openReport";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useWorkspaces } from "@/files/hooks";
 import { useWorkspaceStore } from "@/files/workspaceStore";
@@ -24,6 +28,7 @@ import {
 } from "@/comments/api";
 import { groupByDay, quotedParent, canEdit, canDelete, isRunStart } from "@/comments/thread";
 import { inputStartAlign } from "@/lib/direction";
+import { IconButton } from "@/ui/IconButton";
 
 /** Show the character count only once the cap is within reach. */
 const COUNTER_THRESHOLD = MAX_COMMENT_LENGTH - 500;
@@ -73,6 +78,9 @@ export default function CommentsScreen() {
   const [editId, setEditId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [pendingDelete, setPendingDelete] = useState<CommentRow | null>(null);
+  // Report / Block for someone else's comment (Guideline 1.2).
+  const [menuFor, setMenuFor] = useState<CommentRow | null>(null);
+  const block = useBlockPerson();
 
   // Without both, the request would carry workspace_id=undefined. Treated as the
   // same failure the network can produce, and shown the same way.
@@ -85,6 +93,10 @@ export default function CommentsScreen() {
   });
 
   const comments = q.data ?? [];
+  // Someone else's comment that lands while the thread is open is read out politely.
+  useAnnounceNew(comments, (c) => c.id, (c) =>
+    c.user_id === userId ? null : t("common.accessibility.newMessageFromNameMessage", { name: c.user_name, message: c.body }),
+  );
   const invalidate = () => void qc.invalidateQueries({ queryKey: ["comments", fileId] });
   const onError = (e: unknown) => toast(e instanceof Error ? e.message : t("common.error.somethingWentWrong"), "error");
 
@@ -179,6 +191,7 @@ export default function CommentsScreen() {
                 }}
                 onCancelEdit={() => setEditId(null)}
                 onDelete={() => setPendingDelete(item.comment)}
+                onMore={() => setMenuFor(item.comment)}
               />
             )
           }
@@ -225,15 +238,15 @@ export default function CommentsScreen() {
                 userName: <Text style={{ fontFamily: fonts.medium }}>{replyTo.user_name}</Text>,
               })}
             </Text>
-            <Pressable
+            <IconButton
               testID="comments-reply-cancel"
-              accessibilityRole="button"
               accessibilityLabel={t("files.tooltip.cancelReply")}
               hitSlop={10}
               onPress={() => setReplyTo(null)}
-            >
-              <Icon name="close" size={15} color={tokens.mutedForeground} />
-            </Pressable>
+              icon="close"
+              size={15}
+              color={tokens.mutedForeground}
+            />
           </View>
         ) : null}
 
@@ -241,6 +254,7 @@ export default function CommentsScreen() {
           <View className="flex-row items-end gap-2">
             <TextInput
               testID="comments-input"
+              accessibilityLabel={t("comments.accessibility.comment")}
               value={body}
               onChangeText={setBody}
               placeholder={t("comments.placeholder.writeAComment")}
@@ -294,6 +308,32 @@ export default function CommentsScreen() {
           if (target) remove.mutate(target.id);
         }}
       />
+
+      <ActionSheet
+        visible={!!menuFor}
+        onClose={() => setMenuFor(null)}
+        actions={menuFor ? [
+          {
+            label: t("moderation.action.report"),
+            icon: "flag",
+            onPress: () => openReport({
+              type: "comment", id: menuFor.id, workspaceId: ws,
+              reportedUserId: menuFor.user_id, name: menuFor.body.slice(0, 200),
+            }),
+          },
+          {
+            label: t("moderation.action.blockName", { name: menuFor.user_name }),
+            icon: "ban-outline",
+            destructive: true,
+            onPress: () => block.ask({
+              target: { user_id: menuFor.user_id },
+              name: menuFor.user_name,
+              onBlocked: invalidate,
+            }),
+          },
+        ] : []}
+      />
+      {block.dialog}
     </SafeAreaView>
   );
 }
@@ -314,6 +354,8 @@ function Bubble(props: {
   onSaveEdit: () => void;
   onCancelEdit: () => void;
   onDelete: () => void;
+  /** Report / Block; offered only on someone else's comment. */
+  onMore: () => void;
 }) {
   const t = useT();
   const { tokens } = useColorTheme();
@@ -352,6 +394,7 @@ function Bubble(props: {
           <View>
             <TextInput
               testID="comments-edit-input"
+              accessibilityLabel={t("comments.accessibility.editComment")}
               value={props.editBody}
               onChangeText={props.onEditBody}
               multiline
@@ -413,6 +456,18 @@ function Bubble(props: {
               onPress={props.onDelete}
             />
           ) : null}
+          {props.mine ? null : (
+            <Pressable
+              testID={`comment-${c.id}-more`}
+              accessibilityRole="button"
+              accessibilityLabel={t("files.action.moreActions")}
+              hitSlop={8}
+              onPress={props.onMore}
+              className="flex-row items-center"
+            >
+              <Icon name="ellipsis-horizontal" size={14} color={tokens.mutedForeground} />
+            </Pressable>
+          )}
         </View>
       )}
     </View>
@@ -431,7 +486,8 @@ function BubbleAction(props: {
       testID={props.testID}
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      hitSlop={8}
+      // A 16pt-high label row: 14 above and below reaches the 44pt target.
+      hitSlop={14}
       onPress={props.onPress}
       className="flex-row items-center gap-1"
     >

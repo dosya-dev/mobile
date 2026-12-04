@@ -28,3 +28,21 @@ it("brand variant: the green call to action", () => {
   expect(screen.getByTestId("btn").props.className).toMatch(/\bbg-brand\b/);
   expect(screen.getByText("Continue").props.className).toMatch(/\btext-brand-foreground\b/);
 });
+
+describe("Button accessibility", () => {
+  it("keeps the title as its name while loading and reports busy + disabled", () => {
+    render(<Button title="Sign in" onPress={() => {}} loading testID="btn" />);
+    const btn = screen.getByTestId("btn");
+    expect(btn.props.accessibilityLabel).toBe("Sign in");
+    expect(btn.props.accessibilityState).toEqual(expect.objectContaining({ busy: true, disabled: true }));
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  });
+
+  it("is not busy when idle, and forwards a caller's label and hint", () => {
+    render(<Button title="Delete" accessibilityLabel="Delete report.pdf" accessibilityHint="Destructive action" onPress={() => {}} testID="btn" />);
+    const btn = screen.getByTestId("btn");
+    expect(btn.props.accessibilityLabel).toBe("Delete report.pdf");
+    expect(btn.props.accessibilityHint).toBe("Destructive action");
+    expect(btn.props.accessibilityState).toEqual(expect.objectContaining({ busy: false, disabled: false }));
+  });
+});

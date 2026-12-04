@@ -12,12 +12,16 @@ import { SelectCheck } from "./SelectCheck";
 import { LONG_PRESS_MS } from "./dragTiming";
 import type { DragHandle, DropTargetRef } from "./dragHandle";
 import { OfflineFolderBadge } from "@/offline/ui/OfflineBadge";
+import { useOfflineFolderState } from "@/offline/ui/offlineState";
+import { folderRowLabel, rowActions } from "./rowA11y";
 
 const noop = () => {};
 
 /** Memoised like FileRow; callers pass stable callbacks. */
-export const FolderRow = memo(function FolderRow({ folder, onPress, onMore, selectable, checks, selected, onToggleSelect, drag, dropActive, targetRef, row }: {
+export const FolderRow = memo(function FolderRow({ folder, onPress, onMore, onSelect, onDelete, selectable, checks, selected, onToggleSelect, drag, dropActive, targetRef, row }: {
   folder: FolderItem; onPress: () => void; onMore?: () => void;
+  /** Screen-reader actions for the row's swipe buttons (SwipeRow): start a selection with this folder, delete it. */
+  onSelect?: () => void; onDelete?: () => void;
   /** Selection mode: a tap toggles instead of opening, a check replaces the more button. */
   selectable?: boolean; selected?: boolean; onToggleSelect?: () => void;
   /** Check circle mounted (defaults to `selectable`); stays true through the selection exit fade. */
@@ -33,6 +37,8 @@ export const FolderRow = memo(function FolderRow({ folder, onPress, onMore, sele
 }) {
   const t = useT();
   const { tokens } = useColorTheme();
+  const offline = useOfflineFolderState(folder.id);
+  const a11y = rowActions({ onPress, onMore, selectable, selected, onToggleSelect, onSelect, onDelete }, t);
   const body = (
     // collapsable={false}: Android drops a View with no visual role from the
     // native tree, and then there is nothing for the drop hit-test to measure.
@@ -41,6 +47,10 @@ export const FolderRow = memo(function FolderRow({ folder, onPress, onMore, sele
         onPress={selectable ? onToggleSelect : onPress}
         onLongPress={drag ? noop : undefined}
         delayLongPress={drag ? LONG_PRESS_MS : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={folderRowLabel(folder, { offline }, t)}
+        accessibilityActions={a11y.accessibilityActions}
+        onAccessibilityAction={a11y.onAccessibilityAction}
         accessibilityState={selectable ? { selected: !!selected } : undefined}
         className={`flex-row items-center gap-3 px-5 py-3 border-b border-border ${selected ? "bg-primary/10" : ""}`}
       >
@@ -54,7 +64,16 @@ export const FolderRow = memo(function FolderRow({ folder, onPress, onMore, sele
         {folder.lock_mode !== "none" ? <Icon name="lock-closed" size={16} color={tokens.mutedForeground} /> : null}
         {folder.is_hidden ? <Icon name="eye-off" size={16} color={tokens.mutedForeground} testID={`hidden-folder-${folder.id}`} /> : null}
         {onMore && !selectable ? (
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={onMore} testID={`more-folder-${folder.id}`}>
+          // Reached through the row's "More actions" action; see FileRow.
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("files.action.moreActions")}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            hitSlop={12}
+            onPress={onMore}
+            testID={`more-folder-${folder.id}`}
+          >
             <MoreDots size={20} color={tokens.mutedForeground} />
           </Pressable>
         ) : null}

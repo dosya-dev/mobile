@@ -38,6 +38,8 @@ export function VideoStage(props: {
   playing?: boolean;
   onSave?: () => void;
   onRetry?: () => void;
+  /** A presigned .srt/.vtt for the libVLC stage (src/viewer/subtitles.ts); expo-video cannot load one. */
+  subtitleUri?: string | null;
 }) {
   const t = useT();
   const decodable = videoPlayable(props.mimeType, props.extension, Platform.OS);
@@ -81,6 +83,7 @@ export function VideoStage(props: {
       return (
         <VlcVideoStage
           uri={props.uri}
+          subtitleUri={props.subtitleUri}
           onDuration={props.onDuration}
           onSave={props.onSave}
           onRetry={props.onRetry}

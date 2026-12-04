@@ -9,7 +9,7 @@ import { inputStartAlign } from "@/lib/direction";
 import type { ExitReason } from "./api";
 
 const DETAIL_MAX = 2000;
-const REASONS: ExitReason[] = ["too_expensive", "missing_feature", "switching", "not_using", "other"];
+const REASONS: ExitReason[] = ["too_expensive", "too_slow", "missing_feature", "switching", "not_using", "other"];
 
 export interface ExitReasonAnswer { reason: ExitReason; detail?: string }
 
@@ -30,11 +30,15 @@ export function ExitReasonStep({ onContinue, busy = false }: {
 
   const labels: Record<ExitReason, string> = {
     too_expensive: t("feedback.label.tooExpensive"),
+    too_slow: t("feedback.label.tooSlow"),
     missing_feature: t("feedback.label.missingAFeatureINeed"),
     switching: t("feedback.label.movingToAnotherService"),
     not_using: t("feedback.label.iDontUseItEnough"),
     other: t("feedback.label.other"),
   };
+
+  // Picking Other asks what it was, so an Other with no words is less likely. Still optional.
+  const detailLabel = reason === "other" ? t("feedback.label.whatWasItOptional") : t("feedback.label.anythingElseOptional");
 
   const submit = () => {
     if (!reason || busy) return;
@@ -72,7 +76,7 @@ export function ExitReasonStep({ onContinue, busy = false }: {
       </View>
 
       <Text className="mt-4 text-xs text-foreground" style={{ fontFamily: fonts.medium }}>
-        {t("feedback.label.anythingElseOptional")}
+        {detailLabel}
       </Text>
       <TextInput
         value={detail}
@@ -80,7 +84,7 @@ export function ExitReasonStep({ onContinue, busy = false }: {
         multiline
         maxLength={DETAIL_MAX}
         editable={!busy}
-        accessibilityLabel={t("feedback.label.anythingElseOptional")}
+        accessibilityLabel={detailLabel}
         placeholderTextColor={tokens.mutedForeground}
         className="mt-1.5 min-h-16 rounded-xl border border-border bg-card px-3 py-2 text-base text-foreground"
         style={{ fontFamily: fonts.regular, textAlignVertical: "top", ...inputStartAlign() }}

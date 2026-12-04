@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { Button } from "@/ui/Button";
@@ -143,7 +144,7 @@ export default function ReadRoute() {
           <Text className="text-center text-sm text-muted-foreground">{formatBytes(file.size_bytes)}</Text>
           {phase === "error" ? (
             <>
-              <Text className="text-center text-destructive">{errorMessage}</Text>
+              <ErrorText className="text-center text-destructive">{errorMessage}</ErrorText>
               <Button title={t("common.retry")} onPress={download} testID="retry-download" />
             </>
           ) : (

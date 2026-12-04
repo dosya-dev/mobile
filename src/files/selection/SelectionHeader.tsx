@@ -4,6 +4,7 @@ import { Text } from "@/ui/Text";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
 import { RollingCount } from "./RollingCount";
+import { IconButton } from "@/ui/IconButton";
 
 /** `× | N selected | Move to`, shown in place of the Files header while selecting. */
 export function SelectionHeader({ count, onCancel, onMove, moveDisabled, roll = true }: {
@@ -15,9 +16,7 @@ export function SelectionHeader({ count, onCancel, onMove, moveDisabled, roll = 
   const { tokens } = useColorTheme();
   return (
     <View className="flex-row items-center gap-3 px-5 py-2" testID="selection-header">
-      <Pressable accessibilityRole="button" accessibilityLabel={t("common.cancel")} hitSlop={8} onPress={onCancel} testID="selection-close">
-        <Icon name="close" size={22} color={tokens.foreground} />
-      </Pressable>
+      <IconButton accessibilityLabel={t("common.cancel")} hitSlop={8} onPress={onCancel} testID="selection-close" icon="close" size={22} color={tokens.foreground} />
       <RollingCount count={count} roll={roll} />
       <Pressable
         accessibilityRole="button"

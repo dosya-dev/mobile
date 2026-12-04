@@ -7,6 +7,7 @@ import { SettingsRow } from "@/ui/SettingsRow";
 import { Button } from "@/ui/Button";
 import { PromptDialog } from "@/ui/PromptDialog";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { WorkspaceHeader } from "@/files/WorkspaceHeader";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { useAuthStore } from "@/auth/authStore";
@@ -28,7 +29,7 @@ import { useT } from "@/lib/i18n";
  * navigated to, so the e2ee bundle the store pulls in behind it stays out of
  * the boot path - see VaultRootRow for the other half of that rule.
  */
-const EXPLAINER_URL = "https://dosya.dev/vault";
+const EXPLAINER_URL = "https://dosya.dev/vault/";
 
 export default function VaultScreen() {
   const t = useT();
@@ -170,7 +171,7 @@ export default function VaultScreen() {
             // A failed check is NOT "no Vault": routing to Setup here would
             // upsert a second identity over the user's real one.
             <View className="rounded-lg border border-border bg-card p-5">
-              <Text className="mb-4 text-sm text-destructive">{error}</Text>
+              <ErrorText className="mb-4 text-sm text-destructive">{error}</ErrorText>
               <Button title={t("common.retry")} testID="vault-retry" onPress={() => void useVault.getState().checkIdentity()} />
             </View>
           ) : (
@@ -217,7 +218,7 @@ export default function VaultScreen() {
               </Section>
             ) : null}
 
-            {error ? <Text className="mb-4 text-sm text-destructive">{error}</Text> : null}
+            {error ? <ErrorText className="mb-4 text-sm text-destructive">{error}</ErrorText> : null}
 
             <Button title={t("vault.action.newSpace")} testID="vault-new-space" onPress={() => setNaming(true)} />
 

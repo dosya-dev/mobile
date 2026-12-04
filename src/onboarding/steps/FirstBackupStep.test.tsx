@@ -1,6 +1,10 @@
 import { StrictMode } from "react";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react-native";
 
+// The "where did you hear about us" card has its own test (HeardFrom.test.tsx)
+// and needs a query client this screen test does not set up.
+jest.mock("../HeardFrom", () => ({ HeardFrom: () => null }));
+
 // Babel's jest-hoist plugin forbids a jest.mock() factory from closing over an
 // out-of-scope variable unless its name is `mock`-prefixed (see ChooseStep.test.tsx
 // for the same fix) - so `update` from the brief becomes `mockUpdate` here.

@@ -2,8 +2,9 @@ import Foundation
 import Security
 
 // Must stay identical to modules/dosya-files-provider/ios/DosyaFilesProviderModule.swift.
-// The app writes the linked session under these names and this extension is the
-// only reader; a mismatch builds fine and Files just asks to sign in forever.
+// The app writes the linked session under these names; the Files, iMessage and
+// Share extensions all read it (and refresh it under RefreshLock). A mismatch
+// builds fine and every extension just asks to sign in forever.
 enum SharedConstants {
   static let appGroup = "group.dev.dosya.app"
   static let keychainService = "dev.dosya.files-provider"

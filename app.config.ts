@@ -82,6 +82,12 @@ const FACE_ID_PURPOSE =
 // the first time someone casts, never at launch.
 const LOCAL_NETWORK_PURPOSE =
   "dosya.dev uses your local network to find Chromecast and Google TV devices on your Wi-Fi, for example when you open a video or photo, tap the three dots and choose Cast to TV. dosya.dev only looks for TVs while that list is open.";
+// Never shown today: the app does not ask for the device's location. The map
+// library (@maplibre/maplibre-react-native) contains a location manager, so
+// App Store Connect requires the key anyway (ITMS-90683 on 1.2.1 build 69).
+// If a "show my location" control is ever added, rewrite this for it.
+const LOCATION_WHEN_IN_USE_PURPOSE =
+  "dosya.dev does not use your current location. The Map screen shows where your photos were taken using the location saved inside each photo, for example the city where you took a holiday picture, and never asks where you are now.";
 const CONTACTS_PURPOSE =
   "dosya.dev needs access to your contacts to back them up to your dosya.dev storage as a single .vcf file and to restore them to this device, for example when you tap Back up contacts now or Restore from latest backup on the Contacts screen.";
 
@@ -194,6 +200,7 @@ const config: ExpoConfig = {
       NSFaceIDUsageDescription: FACE_ID_PURPOSE,
       NSContactsUsageDescription: CONTACTS_PURPOSE,
       NSLocalNetworkUsageDescription: LOCAL_NETWORK_PURPOSE,
+      NSLocationWhenInUseUsageDescription: LOCATION_WHEN_IN_USE_PURPOSE,
       // What puts dosya.dev in iOS's share sheet and in Files' "Share" for
       // documents ("Copy to dosya.dev"). iOS lists an app there ONLY if its
       // Info.plist claims the document's type; without this entry the app is
@@ -299,6 +306,9 @@ const config: ExpoConfig = {
   plugins: [
     "expo-apple-authentication",
     "@bacons/apple-targets",
+    // After apple-targets: makes targets/imessage a Messages extension so its
+    // iMessage App Icon compiles (App Store Connect rejects the upload without).
+    "./plugins/withMessagesExtensionType",
     "expo-router",
     "expo-asset",
     "expo-font",
@@ -306,6 +316,9 @@ const config: ExpoConfig = {
     // After expo-secure-store: keeps offline files (src/offline) out of Android
     // Auto Backup by extending that plugin's rule files.
     "./plugins/withOfflineBackupRules",
+    // onnxruntime's CocoaPods host is down; face-reader's pods come from
+    // vendor/onnxruntime instead (see the plugin).
+    "./plugins/withOnnxRuntimePods",
     "expo-video",
     // The native map view (app/map.tsx). Its plugin wires the iOS pod; Android
     // needs nothing beyond autolinking.
@@ -411,6 +424,24 @@ const config: ExpoConfig = {
                 // session there and only this extension reads it.
                 targetName: "FilesProvider",
                 bundleIdentifier: "dev.dosya.app.files-provider",
+                entitlements: {
+                  "com.apple.security.application-groups": ["group.dev.dosya.app"],
+                },
+              },
+              {
+                // The Messages app drawer (targets/imessage). Reads the same
+                // linked session as FilesProvider from the App Group keychain.
+                targetName: "MessagesExtension",
+                bundleIdentifier: "dev.dosya.app.imessage",
+                entitlements: {
+                  "com.apple.security.application-groups": ["group.dev.dosya.app"],
+                },
+              },
+              {
+                // "dosya" in the share sheet (targets/share): uploads shared
+                // photos, videos and files with the same linked session.
+                targetName: "ShareExtension",
+                bundleIdentifier: "dev.dosya.app.share",
                 entitlements: {
                   "com.apple.security.application-groups": ["group.dev.dosya.app"],
                 },

@@ -21,6 +21,7 @@ import {
   DAY_MS, describeRule, eventCount, firstOnOrAfter, isCancelled, isSingleEvent, keyParts, todayKey, viewerZone,
   type ParsedCalendar,
 } from "./calendarRead";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * A .ics shown as a calendar instead of BEGIN:VEVENT text, on its own route.
@@ -278,12 +279,8 @@ function CalendarBrowser({ parsed, text, fileName, source, canExport }: Calendar
             </Pressable>
             {view === "month" ? (
               <View className="flex-1 flex-row items-center gap-1">
-                <Pressable testID="calendar-prev-month" hitSlop={6} accessibilityRole="button" accessibilityLabel={t("common.accessibility.previousMonth")} onPress={() => setYm(([y, m]) => (m === 1 ? [y - 1, 12] : [y, m - 1]))} className="h-8 w-8 items-center justify-center rounded-md border border-border">
-                  <Icon name="chevron-back" size={14} color={tokens.foreground} />
-                </Pressable>
-                <Pressable testID="calendar-next-month" hitSlop={6} accessibilityRole="button" accessibilityLabel={t("common.accessibility.nextMonth")} onPress={() => setYm(([y, m]) => (m === 12 ? [y + 1, 1] : [y, m + 1]))} className="h-8 w-8 items-center justify-center rounded-md border border-border">
-                  <Icon name="chevron-forward" size={14} color={tokens.foreground} />
-                </Pressable>
+                <IconButton testID="calendar-prev-month" hitSlop={6} accessibilityLabel={t("common.accessibility.previousMonth")} onPress={() => setYm(([y, m]) => (m === 1 ? [y - 1, 12] : [y, m - 1]))} className="h-8 w-8 items-center justify-center rounded-md border border-border" icon="chevron-back" size={14} color={tokens.foreground} />
+                <IconButton testID="calendar-next-month" hitSlop={6} accessibilityLabel={t("common.accessibility.nextMonth")} onPress={() => setYm(([y, m]) => (m === 12 ? [y + 1, 1] : [y, m + 1]))} className="h-8 w-8 items-center justify-center rounded-md border border-border" icon="chevron-forward" size={14} color={tokens.foreground} />
                 <Text testID="calendar-month-label" className="ms-1 flex-1 text-sm font-bold text-foreground" numberOfLines={1}>{fmtMonth(ym[0], ym[1])}</Text>
               </View>
             ) : (
@@ -302,9 +299,7 @@ function CalendarBrowser({ parsed, text, fileName, source, canExport }: Calendar
                   autoCorrect={false}
                 />
                 {query ? (
-                  <Pressable hitSlop={8} onPress={() => setQuery("")} accessibilityRole="button" accessibilityLabel={t("common.action.clearSearch")}>
-                    <Icon name="close-circle" size={14} color={tokens.mutedForeground} />
-                  </Pressable>
+                  <IconButton hitSlop={8} onPress={() => setQuery("")} accessibilityLabel={t("common.action.clearSearch")} icon="close-circle" size={14} color={tokens.mutedForeground} />
                 ) : null}
               </View>
             )}
@@ -650,10 +645,25 @@ function EventSheet({ o, text, calName, canExport, onClose }: { o: IcalOccurrenc
   const ev = o?.event;
   return (
     <Modal visible={!!o} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable testID="calendar-sheet-backdrop" className="flex-1 justify-end bg-black/40" onPress={onClose}>
+      <View className="flex-1 justify-end bg-black/40">
+        {/* The backdrop is a sibling behind the sheet, not its parent, so a
+            tap inside the sheet never reaches it and screen readers reach
+            the details and actions instead of one "close" element. */}
+        <Pressable
+          testID="calendar-sheet-backdrop"
+          className="absolute inset-0"
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel={t("common.close")}
+        />
         {o && ev ? (
-          // A Pressable that does nothing, so a tap inside the sheet does not reach the backdrop.
-          <Pressable testID="calendar-event-sheet" onPress={() => {}} className="max-h-[85%] rounded-t-2xl bg-card" style={{ paddingBottom: pad }}>
+          <View
+            testID="calendar-event-sheet"
+            className="max-h-[85%] rounded-t-2xl bg-card"
+            style={{ paddingBottom: pad }}
+            accessibilityViewIsModal
+            onAccessibilityEscape={onClose}
+          >
             <SheetHandle onDismiss={onClose} className="px-5 pb-2 pt-2">
               <View className="flex-row items-center gap-2">
                 <View className="h-2 w-2 rounded-sm bg-primary" />
@@ -668,9 +678,9 @@ function EventSheet({ o, text, calName, canExport, onClose }: { o: IcalOccurrenc
             <View className="border-t border-border px-4 pt-3">
               <EventActions o={o} text={text} canExport={canExport} />
             </View>
-          </Pressable>
+          </View>
         ) : null}
-      </Pressable>
+      </View>
     </Modal>
   );
 }

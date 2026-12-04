@@ -101,8 +101,8 @@ describe("TrashScreen listing, like web", () => {
     renderScreen();
     await waitFor(() => screen.getByText("Week 1"));
     expect(mockGetTrash).toHaveBeenCalledWith("w1", { folderId: "d1", page: 1 });
-    expect(screen.queryByTestId("restore-folder-d2")).toBeNull();
-    expect(screen.queryByTestId("purge-folder-d2")).toBeNull();
+    expect(screen.queryByTestId("restore-folder-d2", { includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByTestId("purge-folder-d2", { includeHiddenElements: true })).toBeNull();
     // Files inside still offer restore (the server answers if the folder must go first).
     expect(screen.getByTestId("restore-c")).toBeTruthy();
     expect(screen.queryByTestId("empty-trash")).toBeNull();
@@ -125,7 +125,7 @@ describe("TrashScreen restore", () => {
     mockRestoreFolder.mockResolvedValue({ ok: true, name: "September" });
     renderScreen();
     await waitFor(() => screen.getByText("September"));
-    fireEvent.press(screen.getByTestId("restore-folder-d1"));
+    fireEvent.press(screen.getByTestId("restore-folder-d1", { includeHiddenElements: true }));
     await waitFor(() => expect(mockRestoreFolder).toHaveBeenCalledWith("d1"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith('"September" restored.'));
   });
@@ -134,7 +134,7 @@ describe("TrashScreen restore", () => {
     mockRestoreFolder.mockResolvedValue({ ok: true, name: "September", restored_to_root: true });
     renderScreen();
     await waitFor(() => screen.getByText("September"));
-    fireEvent.press(screen.getByTestId("restore-folder-d1"));
+    fireEvent.press(screen.getByTestId("restore-folder-d1", { includeHiddenElements: true }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith('"September" restored to the workspace root - its original folder is also in the trash.'));
   });
 
@@ -161,7 +161,7 @@ describe("TrashScreen permanent delete", () => {
     await waitFor(() => screen.getByText("a.pdf"));
     expect(screen.getByTestId("purge-a")).toBeTruthy();
     expect(screen.getByTestId("restore-b")).toBeTruthy();
-    expect(screen.getByTestId("purge-folder-d1")).toBeTruthy();
+    expect(screen.getByTestId("purge-folder-d1", { includeHiddenElements: true })).toBeTruthy();
   });
 
   it("hides both actions on rows the role may not delete", async () => {
@@ -172,7 +172,7 @@ describe("TrashScreen permanent delete", () => {
     expect(screen.queryByTestId("purge-a")).toBeNull();
     expect(screen.queryByTestId("restore-a")).toBeNull();
     expect(screen.getByTestId("purge-b")).toBeTruthy();
-    expect(screen.queryByTestId("restore-folder-d1")).toBeNull();
+    expect(screen.queryByTestId("restore-folder-d1", { includeHiddenElements: true })).toBeNull();
   });
 
   it("does not delete until the confirm is accepted", async () => {
@@ -198,7 +198,7 @@ describe("TrashScreen permanent delete", () => {
       .mockResolvedValueOnce({ complete: true, remaining: 0, files_affected: 5 });
     renderScreen();
     await waitFor(() => screen.getByText("September"));
-    fireEvent.press(screen.getByTestId("purge-folder-d1"));
+    fireEvent.press(screen.getByTestId("purge-folder-d1", { includeHiddenElements: true }));
     expect(screen.getByText("Permanently delete September and its 12 files? This cannot be undone.")).toBeTruthy();
     fireEvent.press(screen.getByTestId("confirm"));
     await waitFor(() => expect(mockDeleteFolder).toHaveBeenCalledTimes(2));

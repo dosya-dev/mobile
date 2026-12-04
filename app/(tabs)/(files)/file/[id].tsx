@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, FlatList, Platform, Pressable, View, useWindo
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import { PromptDialog } from "@/ui/PromptDialog";
 import { toast } from "@/ui/toast";
 import { useColorTheme } from "@/theme/useColorTheme";
@@ -43,8 +43,11 @@ import type { FileItem } from "@/files/types";
 import { useFilePreview } from "@/viewer/useFilePreview";
 import { useViewerList, resolveContext, positionLabel } from "@/viewer/viewerStore";
 import { stagePalette } from "@/viewer/stageTheme";
+import { ZoomableStage } from "@/viewer/ZoomableStage";
 import { audioPlayable } from "@/viewer/audioSupport";
 import { isVlcAvailable } from "@/viewer/vlcPlayer";
+import { videoPlayable } from "@/viewer/videoSupport";
+import { useSidecarSubtitle } from "@/viewer/subtitles";
 import { viewerImagePlaceholder, viewerImageSource } from "@/viewer/imageSource";
 import { pageFromOffset } from "@/viewer/pagerIndex";
 import { layoutIsRtl } from "@/lib/direction";
@@ -65,6 +68,7 @@ import { ViewerActions } from "@/viewer/ViewerActions";
 import { ViewerDetails } from "@/viewer/ViewerDetails";
 import { PeopleChips } from "@/personas/PeopleChips";
 import { ViewerMoreSheet, type MoreAction } from "@/viewer/ViewerMoreSheet";
+import { openReport } from "@/moderation/openReport";
 import { ImageStage } from "@/viewer/stages/ImageStage";
 import { LivePhotoStage } from "@/viewer/stages/LivePhotoStage";
 import { VideoStage } from "@/viewer/stages/VideoStage";
@@ -87,6 +91,7 @@ import { useCastStore } from "@/cast/castStore";
 import { canAirPlay, canCast } from "@/cast/castSupport";
 import { castAvailable, castFile, connectTo, initCast, openCastControls, stopCasting, whenConnected } from "@/cast/castController";
 import { showAirPlayPicker } from "../../../../modules/dosya-media-extras";
+import { useScreenReaderEnabled } from "@/lib/useScreenReader";
 
 /**
  * The file viewer.
@@ -178,6 +183,12 @@ export default function FileViewerRoute() {
   const recheckedSaved = useRef(new Set<string>());
 
   const [immersive, setImmersive] = useState(false);
+  // With VoiceOver or TalkBack on, the chrome never hides: a screen reader
+  // user cannot see that it went, and the page itself is not a button.
+  const screenReader = useScreenReaderEnabled();
+  const chromeHidden = immersive && !screenReader;
+  // The current photo is zoomed in: the pager stops paging so a drag pans it.
+  const [zoomed, setZoomed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
@@ -298,6 +309,13 @@ export default function FileViewerRoute() {
         isCalendar: !!calendar || icsUnread,
       })
     : "none";
+  // Pinch / double-tap zoom: a photo actually on screen (not its glyph).
+  const photoStage = stage === "image" && !imageUndecodable;
+  // Leaving a zoomed photo any other way (next file, failure) must not leave
+  // the pager unable to page.
+  useEffect(() => {
+    setZoomed(false);
+  }, [currentId, photoStage]);
 
   // Saved reading position, for the book cover's progress bar and to decide
   // between "Read" and "Continue reading".
@@ -529,6 +547,16 @@ export default function FileViewerRoute() {
         : "none"
       : "queue";
 
+  // A video only libVLC can play (iOS, an MKV or AVI) picks up a caption file
+  // of the same name from its folder, as desktop players do. expo-video has no
+  // API for an external subtitle file, so the AVPlayer/ExoPlayer route keeps
+  // only the tracks embedded in the video. See src/viewer/subtitles.ts.
+  const vlcVideo =
+    !!file && stage === "video" && !videoPlayable(file.mime_type, file.extension, Platform.OS) &&
+    isVlcAvailable() && !!preview.uri && !preview.headers;
+  const { locale } = useLocale();
+  const subtitleUri = useSidecarSubtitle(file, activeWsId, vlcVideo, locale);
+
   // Casting. The SDK is wired once per app run; a session survives the viewer,
   // so opening a file while the TV is connected sends that file to it, and so
   // does swiping to the next one. A file the TV cannot show leaves the last
@@ -676,6 +704,18 @@ export default function FileViewerRoute() {
       onPress: () => router.push({ pathname: "/comments", params: { fileId: file.id, name: file.name } }),
     });
     if (offlineRow) actions.push(offlineRow);
+    // Guideline 1.2: anything in a shared workspace can be reported. Offered
+    // on every file here (the viewer has no permissions query to tell your own
+    // uploads apart; the list's sheet hides it on those).
+    actions.push({
+      id: "report",
+      label: t("moderation.action.report"),
+      icon: "flag",
+      onPress: () => openReport({
+        type: "file", id: file.id, workspaceId: file.workspace_id ?? activeWsId,
+        reportedUserId: file.uploaded_by, name: file.name,
+      }),
+    });
     actions.push({
       id: "move-to-trash",
       label: t("common.action.moveToTrash"),
@@ -701,7 +741,7 @@ export default function FileViewerRoute() {
       },
     });
     return actions;
-  }, [file, twinId, isVcf, expanded, restoring, router, mutations.remove, mutations.removeWithTwin, onRestoreContacts, onShareVia, offlineRow, castable, airPlay, castStatus, castDevice, t]);
+  }, [file, twinId, isVcf, expanded, restoring, router, mutations.remove, mutations.removeWithTwin, onRestoreContacts, onShareVia, offlineRow, castable, airPlay, castStatus, castDevice, activeWsId, t]);
 
   // ── loading and hard failure ──────────────────────────────────────────────
   if (isLoading && !file) {
@@ -958,6 +998,7 @@ export default function FileViewerRoute() {
           playing={durationSec != null}
           onSave={canDownload(file) ? () => void onDownload() : undefined}
           onRetry={preview.retry}
+          subtitleUri={subtitleUri}
         />
       );
     }
@@ -1056,6 +1097,8 @@ export default function FileViewerRoute() {
           keyExtractor={(f) => f.id}
           horizontal
           pagingEnabled
+          // A zoomed photo pans under a drag; paging resumes back at fit.
+          scrollEnabled={!zoomed}
           showsHorizontalScrollIndicator={false}
           initialScrollIndex={ctx.index}
           getItemLayout={(_d, i) => ({ length: width, offset: width * i, index: i })}
@@ -1085,10 +1128,14 @@ export default function FileViewerRoute() {
             if (id && id !== currentId) setCurrentId(id);
           }}
           renderItem={({ item, index }) => (
-            <Pressable
-              onPress={toggleImmersive}
-              accessibilityRole="button"
-              accessibilityLabel={immersive ? t("files.action.showControls") : t("files.action.hideControls")}
+            <ZoomableStage
+              // Only the settled page zooms: its stage is the full photo.
+              zoomable={item.id === currentId && photoStage}
+              onTap={toggleImmersive}
+              onZoomChange={setZoomed}
+              resetKey={item.id}
+              accessibilityLabel={chromeHidden ? t("files.action.showControls") : t("files.action.hideControls")}
+              name={item.name}
               style={{ width }}
               className="h-full"
             >
@@ -1101,23 +1148,26 @@ export default function FileViewerRoute() {
                   // the photo the swipe revealed is the one that stays.
                   ? neighbourPhoto(item)
                   : <NeighbourPage file={item} />}
-            </Pressable>
+            </ZoomableStage>
           )}
         />
       ) : (
-        <Pressable
+        <ZoomableStage
           testID="viewer-stage"
-          onPress={toggleImmersive}
-          accessibilityRole="button"
-          accessibilityLabel={immersive ? t("files.action.showControls") : t("files.action.hideControls")}
+          zoomable={photoStage}
+          onTap={toggleImmersive}
+          onZoomChange={setZoomed}
+          resetKey={currentId}
+          accessibilityLabel={chromeHidden ? t("files.action.showControls") : t("files.action.hideControls")}
+          name={file.name}
           className="flex-1"
         >
           {activeStage}
-        </Pressable>
+        </ZoomableStage>
       )}
 
       <ViewerChrome
-        visible={!immersive}
+        visible={!chromeHidden}
         position={positionLabel(ctx)}
         palette={palette}
         onBack={() => router.back()}
@@ -1125,7 +1175,7 @@ export default function FileViewerRoute() {
       />
 
       <ViewerSheet
-        visible={!immersive}
+        visible={!chromeHidden}
         expanded={expanded}
         onToggleExpanded={() => setExpanded((v) => !v)}
         name={file.name}

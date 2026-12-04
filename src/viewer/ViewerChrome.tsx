@@ -1,12 +1,12 @@
 import { useEffect, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Icon } from "@/ui/Icon";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { Text } from "@/ui/Text";
 import { useT } from "@/lib/i18n";
 import { fonts } from "@/theme/fonts";
 import type { StagePalette } from "./stageTheme";
+import { IconButton } from "@/ui/IconButton";
 
 const FADE_MS = 180;
 
@@ -81,17 +81,17 @@ export function ViewerChrome(props: {
       className="absolute inset-x-0 top-0 z-40 flex-row items-center gap-2.5 px-3.5 pb-3"
       style={[{ paddingTop: insets.top + BAR_TOP, backgroundColor: "rgba(2,8,14,0.42)" }, style]}
     >
-      <Pressable
+      <IconButton
         testID="viewer-back"
-        accessibilityRole="button"
         accessibilityLabel={t("common.back")}
         hitSlop={10}
         onPress={props.onBack}
         className="h-9 w-9 items-center justify-center rounded-full"
         style={{ backgroundColor: props.palette.chrome }}
-      >
-        <Icon name="chevron-back" size={19} color={props.palette.fg} />
-      </Pressable>
+        icon="chevron-back"
+        size={19}
+        color={props.palette.fg}
+      />
 
       <View className="flex-1 items-center">
         {props.position ? (
@@ -105,17 +105,17 @@ export function ViewerChrome(props: {
         ) : null}
       </View>
 
-      <Pressable
+      <IconButton
         testID="viewer-more-top"
-        accessibilityRole="button"
         accessibilityLabel={t("files.action.moreActions")}
         hitSlop={10}
         onPress={props.onMore}
         className="h-9 w-9 items-center justify-center rounded-full"
         style={{ backgroundColor: props.palette.chrome }}
-      >
-        <Icon name="ellipsis-horizontal" size={19} color={props.palette.fg} />
-      </Pressable>
+        icon="ellipsis-horizontal"
+        size={19}
+        color={props.palette.fg}
+      />
     </Animated.View>
   );
 }

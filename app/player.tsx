@@ -15,7 +15,9 @@ import { useFavourite } from "@/player/useFavourite";
 import { InfoSheet } from "@/player/InfoSheet";
 import { getForTrack, useMetadataStore, type TrackMetadata } from "@/player/metadata/metadataStore";
 import { fmtDuration, queueStats } from "@/player/queueStats";
+import { useSeekBarA11y } from "@/ui/seekBarA11y";
 import type { PlayerTrack } from "@/player/types";
+import { IconButton } from "@/ui/IconButton";
 
 function fmt(s: number): string {
   const m = Math.floor(s / 60);
@@ -31,15 +33,16 @@ function fmt(s: number): string {
 function BackButton({ onPress, color }: { onPress: () => void; color: string }) {
   const t = useT();
   return (
-    <Pressable
+    <IconButton
       testID="player-back"
-      accessibilityRole="button"
       accessibilityLabel={t("common.back")}
       onPress={onPress}
       className="self-start h-10 w-10 items-center justify-center rounded-full bg-secondary"
-    >
-      <Icon name="chevron-back" size={22} color={color} />
-    </Pressable>
+      icon="chevron-back"
+      size={22}
+      color={color}
+      hitSlop={2}
+    />
   );
 }
 
@@ -52,10 +55,12 @@ function SeekBar() {
   const { position, duration } = useProgress(1000);
   const [width, setWidth] = useState(0);
   const pct = duration > 0 ? Math.min(1, position / duration) : 0;
+  const seekA11y = useSeekBarA11y({ position, duration, onSeek: (s) => void TrackPlayer.seekTo(s) });
   return (
     <View className="mt-6" style={{ direction: "ltr" }}>
       <Pressable
         testID="seek-bar"
+        {...seekA11y}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         onPress={(e) => {
           // rtl-ok: media timeline (the bar sits in an ltr island, left is the start)
@@ -126,37 +131,33 @@ export default function PlayerScreen() {
         <Text className="mt-1 text-sm text-muted-foreground" numberOfLines={1}>{displayArtist}</Text>
         {meta?.album ? <Text className="text-xs text-muted-foreground" numberOfLines={1}>{meta.album}</Text> : null}
         <View className="mt-3 flex-row items-center gap-6">
-          <Pressable testID="player-fav" accessibilityRole="button" accessibilityLabel={isFav ? t("audio.action.removeFavourite") : t("audio.action.addFavourite")} hitSlop={8} disabled={busy} onPress={toggle}>
-            <Icon name={isFav ? "heart" : "heart-outline"} size={22} color={isFav ? tokens.primary : tokens.mutedForeground} />
-          </Pressable>
-          <Pressable testID="player-group" accessibilityRole="button" accessibilityLabel={t("common.action.addToGroup")} hitSlop={8} onPress={() => setGroupOpen(true)}>
-            <Icon name="albums-outline" size={22} color={tokens.mutedForeground} />
-          </Pressable>
-          <Pressable testID="player-info" accessibilityRole="button" accessibilityLabel={t("audio.action.trackInfo")} hitSlop={8} onPress={() => setInfoOpen(true)}>
-            <Icon name="information-circle-outline" size={22} color={tokens.mutedForeground} />
-          </Pressable>
+          <IconButton testID="player-fav" accessibilityLabel={isFav ? t("audio.action.removeFavourite") : t("audio.action.addFavourite")} hitSlop={8} disabled={busy} onPress={toggle} icon={isFav ? "heart" : "heart-outline"} size={22} color={isFav ? tokens.primary : tokens.mutedForeground} />
+          <IconButton testID="player-group" accessibilityLabel={t("common.action.addToGroup")} hitSlop={8} onPress={() => setGroupOpen(true)} icon="albums-outline" size={22} color={tokens.mutedForeground} />
+          <IconButton testID="player-info" accessibilityLabel={t("audio.action.trackInfo")} hitSlop={8} onPress={() => setInfoOpen(true)} icon="information-circle-outline" size={22} color={tokens.mutedForeground} />
         </View>
         <SeekBar />
         <View className="mt-4 flex-row items-center justify-between" style={{ direction: "ltr" }}>
-          <Pressable testID="player-shuffle" accessibilityRole="button" accessibilityLabel={t("audio.action.shuffle")} hitSlop={8} onPress={() => void toggleShuffle()}>
-            <Icon name="shuffle" size={24} color={shuffled ? tokens.primary : tokens.mutedForeground} />
-          </Pressable>
-          <Pressable testID="player-previous" accessibilityRole="button" accessibilityLabel={t("audio.action.previousNextTrack")} hitSlop={8} onPress={() => void previous()}>
-            <Icon name="play-skip-back" size={32} color={tokens.foreground} />
-          </Pressable>
-          <Pressable
+          <IconButton testID="player-shuffle" accessibilityLabel={t("audio.action.shuffle")} accessibilityState={{ checked: shuffled }} hitSlop={8} onPress={() => void toggleShuffle()} icon="shuffle" size={24} color={shuffled ? tokens.primary : tokens.mutedForeground} />
+          <IconButton testID="player-previous" accessibilityLabel={t("audio.action.previousNextTrack")} hitSlop={8} onPress={() => void previous()} icon="play-skip-back" size={32} color={tokens.foreground} />
+          <IconButton
             testID="player-toggle"
-            accessibilityRole="button"
             accessibilityLabel={playing ? t("common.accessibility.pause") : t("common.accessibility.play")}
             onPress={() => void togglePlay()}
             className="h-16 w-16 items-center justify-center rounded-full bg-primary"
-          >
-            <Icon name={playing ? "pause" : "play"} size={32} color={tokens.primaryForeground} />
-          </Pressable>
-          <Pressable testID="player-next" accessibilityRole="button" accessibilityLabel={t("audio.action.nextTrack")} hitSlop={8} onPress={() => void next({ wrap: true })}>
-            <Icon name="play-skip-forward" size={32} color={tokens.foreground} />
-          </Pressable>
-          <Pressable testID="player-repeat" accessibilityRole="button" accessibilityLabel={t("audio.action.repeatPlayback")} hitSlop={8} onPress={() => void cycleRepeat()} className="flex-row items-start">
+            icon={playing ? "pause" : "play"}
+            size={32}
+            color={tokens.primaryForeground}
+            hitSlop={0}
+          />
+          <IconButton testID="player-next" accessibilityLabel={t("audio.action.nextTrack")} hitSlop={8} onPress={() => void next({ wrap: true })} icon="play-skip-forward" size={32} color={tokens.foreground} />
+          <Pressable
+            testID="player-repeat"
+            accessibilityRole="button"
+            accessibilityLabel={t("audio.action.repeatPlayback")}
+            accessibilityValue={{
+              text: repeatMode === "off" ? t("common.status.off") : repeatMode === "track" ? t("audio.status.repeatThisTrack") : t("audio.status.repeatAllTracks"),
+            }}
+            hitSlop={8} onPress={() => void cycleRepeat()} className="flex-row items-start">
             <Icon name="repeat" size={24} color={repeatMode === "off" ? tokens.mutedForeground : tokens.primary} />
             {repeatMode === "track" ? <Text className="text-primary text-xs">1</Text> : null}
           </Pressable>
@@ -181,6 +182,7 @@ export default function PlayerScreen() {
             <Pressable
               testID={`queue-item-${item.fileId}`}
               accessibilityRole="button"
+              accessibilityState={{ selected: i === index }}
               onPress={() => void jumpTo(i)}
               className={"flex-row items-center gap-3 px-6 py-2.5 " + (i === index ? "bg-secondary" : "")}
             >

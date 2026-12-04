@@ -597,10 +597,13 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
           mime: l.mime,
         });
       }
-      // `queued: 0` is also how a denied library, a set upload block or a
-      // wholly unreadable window comes back, so it ends the loop too - not
-      // just `exhausted`.
-      if (batch.queued === 0 || batch.exhausted) break;
+      // A window that queued nothing AND deduped nothing ends the loop: that
+      // is how a denied library, a set upload block or a wholly unreadable
+      // window comes back - not just `exhausted`. A window of files already
+      // on the server is progress, though: they are now marked uploaded, so
+      // the next window moves on. Stopping there ended a re-login's run one
+      // 100-file window into an already-uploaded library (1.2.1 build 71).
+      if ((batch.queued === 0 && batch.deduped === 0) || batch.exhausted) break;
     }
   }
 

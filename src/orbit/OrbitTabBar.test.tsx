@@ -170,7 +170,7 @@ describe("the sheet", () => {
     // The button says so too, rather than still offering to upload.
     expect(screen.getByTestId("orbit-core-close")).toBeTruthy();
 
-    fireEvent.press(screen.getByTestId("orbit-sheet-scrim"));
+    fireEvent.press(screen.getByTestId("orbit-sheet-scrim", { includeHiddenElements: true }));
     expect(screen.queryByTestId("orbit-sheet-sources")).toBeNull();
   });
 });

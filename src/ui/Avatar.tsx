@@ -38,6 +38,8 @@ export function Avatar(props: {
       >
         <ExpoImage
           testID={props.testID ? `${props.testID}-img` : undefined}
+          // Smart Invert must leave photos (and coloured icons) as they are.
+          accessibilityIgnoresInvertColors
           source={{ uri: props.imageUrl, headers: token ? { Authorization: `Bearer ${token}` } : undefined }}
           style={{ width: "100%", height: "100%" }}
           contentFit="cover"

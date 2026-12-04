@@ -31,6 +31,7 @@ import { buildArchiveTree, type ArchiveEntry, type TreeNode } from "@/archive/ar
 import { ArchiveList } from "@/archive/ArchiveList";
 import { planFolderSave, MAX_FOLDER_SAVE_FILES } from "@/archive/archiveSave";
 import { useArchiveSaveStore, type ArchiveSaveJob } from "@/archive/archiveSaveStore";
+import { IconButton } from "@/ui/IconButton";
 
 /** The body of `GET /api/files/:id/archive`. */
 interface ArchiveIndex {
@@ -264,15 +265,15 @@ export default function ArchiveRoute() {
           // and Android's back key both step up correctly.
           gestureEnabled: path.length === 0,
           headerLeft: () => (
-            <Pressable
-              accessibilityRole="button"
+            <IconButton
               accessibilityLabel={t("common.back")}
               hitSlop={8}
               onPress={goBack}
               className="h-11 w-11 items-center justify-center"
-            >
-              <Icon name="chevron-back" size={24} color={tokens.foreground} />
-            </Pressable>
+              icon="chevron-back"
+              size={24}
+              color={tokens.foreground}
+            />
           ),
           headerTitle: () => (
             <View className="items-center">
@@ -371,18 +372,18 @@ export default function ArchiveRoute() {
       )}
 
       <Modal visible={preview !== null} animationType="fade" onRequestClose={() => setPreview(null)}>
-        <View className="flex-1" style={{ backgroundColor: palette.bg }}>
+        <View className="flex-1" style={{ backgroundColor: palette.bg }} onAccessibilityEscape={() => setPreview(null)}>
           <SafeAreaView className="flex-1" edges={["top", "bottom"]}>
             <View className="flex-row items-center justify-end px-3 py-2">
-              <Pressable
-                accessibilityRole="button"
+              <IconButton
                 accessibilityLabel={t("archive.action.closePreview")}
                 hitSlop={8}
                 onPress={() => setPreview(null)}
                 className="h-11 w-11 items-center justify-center"
-              >
-                <Icon name="close" size={26} color={palette.fg} />
-              </Pressable>
+                icon="close"
+                size={26}
+                color={palette.fg}
+              />
             </View>
             {preview && preview.index !== null && (
               <>

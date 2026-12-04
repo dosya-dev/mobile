@@ -15,6 +15,7 @@ import { inputStartAlign } from "@/lib/direction";
 import { chatAttachmentSource, personaAvatarUri } from "./api";
 import { useSupportChat, type ThreadMessage } from "./store";
 import type { ChatMessage, Persona, Rating } from "./types";
+import { IconButton } from "@/ui/IconButton";
 
 /** Who is answering: the persona's photo when there is one, otherwise the dosya mark. */
 export function SupportAvatar({ persona, size = 28 }: { persona: Pick<Persona, "avatar_url"> | null; size?: number }) {
@@ -212,12 +213,10 @@ export function ConversationList({ visible, onClose }: { visible: boolean; onClo
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView className="flex-1 bg-background">
+      <SafeAreaView className="flex-1 bg-background" onAccessibilityEscape={onClose}>
         <View className="flex-row items-center justify-between border-b border-border px-4 py-3">
           <Text className="text-base text-foreground" style={{ fontFamily: fonts.medium }}>{t("support-chat.action.conversations")}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("support-chat.action.close")} hitSlop={10} onPress={onClose}>
-            <Icon name="close" size={22} color={tokens.mutedForeground} />
-          </Pressable>
+          <IconButton accessibilityLabel={t("support-chat.action.close")} hitSlop={10} onPress={onClose} icon="close" size={22} color={tokens.mutedForeground} />
         </View>
         <FlatList
           data={history}

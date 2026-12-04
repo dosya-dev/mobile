@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import { Icon } from "@/ui/Icon";
+import { useSeekBarA11y } from "@/ui/seekBarA11y";
 import { Text } from "@/ui/Text";
 import { useT } from "@/lib/i18n";
 import { formatDuration } from "@/files/format";
 import { stagePalette } from "../stageTheme";
 import { vlcVideoView, type VlcViewRef } from "../vlcPlayer";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * The transport for audio this phone's own decoder refuses - OGG, Opus, WMA
@@ -34,6 +35,17 @@ export function VlcInlineAudioPlayer(props: {
   const [failed, setFailed] = useState(false);
   const [ended, setEnded] = useState(false);
   const [barWidth, setBarWidth] = useState(0);
+  // Before the early returns: hooks run on every render.
+  const seekA11y = useSeekBarA11y({
+    position: time,
+    duration,
+    disabled: !(loaded && duration > 0),
+    onSeek: (target) => {
+      setEnded(false);
+      setTime(target);
+      void ref.current?.seekTo(target);
+    },
+  });
 
   const NativeView = vlcVideoView();
   if (!NativeView) return null;
@@ -79,9 +91,8 @@ export function VlcInlineAudioPlayer(props: {
         className="flex-row items-center gap-3 rounded-2xl px-3.5 py-2.5"
         style={{ backgroundColor: palette.chrome, direction: "ltr" }}
       >
-        <Pressable
+        <IconButton
           testID="vlc-audio-play-pause"
-          accessibilityRole="button"
           accessibilityLabel={ended ? t("common.action.replay") : paused ? t("common.accessibility.play") : t("common.accessibility.pause")}
           onPress={() => {
             if (ended) {
@@ -93,11 +104,13 @@ export function VlcInlineAudioPlayer(props: {
               setPaused((p) => !p);
             }
           }}
+          hitSlop={4}
           className="h-9 w-9 items-center justify-center rounded-full"
           style={{ backgroundColor: "rgba(255,255,255,0.16)" }}
-        >
-          <Icon name={ended ? "refresh" : paused ? "play" : "pause"} size={18} color={palette.fg} />
-        </Pressable>
+          icon={ended ? "refresh" : paused ? "play" : "pause"}
+          size={18}
+          color={palette.fg}
+        />
 
         <Text className="w-11 text-right text-[11px] tabular-nums" style={{ color: palette.fgMuted }}>
           {formatDuration(time)}
@@ -105,6 +118,7 @@ export function VlcInlineAudioPlayer(props: {
 
         <Pressable
           testID="vlc-audio-seek-bar"
+          {...seekA11y}
           disabled={!seekable}
           onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
           onPress={(e) => {

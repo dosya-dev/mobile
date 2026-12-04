@@ -25,6 +25,7 @@ import {
   recipientState, parseEmails,
 } from "@/requests/status";
 import { localDigits } from "@/lib/format-locale";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * One file request: the link, what arrived, who was asked, and the controls.
@@ -299,16 +300,17 @@ export default function RequestDetailScreen() {
                   testID="recipient-add-input"
                 />
               </View>
-              <Pressable
+              <IconButton
                 testID="recipient-add"
-                accessibilityRole="button"
                 accessibilityLabel={t("file-requests.action.addRecipient")}
                 disabled={add.isPending}
                 onPress={submitAdd}
                 className="h-[46px] w-[46px] items-center justify-center rounded-lg bg-secondary"
-              >
-                <Icon name="add" size={20} color={tokens.foreground} />
-              </Pressable>
+                icon="add"
+                size={20}
+                color={tokens.foreground}
+                hitSlop={0}
+              />
             </View>
             {addError && ("key" in addError || addError.text) ? (
               <Text testID="recipient-add-error" className="-mt-2 text-xs text-destructive">{"text" in addError ? addError.text : t(addError.key)}</Text>
@@ -449,27 +451,27 @@ function RecipientRowView(props: {
         <Text className="text-xs text-muted-foreground">{t(STATE_COPY[state])}</Text>
       </View>
       {state !== "uploaded" && !props.closed ? (
-        <Pressable
+        <IconButton
           testID={`recipient-${r.id}-resend`}
-          accessibilityRole="button"
           accessibilityLabel={t("file-requests.action.resendToEmail", { email: r.email })}
-          hitSlop={8}
+          hitSlop={14}
           disabled={props.busy}
           onPress={props.onResend}
-        >
-          <Icon name="send-outline" size={17} color={tokens.foreground} />
-        </Pressable>
+          icon="send-outline"
+          size={17}
+          color={tokens.foreground}
+        />
       ) : null}
-      <Pressable
+      <IconButton
         testID={`recipient-${r.id}-remove`}
-        accessibilityRole="button"
         accessibilityLabel={t("common.accessibility.removeMName", { mName: r.email })}
-        hitSlop={8}
+        hitSlop={14}
         disabled={props.busy}
         onPress={props.onRemove}
-      >
-        <Icon name="trash-outline" size={17} color={tokens.destructive} />
-      </Pressable>
+        icon="trash-outline"
+        size={17}
+        color={tokens.destructive}
+      />
     </View>
   );
 }

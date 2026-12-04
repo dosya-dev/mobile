@@ -264,8 +264,8 @@ describe("notifications inbox", () => {
     expect(view.leftover()).toEqual([]);
     expect(screen.getByTestId("screen-title").props.children).not.toBe("Notifications");
     expect(screen.getByTestId("mark-all-read")).toBeTruthy();
-    expect(screen.getByTestId("dismiss-a").props.accessibilityLabel).not.toBe("Dismiss A file arrived");
-    expect(screen.getByText("Hide forever")).toBeTruthy(); // server action label, as sent
+    expect(screen.getByTestId("dismiss-a", { includeHiddenElements: true }).props.accessibilityLabel).not.toBe("Dismiss A file arrived");
+    expect(screen.getByText("Hide forever", { includeHiddenElements: true })).toBeTruthy(); // server action label, as sent
   });
 
   it("empty state in Turkish", async () => {
@@ -294,7 +294,7 @@ describe("notifications inbox", () => {
     expect(screen.getByText("Today")).toBeTruthy();
     expect(screen.getByText("Earlier")).toBeTruthy();
     expect(screen.getByText("2m · Ada")).toBeTruthy();
-    expect(screen.getByTestId("dismiss-a").props.accessibilityLabel).toBe("Dismiss A file arrived");
+    expect(screen.getByTestId("dismiss-a", { includeHiddenElements: true }).props.accessibilityLabel).toBe("Dismiss A file arrived");
     expect(screen.getByText("Mark all read")).toBeTruthy();
   });
 

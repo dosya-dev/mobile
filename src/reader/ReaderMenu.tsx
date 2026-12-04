@@ -5,6 +5,7 @@ import { Icon, type IconName } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { useT } from "@/lib/i18n";
 import { useColorTheme } from "@/theme/useColorTheme";
+import { IconButton } from "@/ui/IconButton";
 
 function MenuRow(props: {
   testID: string;
@@ -39,16 +40,16 @@ function CircleButton(props: {
   onPress: () => void;
 }) {
   return (
-    <Pressable
+    <IconButton
       testID={props.testID}
-      accessibilityRole="button"
       accessibilityLabel={props.label}
       hitSlop={8}
       onPress={props.onPress}
       className={"h-11 w-11 items-center justify-center rounded-full " + (props.active ? "bg-primary" : "bg-muted")}
-    >
-      <Icon name={props.icon} size={19} color={props.active ? props.activeColor : props.inactiveColor} />
-    </Pressable>
+      icon={props.icon}
+      size={19}
+      color={props.active ? props.activeColor : props.inactiveColor}
+    />
   );
 }
 

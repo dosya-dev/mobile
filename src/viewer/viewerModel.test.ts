@@ -302,7 +302,7 @@ describe("detailRows", () => {
     });
     const labels = rows.map((r) => r.label);
     expect(labels).toContain("Added by");
-    expect(labels).toContain("Stored in");
+    expect(labels).toContain("Location");
     expect(labels).toContain("Version");
     expect(labels).toContain("Links");
   });
@@ -310,7 +310,7 @@ describe("detailRows", () => {
   it("omits uploader and region for a row that never carried them", () => {
     const labels = detailRows(makeFile(), { formatWhen: when }).map((r) => r.label);
     expect(labels).not.toContain("Added by");
-    expect(labels).not.toContain("Stored in");
+    expect(labels).not.toContain("Location");
     expect(labels).not.toContain("Version");
     expect(labels).not.toContain("Links");
   });

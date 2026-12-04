@@ -143,7 +143,7 @@ export function CodeSheet(props: {
     <Modal visible={props.visible} transparent animationType="slide" onRequestClose={props.onClose} onDismiss={after.onDismiss}>
       <View className="flex-1 justify-end bg-black/40">
         <Pressable className="absolute inset-0" onPress={props.onClose} accessibilityRole="button" accessibilityLabel={t("common.close")} />
-        <View testID="code-sheet" className="rounded-t-2xl bg-card" style={{ paddingBottom: pad }}>
+        <View testID="code-sheet" className="rounded-t-2xl bg-card" style={{ paddingBottom: pad }} onAccessibilityEscape={props.onClose}>
           <SheetHandle onDismiss={props.onClose} />
           <View className="px-5 pt-4">
             <Text className="mb-3 text-center text-lg text-foreground">{t("upgrade.heading.haveACode")}</Text>

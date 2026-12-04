@@ -12,6 +12,7 @@ import { useBackupRun } from "@/backup/runState";
 import { useUploadStore } from "@/upload/store";
 import { computeUploadStats } from "@/upload/stats";
 import { StepScreen } from "../ui/StepScreen";
+import { HeardFrom } from "../HeardFrom";
 import { BackupPreviewGrid } from "../ui/BackupPreviewGrid";
 
 /**
@@ -188,6 +189,7 @@ export function FirstBackupStep({
           </>
         ) : null}
       </View>
+      <HeardFrom />
     </StepScreen>
   );
 }

@@ -1250,6 +1250,34 @@ describe("runBackup with the background transport", () => {
     expect(transport.queueNextBatch).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps checking past a window that was all already-uploaded files, until the planner is exhausted", async () => {
+    // A re-login (empty ledger) with the whole library already on the server:
+    // every 100-row window comes back deduped with nothing queued. Treating
+    // that as "nothing to do" ended each run about a second in, one window
+    // into the library (Firat, 1.2.1 build 71). Deduped rows are marked
+    // uploaded, so each window moves on - the loop cannot spin.
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    transport.queueNextBatch
+      .mockResolvedValueOnce(batch({ deduped: 100, exhausted: false }))
+      .mockResolvedValueOnce(batch({ deduped: 100, exhausted: false }))
+      .mockResolvedValueOnce(batch({ queued: 3, deduped: 40, exhausted: true }));
+
+    const summary = await runBackup("w1");
+
+    expect(transport.queueNextBatch).toHaveBeenCalledTimes(3);
+    expect(summary.deduped).toBe(240);
+    expect(summary.enqueued).toBe(3);
+  });
+
+  it("still stops on a window that only found unreadable files (no progress to make)", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    transport.queueNextBatch.mockResolvedValue(batch({ unreadable: 5, exhausted: false }));
+
+    await runBackup("w1");
+
+    expect(transport.queueNextBatch).toHaveBeenCalledTimes(1);
+  });
+
   it("settles finished jobs before planning, so a relaunch's results are recorded first", async () => {
     const order: string[] = [];
     transport.settleFinishedJobs.mockImplementationOnce(async () => { order.push("settle"); return { uploaded: 0, requeued: 0 }; });

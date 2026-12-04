@@ -266,7 +266,7 @@ describe("Vault screen: the Spaces view", () => {
 
     await waitFor(() => expect(screen.getByText(GATE_COPY)).toBeTruthy());
     fireEvent.press(screen.getByTestId("vault-what-is"));
-    expect(Linking.openURL).toHaveBeenCalledWith("https://dosya.dev/vault");
+    expect(Linking.openURL).toHaveBeenCalledWith("https://dosya.dev/vault/");
   });
 
   it("lists this workspace's own Spaces, and says so when there are none", async () => {

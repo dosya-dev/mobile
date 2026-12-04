@@ -6,6 +6,7 @@ jest.mock("@/files/hooks", () => ({
     ],
   })),
 }));
+jest.mock("@/backup/background", () => ({ runOptInBackup: jest.fn(async () => "ran") }));
 import { render, screen, fireEvent, waitFor } from "@testing-library/react-native";
 import { Platform } from "react-native";
 // The screen declares its native header via Stack.Screen, which needs a navigator; stub it
@@ -43,6 +44,28 @@ describe("BackupSettingsScreen", () => {
     const sw = await screen.findByTestId("backup-auto");
     fireEvent(sw, "valueChange", true);
     await waitFor(() => expect(useBackupSettings.getState().settings.autoBackup).toBe(true));
+  });
+
+  it("starts a backup pass when automatic backup is turned on", async () => {
+    // Saving the switch alone fired none of the auto triggers (no new photo,
+    // no foreground return), so nothing ran until the user tapped Start.
+    const { runOptInBackup } = jest.requireMock("@/backup/background");
+    (runOptInBackup as jest.Mock).mockClear();
+    render(<BackupSettingsScreen />);
+    fireEvent(await screen.findByTestId("backup-auto"), "valueChange", true);
+    await waitFor(() => expect(runOptInBackup).toHaveBeenCalledTimes(1));
+    // ...after the setting is saved, since the run re-reads it.
+    expect(useBackupSettings.getState().settings.autoBackup).toBe(true);
+  });
+
+  it("does not start a pass when automatic backup is turned off", async () => {
+    const { runOptInBackup } = jest.requireMock("@/backup/background");
+    (runOptInBackup as jest.Mock).mockClear();
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true } });
+    render(<BackupSettingsScreen />);
+    fireEvent(await screen.findByTestId("backup-auto"), "valueChange", false);
+    await waitFor(() => expect(useBackupSettings.getState().settings.autoBackup).toBe(false));
+    expect(runOptInBackup).not.toHaveBeenCalled();
   });
 
   it("renders all four setting rows", async () => {

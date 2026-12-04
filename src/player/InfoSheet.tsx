@@ -26,8 +26,8 @@ export function InfoSheet({ track, visible, onClose }: { track: PlayerTrack | nu
   if (!track) return null;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable testID="info-sheet-backdrop" className="flex-1 bg-black/40" onPress={onClose} />
-      <View testID="info-sheet" className="rounded-t-2xl bg-card pt-4" style={{ paddingBottom: sheetPad }}>
+      <Pressable testID="info-sheet-backdrop" className="flex-1 bg-black/40" onPress={onClose} accessibilityRole="button" accessibilityLabel={t("common.close")} />
+      <View testID="info-sheet" className="rounded-t-2xl bg-card pt-4" style={{ paddingBottom: sheetPad }} onAccessibilityEscape={onClose}>
         {meta?.artworkUri ? (
           <Image source={{ uri: meta.artworkUri }} className="self-center h-28 w-28 rounded-lg mb-2" resizeMode="cover" />
         ) : null}

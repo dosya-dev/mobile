@@ -141,7 +141,7 @@ describe("MySharesScreen", () => {
   it("confirms before revoking rather than killing a link on one tap", () => {
     mockShares([link()]);
     render(wrap(<MySharesScreen />));
-    fireEvent.press(screen.getByTestId("revoke-l1"));
+    fireEvent.press(screen.getByTestId("revoke-l1", { includeHiddenElements: true }));
     expect(revoke.mutate).not.toHaveBeenCalled();
 
     fireEvent.press(screen.getByTestId("confirm"));
@@ -151,8 +151,8 @@ describe("MySharesScreen", () => {
   it("offers no copy or revoke on a link that already stopped working", () => {
     mockShares([link({ status: "revoked", is_revoked: 1 })]);
     render(wrap(<MySharesScreen />));
-    expect(screen.queryByTestId("revoke-l1")).toBeNull();
-    expect(screen.queryByTestId("copy-l1")).toBeNull();
+    expect(screen.queryByTestId("revoke-l1", { includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByTestId("copy-l1", { includeHiddenElements: true })).toBeNull();
   });
 
   it("says a link never expires rather than leaving the row silent", () => {
@@ -237,7 +237,7 @@ describe("MySharesScreen", () => {
       mockWithMe([withMeRow()]);
       render(wrap(<MySharesScreen />));
       openTab();
-      expect(screen.queryByTestId("revoke-wm1")).toBeNull();
+      expect(screen.queryByTestId("revoke-wm1", { includeHiddenElements: true })).toBeNull();
     });
 
     it("opens the link when a live row is tapped", () => {

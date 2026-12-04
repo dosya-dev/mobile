@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
+import { ErrorBanner } from "@/ui/ErrorText";
 import { useAuthStore } from "@/auth/authStore";
 import { fonts } from "@/theme/fonts";
 import { AuthCard } from "@/ui/AuthCard";
@@ -33,13 +34,9 @@ export default function VerifyScreen() {
         subtitle={email ? t("verify.label.enterTheCodeWeEmailedToEmail", { email }) : t("common.label.enterTheCodeWeEmailedYou")}
       />
 
-      {error ? (
-        <View className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5">
-          <Text className="text-sm text-destructive" style={{ fontFamily: fonts.regular }}>{error}</Text>
-        </View>
-      ) : null}
+      <ErrorBanner message={error} />
 
-      <TextField label={t("common.label.verificationCode")} testID="code" value={code} onChangeText={setCode} keyboardType="number-pad" autoCapitalize="none" placeholder="123456" />
+      <TextField label={t("common.label.verificationCode")} testID="code" value={code} onChangeText={setCode} keyboardType="number-pad" autoCapitalize="none" textContentType="oneTimeCode" autoComplete="one-time-code" placeholder="123456" />
 
       <Button title={t("common.action.verify")} onPress={onSubmit} loading={submitting} testID="verify" />
       <View className="mt-6 flex-row justify-center">

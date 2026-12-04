@@ -4,6 +4,7 @@ import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, w
 import { Stack, useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Screen } from "@/ui/Screen";
 import { Button } from "@/ui/Button";
 import { TextField } from "@/ui/TextField";
@@ -26,6 +27,7 @@ import { buildPeople, poolSegments, type FamilyPerson } from "@/family/people";
 import { greenTone, personColor, personInk, tint, warnTone } from "@/family/colors";
 import { formatGigabytes, gigabyteFigure } from "@/family/format";
 import type { FamilyMemberView, FamilyView } from "@/family/types";
+import { IconButton } from "@/ui/IconButton";
 
 type Pending = { kind: "remove" | "revoke" | "resend"; member: FamilyMemberView } | { kind: "leave" };
 
@@ -128,7 +130,7 @@ export default function FamilyScreen() {
           <View className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError || !data || !built ? (
           <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("profile.error.couldnTLoadYourFamilyPlan")}</Text>
+            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("profile.error.couldnTLoadYourFamilyPlan")}</ErrorText>
             <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
@@ -379,7 +381,7 @@ function PayerBody({ data, people, colorOf, dark, email, setEmail, inviting, onI
     const end = (
       <View className="flex-row items-center gap-1">
         {canReserve ? (
-          <Pressable testID={`family-reserve-${m.id}`} accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} hitSlop={6} onPress={() => onReserve(m)}
+          <Pressable testID={`family-reserve-${m.id}`} accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} hitSlop={7} onPress={() => onReserve(m)}
             accessibilityLabel={reserved ? t("family.heading.changeNameSReservation", { name }) : t("family.heading.reserveStorageForName", { name })}
             className="h-[30px] flex-row items-center gap-1 rounded-full px-2.5"
             style={{ borderWidth: 1.5, borderColor: tokens.border, borderStyle: reserved ? "solid" : "dashed" }}>
@@ -392,14 +394,13 @@ function PayerBody({ data, people, colorOf, dark, email, setEmail, inviting, onI
           ? <StatusBadge label={t("common.status.invited")} colorIndex={null} dark={dark} />
           : <StatusBadge label={t("family.status.joined")} colorIndex={colorIndex} dark={dark} />}
         {invited && data.eligible && (
-          <Pressable testID={`family-resend-${m.id}`} accessibilityRole="button" disabled={busy} accessibilityLabel={t("family.accessibility.sendInvitationToEmailAgain", { email: m.email })} hitSlop={8} onPress={() => onAsk("resend", m)} className="p-2">
-            <Icon name="mail-outline" size={18} color={tokens.mutedForeground} />
-          </Pressable>
+          <IconButton testID={`family-resend-${m.id}`} disabled={busy} accessibilityLabel={t("family.accessibility.sendInvitationToEmailAgain", { email: m.email })} hitSlop={8} onPress={() => onAsk("resend", m)} className="p-2" icon="mail-outline" size={18} color={tokens.mutedForeground} />
         )}
-        <Pressable testID={`family-remove-${m.id}`} accessibilityRole="button" disabled={busy} accessibilityLabel={!invited ? t("common.accessibility.removeMName", { mName: name }) : t("family.accessibility.revokeInvitationToEmail", { email: m.email })}
-          hitSlop={8} onPress={() => onAsk(!invited ? "remove" : "revoke", m)} className="p-2">
-          <Icon name="person-remove" size={18} color={tokens.mutedForeground} />
-        </Pressable>
+        <IconButton testID={`family-remove-${m.id}`} disabled={busy} accessibilityLabel={!invited ? t("common.accessibility.removeMName", { mName: name }) : t("family.accessibility.revokeInvitationToEmail", { email: m.email })}
+          hitSlop={8} onPress={() => onAsk(!invited ? "remove" : "revoke", m)} className="p-2"
+          icon="person-remove"
+          size={18}
+          color={tokens.mutedForeground} />
       </View>
     );
     return <PersonRow key={m.id} id={m.id} name={name} colorIndex={colorIndex} dark={dark} sub={sub} end={end} last={(payer ? 1 : 0) + i === rows - 1} />;

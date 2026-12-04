@@ -19,7 +19,14 @@ import { apiRequest, API_BASE_URL } from "@/api";
  * here may block sign-in, sign-out, or the purge that runs between accounts.
  */
 export interface FilesProviderNative {
+  /** The Files location is available (iOS 16+, Android). */
   isSupported(): boolean;
+  /**
+   * The native side can store a linked session even where the Files location
+   * cannot exist (iOS 15): the iMessage and share extensions read it there.
+   * Absent on builds that predate those extensions.
+   */
+  canHoldSession?(): boolean;
   storedUserId(): string | null;
   writeSession(json: string): void;
   clearSession(): void;
@@ -66,12 +73,16 @@ function link(userId: string, fresh: boolean, override?: FilesProviderNative | n
   if (pendingLink?.userId === userId && (!fresh || pendingLink.fresh)) return pendingLink.promise;
   const promise = serialized(async () => {
     const native = nativeModule(override);
-    if (!native || !native.isSupported()) return;
+    if (!native) return;
+    const hasLocation = native.isSupported();
+    if (!hasLocation && native.canHoldSession?.() !== true) return;
 
     const stored = native.storedUserId();
     if (stored === userId && !fresh) {
-      await native.registerDomain();
-      await native.signalChanges();
+      if (hasLocation) {
+        await native.registerDomain();
+        await native.signalChanges();
+      }
       return;
     }
 
@@ -79,7 +90,7 @@ function link(userId: string, fresh: boolean, override?: FilesProviderNative | n
     // into this one: drop the domain first, which also deletes its local copies.
     if (stored && stored !== userId) {
       native.clearSession();
-      await native.removeDomain();
+      if (hasLocation) await native.removeDomain();
     }
 
     // Mint before overwriting: a failed mint leaves whatever was stored, which
@@ -94,7 +105,7 @@ function link(userId: string, fresh: boolean, override?: FilesProviderNative | n
       apiBaseUrl: API_BASE_URL,
       userId,
     }));
-    await native.registerDomain();
+    if (hasLocation) await native.registerDomain();
   }).finally(() => {
     if (pendingLink?.promise === promise) pendingLink = null;
   });

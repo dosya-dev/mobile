@@ -9,7 +9,7 @@ export interface LegalSection {
   paragraphs: string[];
 }
 
-export const TERMS_UPDATED = "Last updated: September 15, 2026";
+export const TERMS_UPDATED = "Last updated: December 3, 2026";
 export const TERMS_SECTIONS: LegalSection[] = [
   {
     "title": "1. Agreement to Terms",
@@ -40,7 +40,7 @@ export const TERMS_SECTIONS: LegalSection[] = [
   {
     "title": "4. Description of Service",
     "paragraphs": [
-      "dosya.dev provides a cloud-based platform for file transfer, storage, and sharing across 46 global server regions. The Service includes but is not limited to:",
+      "dosya.dev provides a cloud-based platform for file transfer, storage, and sharing, with 46 workspace locations. The Service includes but is not limited to:",
       "We reserve the right to modify, suspend, or discontinue any part of the Service at any time, with or without notice. We will make reasonable efforts to notify you of material changes that affect your use of the Service.",
       "• File Upload and Storage: Upload and securely store files on our distributed infrastructure.",
       "• File Transfer: Transfer files between regions and share files with others via secure links.",
@@ -125,7 +125,7 @@ export const TERMS_SECTIONS: LegalSection[] = [
     "title": "11. Privacy and Data Protection",
     "paragraphs": [
       "Your use of the Service is also governed by our Privacy Policy, which describes how we collect, use, and protect your personal information. By using the Service, you acknowledge the collection and use of your information as described in the Privacy Policy.",
-      "The Service operates across 46 global regions. By using the Service, you acknowledge that your User Content and personal data may be transferred to, stored in, and processed in countries other than your country of residence, including the United States and other jurisdictions where our servers are located.",
+      "The Service offers 46 workspace locations, served from seven storage areas. By using the Service, you acknowledge that your User Content and personal data may be transferred to, stored in, and processed in countries other than your country of residence, including the United States and other jurisdictions where our servers are located.",
       "Where required by applicable law (including the EU General Data Protection Regulation), we rely on appropriate legal mechanisms for international data transfers, such as Standard Contractual Clauses (SCCs) approved by the European Commission, adequacy decisions, or other lawful transfer mechanisms. For more details on how we handle international transfers, please refer to our Privacy Policy."
     ]
   },
@@ -188,7 +188,7 @@ export const TERMS_SECTIONS: LegalSection[] = [
   {
     "title": "17. Service Availability and Modifications",
     "paragraphs": [
-      "We strive to maintain high availability across all 46 regions but do not guarantee uninterrupted access to the Service. The Service may be temporarily unavailable due to maintenance, updates, or circumstances beyond our control. We will make reasonable efforts to provide advance notice of planned downtime.",
+      "We strive to maintain high availability in every storage area but do not guarantee uninterrupted access to the Service. The Service may be temporarily unavailable due to maintenance, updates, or circumstances beyond our control. We will make reasonable efforts to provide advance notice of planned downtime.",
       "We reserve the right to modify, update, or discontinue features of the Service at any time. If we discontinue a material feature or the entire Service, we will provide at least 30 days' notice and allow you to download your files before termination."
     ]
   },
@@ -231,12 +231,12 @@ export const TERMS_SECTIONS: LegalSection[] = [
   }
 ];
 
-export const PRIVACY_UPDATED = "Last updated: April 14, 2026";
+export const PRIVACY_UPDATED = "Last updated: December 3, 2026";
 export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     "title": "1. Introduction",
     "paragraphs": [
-      "DOSYA PTY LTD (ABN 27 700 842 235), an Australian company operating as dosya.dev (\"we,\" \"us,\" or \"our\"), operates the dosya.dev platform, which provides file transfer, storage, and sharing services across 46 global regions. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you visit our website or use our services.",
+      "DOSYA PTY LTD (ABN 27 700 842 235), an Australian company operating as dosya.dev (\"we,\" \"us,\" or \"our\"), operates the dosya.dev platform, which provides file transfer, storage, and sharing services. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you visit our website or use our services.",
       "Please read this Privacy Policy carefully. By accessing or using dosya.dev, you acknowledge that you have read and understood this Privacy Policy. This policy does not alter the terms of any agreement you have with us, nor does it create any contractual or other legal rights on behalf of any party.",
       "Data Controller: DOSYA PTY LTD (ABN 27 700 842 235), 4/54 Cintra Road, Bowen Hills, Brisbane, Queensland, Australia 4006. For privacy-related inquiries, contact us at privacy@dosya.dev."
     ]
@@ -250,7 +250,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
       "• Files and Content: When you upload, transfer, or store files using our platform, we process and store those files on your behalf. We do not scan the contents of your private files. We act on abuse reports and legal notices, and we may remove content that violates our terms. Our servers generate preview thumbnails for image and document files as part of providing the service, and we do not access file contents beyond that except as required by law. File contents are never sent to third parties for thumbnail generation or preview purposes.",
       "• Usage Data: We automatically collect information about how you interact with our services, including pages visited, features used, upload/download activity, file sizes, transfer frequencies, and timestamps.",
       "• Device and Browser Information: We collect your IP address, browser type and version, operating system, device type, screen resolution, and language preferences.",
-      "• Location Data: We infer your approximate geographic location from your IP address to route your data to the nearest server region and to comply with regional data regulations.",
+      "• Location Data: We infer your approximate geographic location from your IP address to suggest a workspace location near you, to route traffic efficiently, and to comply with regional data regulations.",
       "• Cookies and Tracking Technologies: We use cookies, local storage, and similar technologies to maintain your session, remember your preferences, and analyze usage patterns. Essential cookies are required for the Service to function; non-essential cookies (such as analytics) are only set with your consent where required by law. You can manage your cookie preferences through our cookie consent banner or your browser settings. See our Cookie Policy for more details.",
       "• Log Data: Our servers automatically record information including your IP address, request timestamps, HTTP method, URL path, response status code, referrer URL, and user agent string.",
       "• Analytics: We use Google Analytics 4 to understand how our website and apps are used. On our website it runs only with your consent in the cookie banner. In our mobile and desktop apps, usage events (such as which screens and features are used) are collected by default, pass through our own servers, and never include your file names, file contents, account details or anything in your Vault. You can switch this off at any time in the app's settings. We do not use analytics data for personalized advertising."
@@ -265,7 +265,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     "title": "4. Data Storage and Security",
     "paragraphs": [
-      "Your files are stored in the server region(s) you select or the region closest to you. Account data and metadata may be processed in any of our operating regions. Your information may be transferred to countries outside your country of residence, which may have different data protection laws. For information about the safeguards we use for international transfers, see Section 8 below.",
+      "Your files are stored in the storage area that your workspace's location belongs to, which may be outside the city or country the location is named after. Workspaces with an EU location keep their files in data centres in the European Union. Account data and metadata may be processed in any of our operating regions. Your information may be transferred to countries outside your country of residence, which may have different data protection laws. For information about the safeguards we use for international transfers, see Section 8 below.",
       "We implement industry-standard security measures to protect your data, including:",
       "While we strive to use commercially acceptable means to protect your personal data, no method of transmission over the Internet or electronic storage is 100% secure. We cannot guarantee absolute security.",
       "• Encryption in Transit: All data transferred between your device and our servers is encrypted using TLS 1.2 or higher.",
@@ -320,7 +320,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     "title": "8. International Data Transfers",
     "paragraphs": [
-      "dosya.dev operates across 46 global regions. Your information may be transferred to, stored, and processed in countries other than your country of residence. These countries may have data protection laws that are different from the laws of your country.",
+      "dosya.dev offers 46 workspace locations, served from seven storage areas. Your information may be transferred to, stored, and processed in countries other than your country of residence. These countries may have data protection laws that are different from the laws of your country.",
       "When we transfer personal data from the European Economic Area (EEA), United Kingdom, or Switzerland to countries that have not been deemed to provide an adequate level of data protection, we rely on appropriate safeguards including:",
       "You may request a copy of the safeguards we use by contacting us at privacy@dosya.dev.",
       "• Standard Contractual Clauses (SCCs) approved by the European Commission",

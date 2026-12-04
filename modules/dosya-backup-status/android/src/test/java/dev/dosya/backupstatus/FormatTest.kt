@@ -68,4 +68,14 @@ class FormatTest {
     val earlyMorningNow = epoch(2026, Calendar.AUGUST, 5, 0, 10)
     assertFalse(Format.shortTime(lateNight, earlyMorningNow, locale, zone).startsWith("Today"))
   }
+
+  // The widget passes its translated "Today %1$s" from strings.xml.
+  @Test fun `short time uses the given today wording`() {
+    val zone = TimeZone.getTimeZone("UTC")
+    val cal = Calendar.getInstance(zone, Locale.GERMANY)
+    cal.clear()
+    cal.set(2026, Calendar.AUGUST, 5, 9, 30, 0)
+    val at = cal.timeInMillis / 1000
+    assertEquals("Heute 09:30", Format.shortTime(at, at + 60, Locale.GERMANY, zone, todayTime = "Heute %1\$s"))
+  }
 }

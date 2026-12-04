@@ -9,6 +9,10 @@ export interface MapPin {
   source: "exif" | "ip" | null;
   /** Absent for files under `slim=1`; folder pins still carry theirs. */
   name?: string;
+  /** Full rows only (not `slim=1`): EXIF capture time, ISO without a zone. */
+  captured_at?: string | null;
+  /** Full rows only: upload time, unix seconds. */
+  created_at?: number | null;
 }
 
 export interface MapPinsResult {
@@ -22,23 +26,25 @@ export interface MapFilters {
   to?: number | null;
 }
 
-export function mapPinsQuery(workspaceId: string, filters?: MapFilters): string {
+export function mapPinsQuery(workspaceId: string, filters?: MapFilters, opts?: { full?: boolean }): string {
   // slim=1: the map draws dots, so it asks for coordinates rather than whole
   // file rows. Tapping a pin routes to /file/:id, which loads the file itself -
-  // nothing here ever reads a name, a mime type or a share count.
-  const qs = new URLSearchParams({ workspace_id: workspaceId, slim: "1" });
+  // nothing here ever reads a name, a mime type or a share count. The list
+  // view (`full`) is the exception: it shows names and dates.
+  const qs = new URLSearchParams({ workspace_id: workspaceId });
+  if (!opts?.full) qs.set("slim", "1");
   if (filters?.folderId) qs.set("folder_id", filters.folderId);
   if (filters?.from != null) qs.set("from", String(filters.from));
   if (filters?.to != null) qs.set("to", String(filters.to));
   return qs.toString();
 }
 
-export async function getMapPins(workspaceId: string, filters?: MapFilters): Promise<MapPinsResult> {
+export async function getMapPins(workspaceId: string, filters?: MapFilters, opts?: { full?: boolean }): Promise<MapPinsResult> {
   const res = await apiRequest<{
     ok: true;
     pins?: MapPin[];
     counts?: { gps: number; approximate: number; pending: number };
-  }>(`/api/map/pins?${mapPinsQuery(workspaceId, filters)}`);
+  }>(`/api/map/pins?${mapPinsQuery(workspaceId, filters, opts)}`);
   // Defaulted rather than trusted: a payload without `pins` should give an empty
   // map, not a screen that throws while rendering.
   return {

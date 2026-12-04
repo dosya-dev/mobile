@@ -15,6 +15,7 @@ import {
   LOCK_MODE_OPTIONS, canApplyLock, describeLockMode, describeLockStatus, describeLockTarget,
   lockActionLabel, passwordFieldLabel, passwordHint, requiresPassword,
 } from "./protection";
+import { IconButton } from "@/ui/IconButton";
 
 export interface LockTarget {
   kind: "file" | "folder";
@@ -121,7 +122,7 @@ export function LockDialog({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView className="flex-1 justify-end" behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <Pressable className="flex-1 bg-black/40" onPress={onClose} accessibilityLabel={t("common.action.dismiss")} accessibilityRole="button" />
-        <View className="rounded-t-2xl bg-card" style={{ flexShrink: 1, maxHeight: "92%" }}>
+        <View className="rounded-t-2xl bg-card" style={{ flexShrink: 1, maxHeight: "92%" }} onAccessibilityEscape={onClose}>
           <ScrollView
             bounces={false}
             keyboardShouldPersistTaps="handled"
@@ -133,16 +134,16 @@ export function LockDialog({
               <Text className="text-xl text-foreground" style={{ fontFamily: fonts.bold }}>
                 {isFolder ? t("file-security.heading.lockFolder") : t("file-security.heading.lockFile")}
               </Text>
-              <Pressable
+              <IconButton
                 testID="lock-close"
                 onPress={onClose}
-                accessibilityRole="button"
                 accessibilityLabel={t("common.close")}
                 hitSlop={8}
                 className="h-8 w-8 items-center justify-center rounded-full bg-muted"
-            >
-                <Icon name="close" size={18} color={tokens.mutedForeground} />
-              </Pressable>
+                icon="close"
+                size={18}
+                color={tokens.mutedForeground}
+            />
             </View>
 
             <View className="mt-3 flex-row items-center gap-3">
@@ -206,6 +207,8 @@ export function LockDialog({
                           placeholder={current === "full_lock" ? t("file-security.placeholder.typeANewPassword") : t("file-security.placeholder.chooseAPassword")}
                           secureTextEntry
                           autoCapitalize="none"
+                          textContentType="none"
+                          autoComplete="off"
                         />
                         <Text className="-mt-2 mb-3 text-[13px] text-muted-foreground" style={{ fontFamily: fonts.regular }}>
                           {passwordHint(current)}

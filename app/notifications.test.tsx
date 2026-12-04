@@ -80,7 +80,7 @@ describe("NotificationsScreen", () => {
   it("dismisses a row and keeps it gone, rather than letting it reappear", async () => {
     renderScreen();
     await waitFor(() => expect(screen.getByTestId("notification-a")).toBeTruthy());
-    fireEvent.press(screen.getByTestId("dismiss-a"));
+    fireEvent.press(screen.getByTestId("dismiss-a", { includeHiddenElements: true }));
     await waitFor(() => expect(mockDismiss).toHaveBeenCalledWith("a"));
     await waitFor(() => expect(screen.queryByTestId("notification-a")).toBeNull());
     // Still gone after a re-render pass - the local edit is projected over the
@@ -134,8 +134,10 @@ describe("NotificationsScreen", () => {
     });
     renderScreen();
     await waitFor(() => expect(screen.getByTestId("notification-a")).toBeTruthy());
-    expect(screen.queryByText("Open billing")).toBeNull();
-    expect(screen.getByText("Open file")).toBeTruthy();
+    expect(screen.queryByText("Open billing", { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByText("Open file", { includeHiddenElements: true })).toBeTruthy();
+    // Only the action that renders is offered to screen readers too.
+    expect(screen.getByTestId("notification-a").props.accessibilityActions.map((a: { label?: string }) => a.label)).toEqual([undefined, "Open file", "Dismiss"]);
   });
 
   it("dismisses via a dismiss-handler action", async () => {
@@ -144,8 +146,8 @@ describe("NotificationsScreen", () => {
       nextBefore: null,
     });
     renderScreen();
-    await waitFor(() => expect(screen.getByText("Not now")).toBeTruthy());
-    fireEvent.press(screen.getByText("Not now"));
+    await waitFor(() => expect(screen.getByText("Not now", { includeHiddenElements: true })).toBeTruthy());
+    fireEvent.press(screen.getByText("Not now", { includeHiddenElements: true }));
     await waitFor(() => expect(mockDismiss).toHaveBeenCalledWith("a"));
   });
 

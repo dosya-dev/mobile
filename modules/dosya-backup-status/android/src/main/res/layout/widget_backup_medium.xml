@@ -35,7 +35,7 @@
           android:layout_height="wrap_content"
           android:textSize="10sp"
           android:textStyle="bold"
-          android:text="Protected" />
+          android:text="@string/widget_protected" />
     </LinearLayout>
 
     <LinearLayout
@@ -73,7 +73,7 @@
               android:textStyle="bold"
               android:maxLines="1"
               android:ellipsize="end"
-              android:text="used" />
+              android:text="@string/widget_ring_used" />
         </LinearLayout>
       </FrameLayout>
 
@@ -91,7 +91,7 @@
               android:layout_height="wrap_content" android:orientation="vertical">
             <TextView android:id="@+id/fact1_label" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:textSize="8sp" android:textStyle="bold"
-                android:maxLines="1" android:ellipsize="end" android:text="Free" />
+                android:maxLines="1" android:ellipsize="end" android:text="@string/widget_free" />
             <TextView android:id="@+id/fact1_value" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:textSize="12sp" android:textStyle="bold"
                 android:maxLines="1" android:ellipsize="end" />
@@ -100,7 +100,7 @@
               android:layout_height="wrap_content" android:orientation="vertical">
             <TextView android:id="@+id/fact2_label" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:textSize="8sp" android:textStyle="bold"
-                android:maxLines="1" android:ellipsize="end" android:text="Used" />
+                android:maxLines="1" android:ellipsize="end" android:text="@string/widget_used" />
             <TextView android:id="@+id/fact2_value" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:textSize="12sp" android:textStyle="bold"
                 android:maxLines="1" android:ellipsize="end" />
@@ -115,7 +115,7 @@
               android:layout_height="wrap_content" android:orientation="vertical">
             <TextView android:id="@+id/fact3_label" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:textSize="8sp" android:textStyle="bold"
-                android:maxLines="1" android:ellipsize="end" android:text="Last backup" />
+                android:maxLines="1" android:ellipsize="end" android:text="@string/widget_last_backup" />
             <TextView android:id="@+id/fact3_value" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:textSize="12sp" android:textStyle="bold"
                 android:maxLines="1" android:ellipsize="end" />
@@ -124,7 +124,7 @@
               android:layout_height="wrap_content" android:orientation="vertical">
             <TextView android:id="@+id/fact4_label" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:textSize="8sp" android:textStyle="bold"
-                android:maxLines="1" android:ellipsize="end" android:text="Last speed" />
+                android:maxLines="1" android:ellipsize="end" android:text="@string/widget_last_speed" />
             <TextView android:id="@+id/fact4_value" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:textSize="12sp" android:textStyle="bold"
                 android:maxLines="1" android:ellipsize="end" />

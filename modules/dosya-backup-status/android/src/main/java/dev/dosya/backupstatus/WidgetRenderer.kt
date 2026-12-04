@@ -8,6 +8,51 @@ enum class WidgetSize { SMALL, MEDIUM }
 
 data class Fact(val label: String, val value: String, val accent: Int? = null)
 
+/**
+ * The widget's words, from res/values/strings.xml and its per-language copies,
+ * generated from the app's own translations by scripts/gen-widget-strings.mjs.
+ * ENGLISH is the plain JVM default the unit tests use; the launcher always
+ * passes from(context).
+ */
+data class WidgetLabels(
+  val free: String,
+  val used: String,
+  val progress: String,
+  val speedNow: String,
+  val lastBackup: String,
+  val lastSpeed: String,
+  val backingUp: String,
+  val protectedText: String,
+  /** A format with one %1$s for the clock, e.g. "Today %1$s". */
+  val todayTime: String,
+) {
+  companion object {
+    val ENGLISH = WidgetLabels(
+      free = "Free",
+      used = "Used",
+      progress = "Progress",
+      speedNow = "Speed now",
+      lastBackup = "Last backup",
+      lastSpeed = "Last speed",
+      backingUp = "Backing up",
+      protectedText = "Protected",
+      todayTime = "Today %1\$s",
+    )
+
+    fun from(context: Context) = WidgetLabels(
+      free = context.getString(R.string.widget_free),
+      used = context.getString(R.string.widget_used),
+      progress = context.getString(R.string.widget_progress),
+      speedNow = context.getString(R.string.widget_speed_now),
+      lastBackup = context.getString(R.string.widget_last_backup),
+      lastSpeed = context.getString(R.string.widget_last_speed),
+      backingUp = context.getString(R.string.widget_backing_up),
+      protectedText = context.getString(R.string.widget_protected),
+      todayTime = context.getString(R.string.widget_today_time),
+    )
+  }
+}
+
 object WidgetRenderer {
   private const val MEDIUM_MIN_WIDTH_DP = 180
   private const val STALE_AFTER_SECONDS = 3_600L
@@ -21,7 +66,13 @@ object WidgetRenderer {
   fun isStale(snapshot: Snapshot, now: Long): Boolean =
     snapshot.phase != "idle" && (now - snapshot.updatedAt) > STALE_AFTER_SECONDS
 
-  fun facts(snapshot: Snapshot, running: Boolean, palette: Palette, now: Long): List<Fact> {
+  fun facts(
+    snapshot: Snapshot,
+    running: Boolean,
+    palette: Palette,
+    now: Long,
+    labels: WidgetLabels = WidgetLabels.ENGLISH,
+  ): List<Fact> {
     val total = snapshot.storageTotal
     val used = snapshot.storageUsed ?: 0L
     val free = if (total == null) "-" else Format.gb((total - used).coerceAtLeast(0))
@@ -37,19 +88,19 @@ object WidgetRenderer {
 
     val tail = if (running) {
       listOf(
-        Fact("Progress", "${snapshot.done} / ${snapshot.total}", palette.go),
-        Fact("Speed now", Format.speed(snapshot.bytesPerSec)),
+        Fact(labels.progress, "${snapshot.done} / ${snapshot.total}", palette.go),
+        Fact(labels.speedNow, Format.speed(snapshot.bytesPerSec)),
       )
     } else {
       val last = snapshot.lastRunAt?.let { at ->
-        Format.shortTime(at, now) + (snapshot.lastRunCount?.let { " · ✓$it" } ?: "")
+        Format.shortTime(at, now, todayTime = labels.todayTime) + (snapshot.lastRunCount?.let { " · ✓$it" } ?: "")
       } ?: "-"
       listOf(
-        Fact("Last backup", last),
-        Fact("Last speed", snapshot.lastSpeedBps?.let { Format.speed(it) } ?: "-"),
+        Fact(labels.lastBackup, last),
+        Fact(labels.lastSpeed, snapshot.lastSpeedBps?.let { Format.speed(it) } ?: "-"),
       )
     }
-    return listOf(Fact("Free", free, freeAccent), Fact("Used", usedStr)) + tail
+    return listOf(Fact(labels.free, free, freeAccent), Fact(labels.used, usedStr)) + tail
   }
 
   fun build(
@@ -82,6 +133,7 @@ object WidgetRenderer {
     }
 
     val p = paletteFor(snapshot.theme, nightMode)
+    val labels = WidgetLabels.from(context)
     val running = !isStale(snapshot, now) && snapshot.phase != "idle"
 
     views.setViewVisibility(R.id.content, android.view.View.VISIBLE)
@@ -118,10 +170,10 @@ object WidgetRenderer {
     )
 
     if (size == WidgetSize.MEDIUM) {
-      views.setTextViewText(R.id.pill, if (running) "Backing up" else "Protected")
+      views.setTextViewText(R.id.pill, if (running) labels.backingUp else labels.protectedText)
       views.setTextColor(R.id.pill, if (running) p.go else p.mut)
 
-      val f = facts(snapshot, running, p, now)
+      val f = facts(snapshot, running, p, now, labels)
       val labelIds = intArrayOf(R.id.fact1_label, R.id.fact2_label, R.id.fact3_label, R.id.fact4_label)
       val valueIds = intArrayOf(R.id.fact1_value, R.id.fact2_value, R.id.fact3_value, R.id.fact4_value)
       f.forEachIndexed { i, fact ->
@@ -131,11 +183,11 @@ object WidgetRenderer {
         views.setTextColor(valueIds[i], fact.accent ?: p.ink)
       }
     } else {
-      views.setTextViewText(R.id.status, if (running) "Backing up" else "Protected")
+      views.setTextViewText(R.id.status, if (running) labels.backingUp else labels.protectedText)
       views.setTextColor(R.id.status, p.ink)
       views.setTextViewText(
         R.id.last_time,
-        snapshot.lastRunAt?.let { Format.shortTime(it, now) } ?: "",
+        snapshot.lastRunAt?.let { Format.shortTime(it, now, todayTime = labels.todayTime) } ?: "",
       )
       views.setTextColor(R.id.last_time, p.mut)
     }

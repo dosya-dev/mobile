@@ -1,4 +1,3 @@
-import { Switch } from "react-native";
 import { SettingsRow } from "@/ui/SettingsRow";
 import { useT } from "@/lib/i18n";
 import { setAnalyticsConsent, useAnalyticsConsent } from "./analytics";
@@ -12,13 +11,11 @@ export function UsageDataRow() {
       icon="stats-chart-outline"
       label={t("settings.action.shareUsageData")}
       description={t("settings.description.tellsUsWhichScreensAndFeaturesAreUsed")}
-      right={
-        <Switch
-          testID="usage-data-toggle"
-          value={consent === "granted"}
-          onValueChange={(on) => { void setAnalyticsConsent(on); }}
-        />
-      }
+      toggle={{
+        testID: "usage-data-toggle",
+        value: consent === "granted",
+        onValueChange: (on) => { void setAnalyticsConsent(on); },
+      }}
     />
   );
 }

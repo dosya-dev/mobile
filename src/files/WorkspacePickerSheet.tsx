@@ -82,8 +82,22 @@ export function WorkspacePickerSheet({ visible, onClose }: { visible: boolean; o
   return (
     <>
       <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-        <Pressable className="flex-1 justify-end bg-black/40" onPress={onClose}>
-          <View testID="ws-sheet" className="rounded-t-2xl bg-card p-2" style={{ paddingBottom: sheetPad }}>
+        <View className="flex-1 justify-end bg-black/40">
+          {/* Sibling scrim, not a wrapper: see ActionSheet. */}
+          <Pressable
+            className="absolute inset-0"
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel={t("common.close")}
+            testID="ws-sheet-backdrop"
+          />
+          <View
+            testID="ws-sheet"
+            className="rounded-t-2xl bg-card p-2"
+            style={{ paddingBottom: sheetPad }}
+            accessibilityViewIsModal
+            onAccessibilityEscape={onClose}
+          >
             <Text className="px-4 pb-1 pt-3 text-[10px] uppercase text-muted-foreground" style={{ fontFamily: fonts.medium }}>
               {t("common.label.yourWorkspaces")}
             </Text>
@@ -142,7 +156,7 @@ export function WorkspacePickerSheet({ visible, onClose }: { visible: boolean; o
               </Text>
             </Pressable>
           </View>
-        </Pressable>
+        </View>
       </Modal>
 
       <PromptDialog

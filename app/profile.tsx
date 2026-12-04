@@ -5,6 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Screen } from "@/ui/Screen";
 import { Avatar } from "@/ui/Avatar";
 import { Badge } from "@/ui/Badge";
@@ -45,8 +46,8 @@ export default function ProfileScreen() {
           <View testID="profile-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError || !me ? (
           <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("profile.error.couldnTLoadYourProfile")}</Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("profile.error.couldnTLoadYourProfile")}</ErrorText>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
           <ScrollView showsVerticalScrollIndicator={false}>
@@ -270,7 +271,7 @@ function IdentitySection({ me }: { me: MeUser }) {
   return (
     <Section title={t("profile.heading.identity")}>
       <View className="gap-2 px-4 py-4">
-        <TextField label={t("profile.label.fullName")} testID="profile-name" value={name} onChangeText={setName} placeholder={t("common.placeholder.janeDoe")} />
+        <TextField label={t("profile.label.fullName")} testID="profile-name" value={name} onChangeText={setName} textContentType="name" autoComplete="name" placeholder={t("common.placeholder.janeDoe")} />
         <Button title={t("common.save")} testID="save-name" onPress={saveName} loading={savingName} disabled={!nameDirty} />
       </View>
 
@@ -279,14 +280,14 @@ function IdentitySection({ me }: { me: MeUser }) {
           <Text className="text-sm text-foreground" style={{ fontFamily: fonts.medium }}>{t("common.label.email")}</Text>
           <Badge label={me.email_verified_at ? t("common.status.verified") : t("profile.status.unverified")} variant={me.email_verified_at ? "secondary" : "outline"} />
         </View>
-        <TextField testID="profile-email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" placeholder={t("common.placeholder.nameExampleCom")} />
+        <TextField testID="profile-email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" accessibilityLabel={t("common.label.email")} placeholder={t("common.placeholder.nameExampleCom")} />
 
         {pendingEmail ? (
           <View className="gap-2">
             <Text className="text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>
               {t("profile.label.enterThe6DigitCodeWeSentToPendingEmail", { pendingEmail })}
             </Text>
-            <TextField testID="email-code" value={code} onChangeText={setCode} keyboardType="number-pad" autoCapitalize="none" placeholder="123456" />
+            <TextField testID="email-code" value={code} onChangeText={setCode} keyboardType="number-pad" autoCapitalize="none" textContentType="oneTimeCode" autoComplete="one-time-code" accessibilityLabel={t("common.label.code")} placeholder="123456" />
             <Button title={t("common.action.confirm")} testID="confirm-email" onPress={confirm} loading={confirming} />
           </View>
         ) : emailDirty ? (

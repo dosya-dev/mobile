@@ -6,7 +6,7 @@ import { Stack } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { Text } from "@/ui/Text";
-import { Icon } from "@/ui/Icon";
+import { useAnnounceNew } from "@/ui/announce";
 import { toast } from "@/ui/toast";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { fonts } from "@/theme/fonts";
@@ -19,6 +19,7 @@ import { EXTENSION_FOR_TYPE, resolveImageType } from "@/support/imageTypes";
 import { useSupportChat, type ThreadMessage } from "@/support-chat/store";
 import type { ChatImage } from "@/support-chat/api";
 import { Bubble, ConversationList, OnlineDot, RatingCard, SupportAvatar, SystemLine } from "@/support-chat/parts";
+import { IconButton } from "@/ui/IconButton";
 
 const MAX_IMAGES = 10;
 const TYPING_IDLE_MS = 3000;
@@ -94,6 +95,14 @@ export default function SupportChatScreen() {
   }, [lastFailedDraft, clearFailedDraft]);
 
   useEffect(() => () => { if (typingTimer.current) clearTimeout(typingTimer.current); }, []);
+
+  // A reply that arrives while the screen is open is read out (politely), so a
+  // screen reader user does not have to keep scrolling the thread to notice it.
+  useAnnounceNew(messages, (m) => m.id, (m) =>
+    m.author_type === "user" || !m.body.trim()
+      ? null
+      : t("common.accessibility.newMessageFromNameMessage", { name: m.author_name ?? persona?.name ?? t("support-chat.heading.dosyaSupport"), message: m.body }),
+  );
 
   const pastView = viewing !== null && viewing !== conversation?.id;
   const pastItem = pastView ? history.find((h) => h.id === viewing) ?? null : null;
@@ -237,26 +246,26 @@ export default function SupportChatScreen() {
             {images.map((img, i) => (
               <View key={`${img.uri}:${i}`} className="flex-row items-center gap-1 rounded-md bg-secondary px-2 py-1">
                 <Text className="max-w-40 text-xs text-foreground" numberOfLines={1}>{img.name}</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel={t("support-chat.action.close")} hitSlop={8} onPress={() => setImages((cur) => cur.filter((_, j) => j !== i))}>
-                  <Icon name="close" size={14} color={tokens.mutedForeground} />
-                </Pressable>
+                <IconButton accessibilityLabel={t("common.accessibility.removeMName", { mName: img.name })} hitSlop={15} onPress={() => setImages((cur) => cur.filter((_, j) => j !== i))} icon="close" size={14} color={tokens.mutedForeground} />
               </View>
             ))}
           </View>
         ) : null}
         <View className="flex-row items-end gap-2">
-          <Pressable
+          <IconButton
             testID="support-chat-attach"
-            accessibilityRole="button"
             accessibilityLabel={t("support-chat.action.screenshot")}
             disabled={disabled || images.length >= MAX_IMAGES}
             onPress={() => void addScreenshots()}
             className="h-10 w-10 items-center justify-center rounded-full"
-          >
-            <Icon name="image-outline" size={22} color={tokens.mutedForeground} />
-          </Pressable>
+            icon="image-outline"
+            size={22}
+            color={tokens.mutedForeground}
+            hitSlop={2}
+          />
           <TextInput
             testID="support-chat-input"
+            accessibilityLabel={t("common.label.message")}
             value={text}
             onChangeText={onChange}
             editable={!disabled}
@@ -266,17 +275,18 @@ export default function SupportChatScreen() {
             className="max-h-28 flex-1 rounded-2xl bg-secondary px-3.5 py-2.5 text-[15px] text-foreground"
             style={{ fontFamily: fonts.regular, ...inputStartAlign() }}
           />
-          <Pressable
+          <IconButton
             testID="support-chat-send"
-            accessibilityRole="button"
             accessibilityLabel={t("support-chat.action.send")}
             accessibilityState={{ disabled: !canSend }}
             disabled={!canSend}
             onPress={submit}
             className={"h-10 w-10 items-center justify-center rounded-full " + (canSend ? "bg-primary" : "bg-secondary")}
-          >
-            <Icon name="arrow-up" size={18} color={canSend ? tokens.primaryForeground : tokens.mutedForeground} />
-          </Pressable>
+            icon="arrow-up"
+            size={18}
+            color={canSend ? tokens.primaryForeground : tokens.mutedForeground}
+            hitSlop={2}
+          />
         </View>
       </View>
     );
@@ -290,13 +300,9 @@ export default function SupportChatScreen() {
           title: t("common.action.liveChat"),
           headerRight: () => (
             <View className="flex-row items-center gap-4">
-              <Pressable testID="support-chat-history" accessibilityRole="button" accessibilityLabel={t("support-chat.action.conversations")} hitSlop={10} onPress={() => setListOpen(true)}>
-                <Icon name="time-outline" size={22} color={tokens.foreground} />
-              </Pressable>
+              <IconButton testID="support-chat-history" accessibilityLabel={t("support-chat.action.conversations")} hitSlop={10} onPress={() => setListOpen(true)} icon="time-outline" size={22} color={tokens.foreground} />
               {canEnd ? (
-                <Pressable testID="support-chat-end" accessibilityRole="button" accessibilityLabel={t("support-chat.action.endConversation")} hitSlop={10} onPress={() => setConfirmEnd(true)}>
-                  <Icon name="checkmark-circle-outline" size={22} color={tokens.foreground} />
-                </Pressable>
+                <IconButton testID="support-chat-end" accessibilityLabel={t("support-chat.action.endConversation")} hitSlop={10} onPress={() => setConfirmEnd(true)} icon="checkmark-circle-outline" size={22} color={tokens.foreground} />
               ) : null}
             </View>
           ),

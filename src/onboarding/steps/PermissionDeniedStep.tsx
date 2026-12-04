@@ -4,6 +4,7 @@ import { toast } from "@/ui/toast";
 import { fonts } from "@/theme/fonts";
 import { useT } from "@/lib/i18n";
 import { StepScreen } from "../ui/StepScreen";
+import { HeardFrom } from "../HeardFrom";
 
 /**
  * A denial is a state, not a crash. The OS will not ask again from inside the
@@ -51,6 +52,7 @@ export function PermissionDeniedStep({ onContinue }: { onContinue: () => void })
           {t("onboarding.description.uploadManuallyBrowseYourFilesShareLinksAndUseTheVault")}
         </Text>
       </View>
+      <HeardFrom />
     </StepScreen>
   );
 }

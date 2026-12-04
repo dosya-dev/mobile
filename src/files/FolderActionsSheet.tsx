@@ -4,6 +4,7 @@ import type { FolderItem } from "./types";
 import { useT } from "@/lib/i18n";
 import { useWorkspaceStore } from "./workspaceStore";
 import { useOfflineRow } from "@/offline/ui/offlineActions";
+import { openReport } from "@/moderation/openReport";
 
 /**
  * Mirrors web's folder context menu, in web's order: open/info, then the edit actions,
@@ -52,7 +53,7 @@ export function FolderActionsSheet({
   canHide?: boolean;
 }) {
   const t = useT();
-  const { can } = usePermissions();
+  const { can, userId } = usePermissions();
   const workspaceId = useWorkspaceStore((s) => s.activeId);
   // Make available offline / Remove from offline; null when canPin refuses.
   // A large folder asks first, in OfflinePinConfirm (hosted by the screen).
@@ -83,6 +84,15 @@ export function FolderActionsSheet({
       label: folder.is_hidden ? t("files.action.unhide") : t("files.action.hide"),
       icon: folder.is_hidden ? ("eye-outline" as const) : ("eye-off-outline" as const),
       onPress: () => onToggleHidden(folder),
+    }] : []),
+    // Guideline 1.2: a folder another member made can be reported.
+    ...(folder.created_by !== userId ? [{
+      label: t("moderation.action.report"),
+      icon: "flag" as const,
+      onPress: () => openReport({
+        type: "folder", id: folder.id, workspaceId,
+        reportedUserId: folder.created_by, name: folder.name,
+      }),
     }] : []),
     ...(can("delete_any_file") || can("delete_own_files")
       ? [{ label: t("common.delete"), icon: "trash-outline" as const, destructive: true, onPress: () => onDelete(folder) }]

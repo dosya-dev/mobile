@@ -11,7 +11,7 @@
 // workspace still on after a downgrade). No upgrade link: plans are bought on
 // the web, and the stores do not allow an in-app path to it.
 import { useState } from "react";
-import { ActivityIndicator, Pressable, Switch, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
 import { Section } from "@/ui/Section";
@@ -27,6 +27,7 @@ import {
   aiSearchKey, fetchFolderTree, fetchWorkspaceAiSearch, flattenTree, forgetContentAvailability, pauseReason,
   updateErrorKind, updateWorkspaceAiSearch, type AiSearchSettings, type AiSearchSettingsResponse,
 } from "./api";
+import { IconButton } from "@/ui/IconButton";
 
 export function AiSearchSection({ workspaceId }: { workspaceId: string }) {
   const t = useT();
@@ -97,24 +98,16 @@ export function AiSearchSection({ workspaceId }: { workspaceId: string }) {
           label={t("settings.label.searchInsideFilesAndPhotos")}
           description={switchDesc}
           border={settings.enabled}
-          right={
-            <View className="flex-row items-center gap-2">
-              {spinner("enabled")}
-              <Switch testID="ai-search-enabled" value={settings.enabled} disabled={switchDisabled} onValueChange={(v) => save("enabled", { enabled: v })} />
-            </View>
-          }
+          right={spinner("enabled")}
+          toggle={{ testID: "ai-search-enabled", value: settings.enabled, disabled: switchDisabled, onValueChange: (v) => save("enabled", { enabled: v }) }}
         />
         {settings.enabled ? (
           <>
             <SettingsRow
               label={t("settings.label.alsoIndexExistingFiles")}
               border
-              right={
-                <View className="flex-row items-center gap-2">
-                  {spinner("index_existing")}
-                  <Switch testID="ai-search-index-existing" value={settings.index_existing} disabled={controlsDisabled} onValueChange={(v) => save("index_existing", { index_existing: v })} />
-                </View>
-              }
+              right={spinner("index_existing")}
+              toggle={{ testID: "ai-search-index-existing", value: settings.index_existing, disabled: controlsDisabled, onValueChange: (v) => save("index_existing", { index_existing: v }) }}
             />
             <View className="px-4 py-3">
               <View className="flex-row items-center gap-3">
@@ -139,16 +132,16 @@ export function AiSearchSection({ workspaceId }: { workspaceId: string }) {
                     <View key={id} testID={`ai-search-excluded-${id}`} className="flex-row items-center gap-1 rounded-md border border-border bg-secondary py-0.5 pe-1 ps-2">
                       <Icon name="folder-outline" size={12} color={tokens.mutedForeground} />
                       <Text className="max-w-48 text-xs text-foreground" numberOfLines={1} style={{ fontFamily: fonts.regular }}>{nameOf(id)}</Text>
-                      <Pressable
-                        accessibilityRole="button"
+                      <IconButton
                         accessibilityLabel={t("common.remove")}
                         hitSlop={8}
                         disabled={controlsDisabled}
                         onPress={() => removeFolder(id)}
                         className={"rounded p-0.5" + (controlsDisabled ? " opacity-50" : "")}
-                      >
-                        <Icon name="close" size={12} color={tokens.mutedForeground} />
-                      </Pressable>
+                        icon="close"
+                        size={12}
+                        color={tokens.mutedForeground}
+                      />
                     </View>
                   ))}
                 </View>

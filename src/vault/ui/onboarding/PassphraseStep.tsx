@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { TextField } from "@/ui/TextField";
 import { Icon } from "@/ui/Icon";
 import { fonts } from "@/theme/fonts";
@@ -82,6 +83,8 @@ export function PassphraseStep(props: { onBack: () => void }) {
             onChangeText={setPassphrase}
             secureTextEntry
             autoCapitalize="none"
+            textContentType="none"
+            autoComplete="off"
           />
           <View testID="vault-setup-strength" className="-mt-1 flex-row items-center gap-2.5" accessible accessibilityLabel={label[strength]}>
             <View className="flex-1 flex-row gap-1">
@@ -107,6 +110,8 @@ export function PassphraseStep(props: { onBack: () => void }) {
             onChangeText={setConfirmation}
             secureTextEntry
             autoCapitalize="none"
+            textContentType="none"
+            autoComplete="off"
           />
           {matches ? (
             <View className="-mt-1 flex-row items-center gap-1">
@@ -114,10 +119,10 @@ export function PassphraseStep(props: { onBack: () => void }) {
               <Text className="text-sm" style={{ color: tokens.brandText, fontFamily: fonts.medium }}>{t("vault.status.matches")}</Text>
             </View>
           ) : null}
-          {mismatch ? <Text className="-mt-1 text-sm text-destructive">{t("vault.error.passphrasesDoNotMatch")}</Text> : null}
+          {mismatch ? <ErrorText className="-mt-1 text-sm text-destructive">{t("vault.error.passphrasesDoNotMatch")}</ErrorText> : null}
         </View>
 
-        {error ? <Text className="text-sm text-destructive">{error}</Text> : null}
+        {error ? <ErrorText className="text-sm text-destructive">{error}</ErrorText> : null}
       </View>
     </OnboardingFrame>
   );

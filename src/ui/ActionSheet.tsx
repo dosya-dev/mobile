@@ -4,6 +4,7 @@ import { Icon, type IconName } from "@/ui/Icon";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useSheetBottomPad } from "./sheetInsets";
 import { useAfterDismiss } from "./afterDismiss";
+import { useT } from "@/lib/i18n";
 
 export interface SheetAction {
   label: string;
@@ -13,6 +14,7 @@ export interface SheetAction {
 }
 
 export function ActionSheet({ visible, onClose, actions }: { visible: boolean; onClose: () => void; actions: SheetAction[] }) {
+  const t = useT();
   const { tokens } = useColorTheme();
   const sheetPad = useSheetBottomPad();
   // An item may open a native picker or another modal, which iOS will not
@@ -20,18 +22,41 @@ export function ActionSheet({ visible, onClose, actions }: { visible: boolean; o
   const after = useAfterDismiss();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} onDismiss={after.onDismiss}>
-      <Pressable className="flex-1 justify-end bg-black/40" onPress={onClose}>
-        <View className="rounded-t-2xl bg-card p-2" style={{ paddingBottom: sheetPad }}>
+      <View className="flex-1 justify-end bg-black/40">
+        {/* The backdrop is a sibling behind the panel, not its parent: a
+            Pressable is one accessible element, so wrapping the panel in it
+            would read the whole sheet as a single "close" button. */}
+        <Pressable
+          className="absolute inset-0"
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel={t("common.close")}
+          testID="action-sheet-backdrop"
+        />
+        <View
+          className="rounded-t-2xl bg-card p-2"
+          style={{ paddingBottom: sheetPad }}
+          accessibilityViewIsModal
+          onAccessibilityEscape={onClose}
+          testID="action-sheet"
+        >
           <ScrollView className="max-h-96" showsVerticalScrollIndicator={false}>
             {actions.map((a) => (
-              <Pressable key={a.label} onPress={() => { onClose(); after.queue(a.onPress); }} className="flex-row items-center gap-3 px-4 py-4">
+              <Pressable
+                key={a.label}
+                accessibilityRole="button"
+                accessibilityLabel={a.label}
+                accessibilityHint={a.destructive ? t("common.accessibility.destructiveAction") : undefined}
+                onPress={() => { onClose(); after.queue(a.onPress); }}
+                className="flex-row items-center gap-3 px-4 py-4"
+              >
                 {a.icon ? <Icon name={a.icon} size={22} color={a.destructive ? tokens.destructive : tokens.foreground} /> : null}
                 <Text className={"text-base " + (a.destructive ? "text-destructive" : "text-foreground")}>{a.label}</Text>
               </Pressable>
             ))}
           </ScrollView>
         </View>
-      </Pressable>
+      </View>
     </Modal>
   );
 }

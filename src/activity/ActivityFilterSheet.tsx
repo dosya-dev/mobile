@@ -148,8 +148,8 @@ export function ActivityFilterSheet({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable testID="activity-filter-backdrop" className="flex-1 bg-black/40" onPress={onClose} />
-      <View testID="activity-filter-sheet" className="max-h-[80%] rounded-t-2xl bg-card" style={{ paddingBottom: sheetPad }}>
+      <Pressable testID="activity-filter-backdrop" className="flex-1 bg-black/40" onPress={onClose} accessibilityRole="button" accessibilityLabel={t("common.close")} />
+      <View testID="activity-filter-sheet" className="max-h-[80%] rounded-t-2xl bg-card" style={{ paddingBottom: sheetPad }} onAccessibilityEscape={onClose}>
         <View className="items-center pt-2">
           <View className="h-1 w-10 rounded-full bg-border" />
         </View>

@@ -9,7 +9,6 @@ import { ScrollView as GestureScrollView } from "react-native-gesture-handler";
 import { FlashList } from "@shopify/flash-list";
 import { useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
-import { Icon } from "@/ui/Icon";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { PromptDialog } from "@/ui/PromptDialog";
@@ -57,12 +56,14 @@ import { DragGhost } from "./DragGhost";
 import { canDragInView, moveCount, type DragItem, type MoveItems } from "./dragMove";
 import { describeMoveOutcome, liveTwinIds, moveItems } from "./bulkMove";
 import { SwipeRow } from "./SwipeRow";
+import { useScreenReaderEnabled } from "@/lib/useScreenReader";
 import { useFilesView } from "./filesViewStore";
 import { SelectionMotionScope, useSelectionMotionState, visibleRowsOf } from "./selection/SelectionMotion";
 import { SelectionHeader } from "./selection/SelectionHeader";
 import { HeaderSwap } from "./selection/HeaderSwap";
 import { useKeyedCallbacks } from "./selection/useKeyedCallbacks";
 import { nextMoveToken, useSelectionMoves } from "./selection/selectionMoveStore";
+import { IconButton } from "@/ui/IconButton";
 
 type OperationTarget = { kind: "file" | "folder"; id: string; name: string };
 
@@ -252,8 +253,12 @@ export function FileBrowser({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selecting, listedFileIds, listedFolderIds]);
 
+  // A screen reader owns the hold gesture (VoiceOver's double-tap-and-hold is
+  // a long press), so drag-to-move stands down while one is running: rows and
+  // tiles then offer Move and the rest through their "More actions" action.
+  const screenReader = useScreenReaderEnabled();
   const drag = useDragMove({
-    enabled: !!activeId && canDragInView({ isLibrary: isLibraryView, isHidden: filter === "hidden" }),
+    enabled: !screenReader && !!activeId && canDragInView({ isLibrary: isLibraryView, isHidden: filter === "hidden" }),
     sourceFolderId: folderId,
     selectedFiles,
     selectedFolders,
@@ -471,19 +476,17 @@ export function FileBrowser({
   const tools = (
     <>
       {!isLibraryView && hasAudio ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={t("files.action.playAll")} hitSlop={4} onPress={() => void startPlayback()} testID="play-all">
-          <Icon name="play-circle-outline" size={20} color={tokens.primary} />
-        </Pressable>
+        <IconButton accessibilityLabel={t("files.action.playAll")} hitSlop={4} onPress={() => void startPlayback()} testID="play-all" icon="play-circle-outline" size={20} color={tokens.primary} />
       ) : null}
-      <Pressable
-        accessibilityRole="button"
+      <IconButton
         accessibilityLabel={t("files.action.sort")}
         hitSlop={4}
         onPress={() => setSortOpen(true)}
         testID="open-sort"
-      >
-        <Icon name="swap-vertical" size={18} color={tokens.mutedForeground} />
-      </Pressable>
+        icon="swap-vertical"
+        size={18}
+        color={tokens.mutedForeground}
+      />
       <ViewToggleButton mode={toggleMode} onToggle={() => setToggleMode(toggleMode === "grid" ? "list" : "grid")} />
     </>
   );
@@ -595,6 +598,8 @@ export function FileBrowser({
             );
             if (item.type === "folder") {
               const f = item.item;
+              const canDeleteFolder = can("delete_any_file") || can("delete_own_files");
+              const deleteFolder = cb(`delete:folder:${f.id}`, () => setDeleteTarget({ kind: "folder", id: f.id, name: f.name }));
               const shared = {
                 selectable: selecting,
                 checks: motion.checksMounted,
@@ -606,6 +611,9 @@ export function FileBrowser({
                 row,
                 onPress: cb(`open:folder:${f.id}`, () => router.push({ pathname: "/folder/[id]", params: { id: f.id, name: f.name } })),
                 onMore: cb(`more:folder:${f.id}`, () => setSheetFolder(f)),
+                // The swipe buttons, as screen-reader actions on the row or tile.
+                onSelect: canSelect ? cb(`select:folder:${f.id}`, () => selectOne({ id: f.id, kind: "folder" })) : undefined,
+                onDelete: canDeleteFolder ? deleteFolder : undefined,
               };
               // Each card sits in a one-item row, so its `flex: 1` means "fill
               // the column", as it did when a row held the whole line.
@@ -614,14 +622,18 @@ export function FileBrowser({
                 <View key={f.id}>
                   {swipeWrap(
                     f.id,
-                    can("delete_any_file") || can("delete_own_files"),
-                    () => setDeleteTarget({ kind: "folder", id: f.id, name: f.name }),
+                    canDeleteFolder,
+                    deleteFolder,
                     <FolderRow folder={f} {...shared} />,
                   )}
                 </View>
               );
             }
             const f = item.item;
+            // Same rule as the file sheet and files/[id]: delete_any_file
+            // covers everything, delete_own_files only this member's uploads.
+            const canDeleteFile = can("delete_any_file") || (can("delete_own_files") && f.uploaded_by === userId);
+            const deleteFile = cb(`delete:file:${f.id}`, () => setDeleteTarget({ kind: "file", id: f.id, name: f.name }));
             const shared = {
               selectable: selecting,
               checks: motion.checksMounted,
@@ -631,14 +643,14 @@ export function FileBrowser({
               row,
               onPress: cb(`open:file:${f.id}`, () => openFile(f)),
               onMore: cb(`more:file:${f.id}`, () => setSheetFile(f)),
+              onSelect: canSelect ? cb(`select:file:${f.id}`, () => selectOne({ id: f.id, kind: "file" })) : undefined,
+              onDelete: canDeleteFile ? deleteFile : undefined,
             };
             if (isGrid) return <View style={CELL_ROW}><FileCard file={f} live={isLiveStill(f)} col={col} {...shared} /></View>;
             return swipeWrap(
               f.id,
-              // Same rule as the file sheet and files/[id]: delete_any_file
-              // covers everything, delete_own_files only this member's uploads.
-              can("delete_any_file") || (can("delete_own_files") && f.uploaded_by === userId),
-              () => setDeleteTarget({ kind: "file", id: f.id, name: f.name }),
+              canDeleteFile,
+              deleteFile,
               <FileRow file={f} {...shared} />,
             );
           }}
@@ -775,17 +787,24 @@ export function FileBrowser({
       <ActionSheet
         visible={sortOpen}
         onClose={() => setSortOpen(false)}
-        actions={libraryKind
-          ? librarySortOptions(libraryKind, t).map((s) => ({
-            label: s.label,
-            icon: librarySort === s.value ? "checkmark" : "swap-vertical-outline",
-            onPress: () => setLibrarySort(s.value),
-          }))
-          : SORTS.map((s) => ({
-            label: t(s.label),
-            icon: sort === s.key ? "checkmark" : "swap-vertical-outline",
-            onPress: () => setSort(s.key),
-          }))}
+        actions={[
+          ...(libraryKind
+            ? librarySortOptions(libraryKind, t).map((s) => ({
+              label: s.label,
+              icon: librarySort === s.value ? ("checkmark" as const) : ("swap-vertical-outline" as const),
+              onPress: () => setLibrarySort(s.value),
+            }))
+            : SORTS.map((s) => ({
+              label: t(s.label),
+              icon: sort === s.key ? ("checkmark" as const) : ("swap-vertical-outline" as const),
+              onPress: () => setSort(s.key),
+            }))),
+          // Selection mode without a long press or a swipe, which a screen
+          // reader cannot perform: a plain item in the view menu.
+          ...(canSelect && !selecting && (folderRows.length > 0 || selectableFiles.length > 0)
+            ? [{ label: t("files.action.select"), icon: "checkmark-circle-outline" as const, onPress: () => setSelecting(true) }]
+            : []),
+        ]}
       />
 
       {renameTarget || deleteTarget ? (

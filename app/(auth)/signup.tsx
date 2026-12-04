@@ -2,6 +2,7 @@ import { translateExternal } from "@/lib/external-text";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { Text } from "@/ui/Text";
+import { ErrorBanner } from "@/ui/ErrorText";
 import { useRouter } from "expo-router";
 import { useAuthStore } from "@/auth/authStore";
 import { fetchEmailSignupOpen } from "@/auth/api";
@@ -67,20 +68,16 @@ export default function SignUpScreen() {
       </Pressable>
       <BrandHeader title={t("sign-up.heading.createAnAccount")} subtitle={t("sign-up.description.5GBFreeSetupTakesAboutAMinuteAfterThis")} />
 
-      {error ? (
-        <View className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5">
-          <Text className="text-sm text-destructive" style={{ fontFamily: fonts.regular }}>{error}</Text>
-        </View>
-      ) : null}
+      <ErrorBanner message={error} />
 
       <AuthProviders />
 
       {emailSignupOpen === true ? (<>
       <OrDivider />
 
-      <TextField label={t("common.label.name")} testID="name" value={name} onChangeText={setName} placeholder={t("common.placeholder.janeDoe")} autoCapitalize="sentences" />
-      <TextField label={t("common.label.email")} testID="email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" placeholder={t("common.placeholder.nameExampleCom")} />
-      <TextField label={t("common.label.password")} testID="password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" placeholder="••••••••" />
+      <TextField label={t("common.label.name")} testID="name" value={name} onChangeText={setName} textContentType="name" autoComplete="name" placeholder={t("common.placeholder.janeDoe")} autoCapitalize="sentences" />
+      <TextField label={t("common.label.email")} testID="email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" textContentType="emailAddress" autoComplete="email" placeholder={t("common.placeholder.nameExampleCom")} />
+      <TextField label={t("common.label.password")} testID="password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" textContentType="newPassword" autoComplete="new-password" placeholder="••••••••" />
 
       {/* The single consent point on this screen. Both documents are named
           here - the Terms are the contract, the Privacy Policy is the notice
@@ -88,18 +85,28 @@ export default function SignUpScreen() {
           in-app screens backed by src/legal/content.ts rather than bouncing
           out to the system browser mid-signup. */}
       <View className="mb-4 flex-row items-start gap-2">
-        <Checkbox checked={terms} onChange={setTerms} testID="terms" />
+        <Checkbox
+          checked={terms}
+          onChange={setTerms}
+          testID="terms"
+          // The sentence beside it is a separate element with two links in it:
+          // the box itself carries the whole consent in plain words.
+          accessibilityLabel={t("sign-up.label.iAgreeToTheLink1AndAcknowledgeTheLink2", {
+            link1: t("legal.heading.termsOfService"),
+            link2: t("legal.heading.privacyPolicy"),
+          })}
+        />
         <Text className="flex-1 text-sm text-muted-foreground" style={{ fontFamily: fonts.regular }}>
           {richText(
             t("sign-up.label.iAgreeToTheLink1AndAcknowledgeTheLink2"),
             {
               link1: (
-                <Text testID="terms-link" className="text-foreground underline" style={{ fontFamily: fonts.medium }} onPress={() => router.push("/terms")}>
+                <Text testID="terms-link" accessibilityRole="link" className="text-foreground underline" style={{ fontFamily: fonts.medium }} onPress={() => router.push("/terms")}>
                   {t("legal.heading.termsOfService")}
                 </Text>
               ),
               link2: (
-                <Text testID="privacy-link" className="text-foreground underline" style={{ fontFamily: fonts.medium }} onPress={() => router.push("/privacy")}>
+                <Text testID="privacy-link" accessibilityRole="link" className="text-foreground underline" style={{ fontFamily: fonts.medium }} onPress={() => router.push("/privacy")}>
                   {t("legal.heading.privacyPolicy")}
                 </Text>
               ),
@@ -120,10 +127,10 @@ export default function SignUpScreen() {
           t("common.description.byContinuingYouAgreeToOurLink1AndLink2"),
           {
             link1: (
-              <Text testID="oauth-terms-link" className="text-xs text-primary underline" style={{ fontFamily: fonts.regular }} onPress={() => router.push("/terms")}>{t("legal.heading.termsOfService")}</Text>
+              <Text testID="oauth-terms-link" accessibilityRole="link" className="text-xs text-primary underline" style={{ fontFamily: fonts.regular }} onPress={() => router.push("/terms")}>{t("legal.heading.termsOfService")}</Text>
             ),
             link2: (
-              <Text testID="oauth-privacy-link" className="text-xs text-primary underline" style={{ fontFamily: fonts.regular }} onPress={() => router.push("/privacy")}>{t("legal.heading.privacyPolicy")}</Text>
+              <Text testID="oauth-privacy-link" accessibilityRole="link" className="text-xs text-primary underline" style={{ fontFamily: fonts.regular }} onPress={() => router.push("/privacy")}>{t("legal.heading.privacyPolicy")}</Text>
             ),
           },
         )}
@@ -131,7 +138,7 @@ export default function SignUpScreen() {
 
       <View className="mt-6 flex-row justify-center">
         <Text className="text-sm text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t("sign-up.description.alreadyHaveAnAccount")} </Text>
-        <Pressable testID="go-login" onPress={() => router.push("/(auth)/login")}>
+        <Pressable testID="go-login" accessibilityRole="link" onPress={() => router.push("/(auth)/login")}>
           <Text className="text-sm text-foreground underline" style={{ fontFamily: fonts.medium }}>{t("common.action.logIn")}</Text>
         </Pressable>
       </View>

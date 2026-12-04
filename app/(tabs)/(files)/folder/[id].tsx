@@ -1,9 +1,9 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { Pressable, View } from "react-native";
-import { Icon } from "@/ui/Icon";
+import { View } from "react-native";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { FileBrowser } from "@/files/FileBrowser";
 import { useT } from "@/lib/i18n";
+import { IconButton } from "@/ui/IconButton";
 
 /**
  * No safe-area edges here on purpose. This screen lives inside the Files tab,
@@ -36,34 +36,28 @@ export default function FolderScreen() {
             // borderless ripple is drawn from those bounds, so the circle landed off the
             // icon. hitSlop grows the touch area but not the view, so it couldn't fix it.
             <View className="flex-row items-center">
-              <Pressable
+              <IconButton
                 testID="folder-share"
-                accessibilityRole="button"
                 accessibilityLabel={t("common.action.share")}
                 onPress={() => router.push({ pathname: "/folder/[id]/share", params: { id } })}
                 android_ripple={{ borderless: true, radius: 20 }}
                 className="h-10 w-10 items-center justify-center"
-              >
-                <Icon
-                  name="share-outline"
-                  size={22}
-                  color={tokens.foreground}
-                />
-              </Pressable>
-              <Pressable
+                icon="share-outline"
+                size={22}
+                color={tokens.foreground}
+                hitSlop={2}
+              />
+              <IconButton
                 testID="folder-search"
-                accessibilityRole="button"
                 accessibilityLabel={t("common.tooltip.search")}
                 onPress={() => router.push("/search")}
                 android_ripple={{ borderless: true, radius: 20 }}
                 className="h-10 w-10 items-center justify-center"
-              >
-                <Icon
-                  name="search"
-                  size={22}
-                  color={tokens.foreground}
-                />
-              </Pressable>
+                icon="search"
+                size={22}
+                color={tokens.foreground}
+                hitSlop={2}
+              />
             </View>
           ),
         }}

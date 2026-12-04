@@ -20,6 +20,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
 import { fileKind, formatBytes } from "@/files/format";
 import type { TreeNode } from "./archiveTree";
+import { IconButton } from "@/ui/IconButton";
 
 /** Compression methods the server will actually stream (store and deflate). */
 const OPENABLE_METHODS = new Set([0, 8]);
@@ -146,16 +147,16 @@ export function ArchiveList(props: {
             </View>
 
             {props.onSave && openable && (
-              <Pressable
+              <IconButton
                 testID={`archive-save-${item.name}`}
-                accessibilityRole="button"
                 accessibilityLabel={t("archive.action.saveNameToDosya", { name: item.name })}
                 hitSlop={8}
                 onPress={() => props.onSave?.(item)}
                 style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-              >
-                <Icon name="download-outline" size={18} color={tokens.mutedForeground} />
-              </Pressable>
+                icon="download-outline"
+                size={18}
+                color={tokens.mutedForeground}
+              />
             )}
             {isDir && <Icon name="chevron-forward" size={18} color={tokens.mutedForeground} />}
             {!isDir && item.encrypted && (

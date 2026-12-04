@@ -22,6 +22,9 @@ import { rtlLine, useT } from "@/lib/i18n";
 import type { MessageKey } from "@/i18n/keys";
 import { localDigits } from "@/lib/format-locale";
 import { inputStartAlign } from "@/lib/direction";
+import { IconButton } from "@/ui/IconButton";
+import { useBlockPerson } from "@/moderation/useBlockPerson";
+import { openReport } from "@/moderation/openReport";
 
 /**
  * The links this workspace has out in the world.
@@ -156,6 +159,7 @@ export default function MySharesScreen() {
               <Icon name="search" size={15} color={tokens.mutedForeground} />
               <TextInput
                 testID="share-search"
+                accessibilityLabel={t("shared-links.placeholder.filterByNameOrPerson")}
                 value={search}
                 onChangeText={setSearch}
                 placeholder={t("shared-links.placeholder.filterByNameOrPerson")}
@@ -164,9 +168,7 @@ export default function MySharesScreen() {
                 style={{ fontFamily: fonts.regular, ...inputStartAlign() }}
               />
               {search ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={t("common.action.clearSearch")} hitSlop={8} testID="clear-search" onPress={() => setSearch("")}>
-                  <Icon name="close-circle" size={15} color={tokens.mutedForeground} />
-                </Pressable>
+                <IconButton accessibilityLabel={t("common.action.clearSearch")} hitSlop={15} testID="clear-search" onPress={() => setSearch("")} icon="close-circle" size={15} color={tokens.mutedForeground} />
               ) : null}
             </View>
 
@@ -292,7 +294,29 @@ function ShareRow({ link, onPress, onLongPress, onCopy, onRevoke }: {
     <Pressable
       testID={`share-row-${link.link_id}`}
       accessibilityRole="button"
-      accessibilityLabel={`${link.display_name}, ${expiryLabel(link)}`}
+      // Everything the row shows, read in order: name, expiry, who shared it,
+      // the protection badges, then the view and download counts.
+      accessibilityLabel={[
+        link.display_name,
+        expiryLabel(link),
+        !link.is_mine && link.sharer_name ? t("shared-links.label.bySharerName", { sharerName: link.sharer_name }) : null,
+        ...badges.map((b) => b.label),
+        t("shared-links.accessibility.viewsDownloads", { views: link.view_count, downloads: link.download_count }),
+      ].filter(Boolean).join(", ")}
+      // Copy and revoke sit inside this Pressable, where VoiceOver cannot
+      // focus them, and the full list is a long press: all three are actions.
+      accessibilityActions={[
+        { name: "activate" },
+        ...(live ? [{ name: "copy", label: t("common.action.copyLink") }, { name: "revoke", label: t("shared-links.action.revokeShare") }] : []),
+        { name: "more", label: t("files.action.moreActions") },
+      ]}
+      onAccessibilityAction={(e) => {
+        const name = e.nativeEvent.actionName;
+        if (name === "activate") onPress();
+        else if (name === "copy") onCopy();
+        else if (name === "revoke") onRevoke();
+        else if (name === "more") onLongPress();
+      }}
       onPress={onPress}
       onLongPress={onLongPress}
       className="flex-row items-center gap-3 border-b border-border px-5 py-3"
@@ -343,12 +367,9 @@ function ShareRow({ link, onPress, onLongPress, onCopy, onRevoke }: {
 
       {live ? (
         <View className="flex-row gap-3 ps-1">
-          <Pressable accessibilityRole="button" accessibilityLabel={t("common.action.copyLink")} hitSlop={8} onPress={onCopy} testID={`copy-${link.link_id}`}>
-            <Icon name="copy-outline" size={18} color={tokens.mutedForeground} />
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("shared-links.action.revokeShare")} hitSlop={8} onPress={onRevoke} testID={`revoke-${link.link_id}`}>
-            <Icon name="trash-outline" size={18} color={tokens.destructive} />
-          </Pressable>
+          {/* Reached through the row's actions; see above. */}
+          <IconButton accessibilityLabel={t("common.action.copyLink")} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" hitSlop={8} onPress={onCopy} testID={`copy-${link.link_id}`} icon="copy-outline" size={18} color={tokens.mutedForeground} />
+          <IconButton accessibilityLabel={t("shared-links.action.revokeShare")} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" hitSlop={8} onPress={onRevoke} testID={`revoke-${link.link_id}`} icon="trash-outline" size={18} color={tokens.destructive} />
         </View>
       ) : null}
     </Pressable>
@@ -367,6 +388,29 @@ function WithMeList({ query }: { query: ReturnType<typeof useSharedWithMe> }) {
   const { tokens } = useColorTheme();
   const t = useT();
   const page = query.data;
+  // Report / Block sender (Guideline 1.2). The server drops a blocked
+  // sender's links, so a refetch is all the list needs afterwards.
+  const [menuFor, setMenuFor] = useState<SharedWithMe | null>(null);
+  const block = useBlockPerson();
+  const menuActions = (link: SharedWithMe): SheetAction[] => [
+    {
+      label: t("moderation.action.report"),
+      icon: "flag",
+      onPress: () => openReport({
+        type: "share", id: link.link_id, reportedUserId: link.sender_id, name: link.display_name,
+      }),
+    },
+    ...(link.sender_id ? [{
+      label: t("moderation.action.blockSender"),
+      icon: "ban-outline" as const,
+      destructive: true,
+      onPress: () => block.ask({
+        target: { user_id: link.sender_id as string },
+        name: link.sender_name,
+        onBlocked: () => void query.refetch(),
+      }),
+    }] : []),
+  ];
 
   if (query.isLoading) {
     return <View className="flex-1 items-center justify-center"><ActivityIndicator /></View>;
@@ -390,12 +434,13 @@ function WithMeList({ query }: { query: ReturnType<typeof useSharedWithMe> }) {
   }
 
   return (
+    <>
     <FlatList
       data={page?.links ?? []}
       keyExtractor={(l) => l.link_id}
       refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={tokens.mutedForeground} />}
       contentContainerStyle={{ paddingBottom: 32, paddingTop: 8 }}
-      renderItem={({ item }) => <WithMeRow link={item} />}
+      renderItem={({ item }) => <WithMeRow link={item} onMore={() => setMenuFor(item)} />}
       ListEmptyComponent={
         <View className="items-center px-10 pt-16">
           <Icon name="people-outline" size={30} color={tokens.mutedForeground} />
@@ -408,10 +453,13 @@ function WithMeList({ query }: { query: ReturnType<typeof useSharedWithMe> }) {
         </View>
       }
     />
+    <ActionSheet visible={!!menuFor} onClose={() => setMenuFor(null)} actions={menuFor ? menuActions(menuFor) : []} />
+    {block.dialog}
+    </>
   );
 }
 
-function WithMeRow({ link }: { link: SharedWithMe }) {
+function WithMeRow({ link, onMore }: { link: SharedWithMe; onMore: () => void }) {
   const { tokens } = useColorTheme();
   const t = useT();
   const live = link.status === "active" || link.status === "expiring";
@@ -433,6 +481,7 @@ function WithMeRow({ link }: { link: SharedWithMe }) {
       })}
       disabled={!live}
       onPress={() => void Linking.openURL(link.url)}
+      onLongPress={onMore}
       className="flex-row items-center gap-3 border-b border-border px-5 py-3"
     >
       <View
@@ -475,6 +524,18 @@ function WithMeRow({ link }: { link: SharedWithMe }) {
           : link.status === "expired" ? t("common.status.expired")
           : link.verified_at ? t("shared-links.status.opened") : t("shared-links.status.new")}
       </Text>
+
+      {/* Report / Block sender. Its own control, so a revoked or expired row
+          (disabled above) still reaches it. */}
+      <Pressable
+        testID={`with-me-more-${link.link_id}`}
+        accessibilityRole="button"
+        accessibilityLabel={t("files.action.moreActions")}
+        hitSlop={8}
+        onPress={onMore}
+      >
+        <Icon name="ellipsis-horizontal" size={18} color={tokens.mutedForeground} />
+      </Pressable>
     </Pressable>
   );
 }

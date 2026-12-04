@@ -16,6 +16,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { inputStartAlign } from "@/lib/direction";
 import { useT } from "@/lib/i18n";
 import { personasErrorCode } from "./api";
+import { IconButton } from "@/ui/IconButton";
 
 /** Longest name the engine accepts. */
 export const NAME_MAX = 60;
@@ -86,16 +87,17 @@ export function PersonaNameField({ engine, personaId, initial, onSaved, onCancel
         >
           {saving ? <ActivityIndicator size="small" /> : <Icon name="checkmark" size={22} color={tokens.primary} />}
         </Pressable>
-        <Pressable
+        <IconButton
           testID={`${testID}-cancel`}
-          accessibilityRole="button"
           accessibilityLabel={t("common.cancel")}
           disabled={saving}
           onPress={onCancel}
           className="h-11 w-11 items-center justify-center rounded-lg"
-        >
-          <Icon name="close" size={22} color={tokens.mutedForeground} />
-        </Pressable>
+          icon="close"
+          size={22}
+          color={tokens.mutedForeground}
+          hitSlop={0}
+        />
       </View>
       {error ? (
         <Text testID={`${testID}-error`} className="mt-1 text-xs text-destructive" accessibilityLiveRegion="polite">{error}</Text>

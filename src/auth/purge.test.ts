@@ -53,6 +53,7 @@ jest.mock("@/backup/statusBridge", () => ({
 }));
 jest.mock("@/backup/watermark", () => ({ clearWatermarks: jest.fn(async () => {}) }));
 jest.mock("@/incar/recents", () => ({ clearIncarHistory: jest.fn(async () => {}) }));
+jest.mock("@/map/places", () => ({ clearPlacesCache: jest.fn(async () => {}) }));
 jest.mock("@/onboarding/onboardingState", () => ({ clearOnboarding: jest.fn(async () => {}) }));
 jest.mock("@/filesProvider/link", () => ({ unlinkFilesProvider: jest.fn(async () => {}) }));
 jest.mock("@/player/controller", () => ({ stopAndClear: jest.fn(async () => {}) }));
@@ -79,6 +80,7 @@ import { clearWidgetLastStats } from "@/backup/statusBridge";
 import * as statusBridge from "@/backup/statusBridge";
 import { clearWatermarks } from "@/backup/watermark";
 import { clearIncarHistory } from "@/incar/recents";
+import { clearPlacesCache } from "@/map/places";
 import { useUploadStore } from "@/upload/store";
 import { usePacing } from "@/upload/pacing";
 import { useUploadBlock } from "@/upload/uploadBlock";
@@ -147,6 +149,7 @@ describe("purgeAccountData", () => {
     // db (src/incar/recents.ts) - without this the next account signing in on
     // the same device sees the previous account's listening history.
     expect(clearIncarHistory).toHaveBeenCalled();
+    expect(clearPlacesCache).toHaveBeenCalled();
     // Personas: no read loop, reader WebView or photo listing of the previous
     // account survives, and the next one starts on Wi-Fi and charging only.
     expect(teardownPersonas).toHaveBeenCalled();

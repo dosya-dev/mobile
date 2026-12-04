@@ -24,6 +24,12 @@ public class DosyaFilesProviderModule: Module {
       return false
     }
 
+    // The linked session itself works on every iOS version: the iMessage app
+    // and the Share Extension (iOS 15.1+) read it even where Files cannot.
+    Function("canHoldSession") { () -> Bool in
+      true
+    }
+
     // Returns the stored session's owner (never its tokens) so JS can tell a
     // missing session from one that belongs to a different account.
     Function("storedUserId") { () -> String? in

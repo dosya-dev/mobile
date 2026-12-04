@@ -356,7 +356,7 @@ function RemoveConfirm({ visible, name, busy, onCancel, onConfirm }: {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <View className="flex-1 items-center justify-center bg-black/40 px-8">
-        <View className="w-full rounded-xl bg-card p-5" testID="persona-remove-dialog" accessibilityViewIsModal>
+        <View className="w-full rounded-xl bg-card p-5" testID="persona-remove-dialog" accessibilityViewIsModal onAccessibilityEscape={onCancel}>
           <Text className="text-lg text-foreground" style={{ fontFamily: fonts.medium }} accessibilityRole="header">{t("common.heading.areYouSure")}</Text>
           <Text className="mt-2 text-sm text-muted-foreground" testID="persona-remove-statement">
             {name

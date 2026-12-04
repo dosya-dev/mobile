@@ -1,10 +1,10 @@
 import { translateExternal } from "@/lib/external-text";
 import { useCallback, useState } from "react";
-import { FlatList, Pressable, View } from "react-native";
+import { FlatList, View } from "react-native";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { File } from "expo-file-system";
 import { Text } from "@/ui/Text";
-import { Icon } from "@/ui/Icon";
+import { ErrorText } from "@/ui/ErrorText";
 import { ActionSheet, type SheetAction } from "@/ui/ActionSheet";
 import { PromptDialog } from "@/ui/PromptDialog";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
@@ -20,6 +20,7 @@ import { VaultEntryRow } from "@/vault/ui/VaultEntryRow";
 import { TransferBar } from "@/vault/ui/TransferBar";
 import { mimeFromName, extOf } from "@/vault/ui/mime";
 import { useT } from "@/lib/i18n";
+import { IconButton } from "@/ui/IconButton";
 
 /** One folder inside one Space. The root arrives as folderId="root". */
 export default function VaultSpaceFolderScreen() {
@@ -168,16 +169,17 @@ export default function VaultSpaceFolderScreen() {
           headerShown: true,
           title,
           headerRight: () => (
-            <Pressable
+            <IconButton
               testID="vault-add"
-              accessibilityRole="button"
               accessibilityLabel={t("vault.action.addToThisSpace")}
               onPress={() => setAdding(true)}
               android_ripple={{ borderless: true, radius: 20 }}
               className="h-10 w-10 items-center justify-center"
-            >
-              <Icon name="add" size={24} color={tokens.foreground} />
-            </Pressable>
+              icon="add"
+              size={24}
+              color={tokens.foreground}
+              hitSlop={2}
+            />
           ),
         }}
       />
@@ -188,7 +190,7 @@ export default function VaultSpaceFolderScreen() {
         onDismiss={dismiss}
       />
 
-      {error ? <Text className="px-5 py-3 text-sm text-destructive">{error}</Text> : null}
+      {error ? <ErrorText className="px-5 py-3 text-sm text-destructive">{error}</ErrorText> : null}
 
       <FlatList
         data={entries}

@@ -11,7 +11,6 @@ import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import { Text } from "@/ui/Text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { Icon } from "@/ui/Icon";
 import { TextField } from "@/ui/TextField";
 import { ActionSheet, type SheetAction } from "@/ui/ActionSheet";
 import { useColorTheme } from "@/theme/useColorTheme";
@@ -30,6 +29,7 @@ import { useContentSearch, type ContentState } from "@/ai-search/useContentSearc
 import { personaHref, type PersonaCard } from "@/personas/api";
 import { FaceAvatar } from "@/personas/FaceAvatar";
 import { usePersonasEntry } from "@/personas/hooks";
+import { IconButton } from "@/ui/IconButton";
 
 const TABS: { key: SearchTab; label: MessageKey }[] = [
   { key: "all", label: "common.label.all" },
@@ -111,12 +111,13 @@ function NameSearch({ wsId, initialQuery }: { wsId: string | null; initialQuery:
       ) : null}
 
       <View className="flex-row items-center justify-between px-5 py-2">
-        <View className="flex-row gap-2">
+        <View className="flex-row gap-2" accessibilityRole="tablist">
           {TABS.map((tb) => (
             <Pressable
               key={tb.key}
               testID={`search-tab-${tb.key}`}
-              accessibilityRole="button"
+              accessibilityRole="tab"
+              accessibilityState={{ selected: tab === tb.key }}
               onPress={() => setTab(tb.key)}
               className={"rounded-full px-3 py-1 " + (tab === tb.key ? "bg-primary" : "bg-secondary")}
             >
@@ -126,16 +127,16 @@ function NameSearch({ wsId, initialQuery }: { wsId: string | null; initialQuery:
             </Pressable>
           ))}
         </View>
-        <Pressable
+        <IconButton
           testID="search-sort"
-          accessibilityRole="button"
           accessibilityLabel={t("search.action.sortResults")}
           hitSlop={8}
           onPress={() => setSortOpen(true)}
           className="flex-row items-center gap-1"
-        >
-          <Icon name="swap-vertical" size={18} color={tokens.foreground} />
-        </Pressable>
+          icon="swap-vertical"
+          size={18}
+          color={tokens.foreground}
+        />
       </View>
 
       {search.isFetching ? (

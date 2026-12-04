@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { Text } from "@/ui/Text";
+import { ErrorBanner } from "@/ui/ErrorText";
 import { useRouter } from "expo-router";
 import { useAuthStore } from "@/auth/authStore";
 import { getLastMethod, type LastMethod } from "@/auth/lastMethod";
@@ -49,22 +50,18 @@ export default function LoginScreen() {
     <AuthCard>
       <BrandHeader title={t("common.heading.welcomeBack")} subtitle={t("sign-in.label.enterYourCredentialsToAccessYourAccount")} />
 
-      {error ? (
-        <View className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5">
-          <Text className="text-sm text-destructive" style={{ fontFamily: fonts.regular }}>{error}</Text>
-        </View>
-      ) : null}
+      <ErrorBanner message={error} />
 
       <AuthProviders lastMethod={lastMethod} />
       <PasskeySignIn lastMethod={lastMethod} />
 
       <OrDivider />
 
-      <TextField label={t("common.label.email")} testID="email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" placeholder={t("common.placeholder.nameExampleCom")} />
-      <TextField label={t("common.label.password")} testID="password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" placeholder="••••••••" />
+      <TextField label={t("common.label.email")} testID="email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" textContentType="emailAddress" autoComplete="email" placeholder={t("common.placeholder.nameExampleCom")} />
+      <TextField label={t("common.label.password")} testID="password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" textContentType="password" autoComplete="current-password" placeholder="••••••••" />
 
       <View className="-mt-2 mb-4 flex-row justify-end">
-        <Pressable testID="go-forgot-password" onPress={() => router.push("/(auth)/forgot-password")} hitSlop={8}>
+        <Pressable testID="go-forgot-password" accessibilityRole="link" onPress={() => router.push("/(auth)/forgot-password")} hitSlop={8}>
           <Text className="text-xs text-muted-foreground underline" style={{ fontFamily: fonts.regular }}>
             {t("sign-in.description.forgotPassword")}
           </Text>
@@ -78,10 +75,10 @@ export default function LoginScreen() {
           t("common.description.byContinuingYouAgreeToOurLink1AndLink2"),
           {
             link1: (
-              <Text testID="terms-link" className="text-xs text-primary underline" style={{ fontFamily: fonts.regular }} onPress={() => router.push("/terms")}>{t("legal.heading.termsOfService")}</Text>
+              <Text testID="terms-link" accessibilityRole="link" className="text-xs text-primary underline" style={{ fontFamily: fonts.regular }} onPress={() => router.push("/terms")}>{t("legal.heading.termsOfService")}</Text>
             ),
             link2: (
-              <Text testID="privacy-link" className="text-xs text-primary underline" style={{ fontFamily: fonts.regular }} onPress={() => router.push("/privacy")}>{t("legal.heading.privacyPolicy")}</Text>
+              <Text testID="privacy-link" accessibilityRole="link" className="text-xs text-primary underline" style={{ fontFamily: fonts.regular }} onPress={() => router.push("/privacy")}>{t("legal.heading.privacyPolicy")}</Text>
             ),
           },
         )}
@@ -89,7 +86,7 @@ export default function LoginScreen() {
 
       <View className="mt-6 flex-row justify-center">
         <Text className="text-sm text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t("sign-in.description.donTHaveAnAccount")} </Text>
-        <Pressable testID="go-signup" onPress={() => router.push("/(auth)/signup")}>
+        <Pressable testID="go-signup" accessibilityRole="link" onPress={() => router.push("/(auth)/signup")}>
           <Text className="text-sm text-foreground underline" style={{ fontFamily: fonts.medium }}>{t("sign-in.action.signUp")}</Text>
         </Pressable>
       </View>

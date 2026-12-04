@@ -59,6 +59,8 @@ export function VideoPoster({ file, fallback }: { file: FileItem; fallback?: Rea
       {fallback ?? null}
       <ExpoImage
         testID={`video-poster-${file.id}`}
+        // Smart Invert must leave photos (and coloured icons) as they are.
+        accessibilityIgnoresInvertColors
         source={source}
         style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
         contentFit="cover"

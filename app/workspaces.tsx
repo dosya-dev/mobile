@@ -29,7 +29,7 @@ export default function WorkspacesScreen() {
             <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>
               {t("workspaces.error.couldnTLoadWorkspaces")}
             </Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>
               {t("common.retry")}
             </Text>
           </View>

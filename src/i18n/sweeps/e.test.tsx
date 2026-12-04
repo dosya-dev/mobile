@@ -365,7 +365,7 @@ describe("the viewer chrome, actions, details and sheet", () => {
     const labels = detailRows(file(), { regionLabel: "x", formatWhen: () => "d" }).map((r) => r.label);
     expect(labels).toEqual([
       "files.label.kind", "common.label.size", "files.label.added", "common.label.modified", "files.label.addedBy",
-      "files.label.storedIn", "files.label.versionTitleCase", "files.label.links", "files.label.extension",
+      "common.label.location", "files.label.versionTitleCase", "files.label.links", "files.label.extension",
     ].map((k) => moduleT(k as never)));
     expect(actionAvailability(file(), null).save).toBe(true);
   });

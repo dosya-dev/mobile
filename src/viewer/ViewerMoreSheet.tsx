@@ -17,7 +17,7 @@ import { useAfterDismiss } from "@/ui/afterDismiss";
 import { FileThumb } from "@/files/FileThumb";
 import { formatBytes, kindLabel } from "@/files/format";
 import type { FileItem } from "@/files/types";
-import { rtlLine } from "@/lib/i18n";
+import { rtlLine, useT } from "@/lib/i18n";
 
 // Same curve and timings as the viewer's own sheet, so the two read as one family.
 const DRAWER = Easing.bezier(0.32, 0.72, 0, 1);
@@ -51,6 +51,7 @@ export function ViewerMoreSheet(props: {
   actions: MoreAction[];
   onClose: () => void;
 }) {
+  const t = useT();
   const { tokens } = useColorTheme();
   const sheetPad = useSheetBottomPad();
   const reduceMotion = useReducedMotion();
@@ -94,14 +95,14 @@ export function ViewerMoreSheet(props: {
     >
       <View className="flex-1 justify-end">
         <Animated.View className="absolute inset-0 bg-black/50" style={scrimStyle} pointerEvents="none" />
-        <Pressable className="absolute inset-0" onPress={props.onClose} testID="more-scrim" />
+        <Pressable className="absolute inset-0" onPress={props.onClose} testID="more-scrim" accessibilityRole="button" accessibilityLabel={t("common.close")} />
         <Animated.View
           style={sheetStyle}
           onLayout={(e) => { sheetHeight.value = e.nativeEvent.layout.height; }}
           // A closing sheet must not take a second tap meant for the viewer.
           pointerEvents={props.visible ? "auto" : "none"}
         >
-          <View className="rounded-t-[22px] bg-card px-2" style={{ paddingBottom: sheetPad }}>
+          <View className="rounded-t-[22px] bg-card px-2" style={{ paddingBottom: sheetPad }} onAccessibilityEscape={props.onClose}>
             <View className="items-center py-2.5">
               <View className="h-1 w-9 rounded-full bg-border" />
             </View>

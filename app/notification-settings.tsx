@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ActivityIndicator, ScrollView, Switch, View } from "react-native";
 import { Stack } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
+import { ErrorText } from "@/ui/ErrorText";
 import { Screen } from "@/ui/Screen";
 import { Section } from "@/ui/Section";
+import { HIDDEN_SWITCH, ToggleArea } from "@/ui/SettingsRow";
 import { toast } from "@/ui/toast";
 import { fonts } from "@/theme/fonts";
 import { t as moduleT, useT } from "@/lib/i18n";
@@ -68,28 +70,36 @@ export default function NotificationSettingsScreen() {
           <View testID="notif-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError || !data ? (
           <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("notification-settings.error.couldnTLoadNotificationSettings")}</Text>
-            <Text className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("notification-settings.error.couldnTLoadNotificationSettings")}</ErrorText>
+            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
           </View>
         ) : (
           <ScrollView showsVerticalScrollIndicator={false}>
             <Section title={t("notification-settings.heading.delivery")}>
-              {CHANNELS.map((c, i) => (
-                <View
-                  key={c.key}
-                  className={"flex-row items-center gap-3 px-4 py-3" + (i < CHANNELS.length - 1 ? " border-b border-border" : "")}
-                >
-                  <View className="flex-1">
-                    <Text className="text-base text-foreground" style={{ fontFamily: fonts.regular }}>{t(c.labelKey)}</Text>
-                    <Text className="mt-0.5 text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t(c.descKey)}</Text>
-                  </View>
-                  <Switch
-                    testID={`channel-${c.key}`}
-                    value={pending[`ch:${c.key}`] ?? data.channels[c.key] ?? true}
+              {CHANNELS.map((c, i) => {
+                const chOn = pending[`ch:${c.key}`] ?? data.channels[c.key] ?? true;
+                return (
+                  <ToggleArea
+                    key={c.key}
+                    label={t(c.labelKey)}
+                    hint={t(c.descKey)}
+                    value={chOn}
                     onValueChange={(v) => onChannel(c.key, v)}
-                  />
-                </View>
-              ))}
+                    className={"flex-row items-center gap-3 px-4 py-3" + (i < CHANNELS.length - 1 ? " border-b border-border" : "")}
+                  >
+                    <View className="flex-1">
+                      <Text className="text-base text-foreground" style={{ fontFamily: fonts.regular }}>{t(c.labelKey)}</Text>
+                      <Text className="mt-0.5 text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t(c.descKey)}</Text>
+                    </View>
+                    <Switch
+                      testID={`channel-${c.key}`}
+                      value={chOn}
+                      onValueChange={(v) => onChannel(c.key, v)}
+                      {...HIDDEN_SWITCH}
+                    />
+                  </ToggleArea>
+                );
+              })}
             </Section>
 
             {/* Delivery is gated on In-app server-side: with it off, nothing is created
@@ -107,11 +117,19 @@ export default function NotificationSettingsScreen() {
             <Section title={t("notification-settings.heading.whatYouHearAbout")}>
               {data.groups.map((g, i) => {
                 const on = pending[g.key] ?? g.enabled;
+                const groupRowClass = "flex-row items-center gap-3 px-4 py-3"
+                  + (g.options.length > 0 || i < data.groups.length - 1 ? " border-b border-border" : "");
+                const groupHint = [g.description, g.note].filter(Boolean).join(" ");
+                const onGroup = (v: boolean) => toggle(g.key, v, () => setNotificationPreference(g.key, v));
                 return (
                   <View key={g.key} testID={`notif-group-${g.key}`}>
-                    <View
-                      className={"flex-row items-center gap-3 px-4 py-3"
-                        + (g.options.length > 0 || i < data.groups.length - 1 ? " border-b border-border" : "")}
+                    <GroupRow
+                      toggleable={g.alwaysOn !== "all"}
+                      label={g.label}
+                      hint={groupHint}
+                      value={on}
+                      onValueChange={onGroup}
+                      className={groupRowClass}
                     >
                       <View className="flex-1">
                         <Text className="text-sm text-foreground" style={{ fontFamily: fonts.regular }}>{g.label}</Text>
@@ -128,13 +146,19 @@ export default function NotificationSettingsScreen() {
                         <Switch
                           testID={`pref-${g.key}`}
                           value={on}
-                          onValueChange={(v) => toggle(g.key, v, () => setNotificationPreference(g.key, v))}
+                          onValueChange={onGroup}
+                          {...HIDDEN_SWITCH}
                         />
                       )}
-                    </View>
+                    </GroupRow>
                     {g.options.map((o, j) => (
-                      <View
+                      <ToggleArea
                         key={o.key}
+                        label={o.label}
+                        hint={o.description}
+                        value={pending[o.key] ?? o.enabled}
+                        disabled={!on}
+                        onValueChange={(v) => toggle(o.key, v, () => setNotificationPreference(o.key, v))}
                         className={"flex-row items-center gap-3 py-3 ps-8 pe-4"
                           + (j < g.options.length - 1 || i < data.groups.length - 1 ? " border-b border-border" : "")}
                       >
@@ -149,8 +173,9 @@ export default function NotificationSettingsScreen() {
                           disabled={!on}
                           value={pending[o.key] ?? o.enabled}
                           onValueChange={(v) => toggle(o.key, v, () => setNotificationPreference(o.key, v))}
+                          {...HIDDEN_SWITCH}
                         />
-                      </View>
+                      </ToggleArea>
                     ))}
                   </View>
                 );
@@ -160,5 +185,23 @@ export default function NotificationSettingsScreen() {
         )}
       </Screen>
     </>
+  );
+}
+
+/** A group's row: one switch for assistive tech, or a plain row when the server keeps it always on. */
+function GroupRow(props: {
+  toggleable: boolean;
+  label: string;
+  hint?: string;
+  value: boolean;
+  onValueChange: (v: boolean) => void;
+  className: string;
+  children: ReactNode;
+}) {
+  if (!props.toggleable) return <View className={props.className}>{props.children}</View>;
+  return (
+    <ToggleArea label={props.label} hint={props.hint} value={props.value} onValueChange={props.onValueChange} className={props.className}>
+      {props.children}
+    </ToggleArea>
   );
 }

@@ -210,6 +210,8 @@ export interface SharedWithMe {
   /** When YOU first proved this address; null if you have never opened it. */
   verified_at: number | null;
   sender_name: string | null;
+  /** Who sent it, for Block sender. Absent from an older API. */
+  sender_id?: string | null;
 }
 
 export interface SharedWithMePage {

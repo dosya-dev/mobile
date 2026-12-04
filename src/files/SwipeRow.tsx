@@ -25,6 +25,11 @@ const SPRING = { damping: 22, stiffness: 240, mass: 0.7 };
  *
  * Its own pan rather than gesture-handler's Swipeable: the commit-on-release
  * rule and a testable gesture id are easier to own than to retrofit.
+ *
+ * A swipe is not something a screen reader can perform, and the child row is
+ * the element VoiceOver and TalkBack focus, so the same Select and Delete are
+ * offered there as custom actions (FileRow / FolderRow `onSelect` and
+ * `onDelete`, wired by FileBrowser).
  */
 /** A row nobody has touched: a plain style, in place, not an animated one. */
 const AT_REST = { transform: [{ translateX: 0 }] }; // rtl-ok: mirrored (zero, the same either way)
@@ -177,7 +182,7 @@ export function SwipeRow({ id, children, onSelect, onDelete, enabled = true, wid
             on a Galaxy A06 (profiled 11-29). */}
         <Animated.View className="bg-background" style={armed || revealed ? rowStyle : AT_REST}>
           {/* A tap on the row while a button is parked only closes it. */}
-          {revealed ? <Pressable className="absolute inset-0 z-10" onPress={close} testID={`swipe-close-${id}`} /> : null}
+          {revealed ? <Pressable className="absolute inset-0 z-10" onPress={close} accessibilityRole="button" accessibilityLabel={t("common.close")} testID={`swipe-close-${id}`} /> : null}
           {children}
         </Animated.View>
       </GestureDetector>

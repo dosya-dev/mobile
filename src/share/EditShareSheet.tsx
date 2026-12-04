@@ -182,6 +182,8 @@ export function EditShareSheet({ visible, link, recipientEmails, onClose }: {
           placeholder={link.is_password_protected ? t("shared-links.placeholder.newPasswordOptional") : t("common.placeholder.password")}
           secureTextEntry
           autoCapitalize="none"
+          textContentType="none"
+          autoComplete="off"
           testID="password-field"
         />
       ) : null}
