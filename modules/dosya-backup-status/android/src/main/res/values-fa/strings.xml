@@ -4,7 +4,7 @@
   <string name="widget_name">پشتیبان dosya</string>
   <string name="widget_description">وضعیت پشتیبان و فضای ذخیره‌سازی فضای کاری شما در dosya.</string>
   <string name="widget_empty">برای دیدن پشتیبان، dosya را باز کنید</string>
-  <string name="widget_backing_up">پشتیبان‌گیری</string>
+  <string name="widget_backing_up">در حال پشتیبان‌گیری</string>
   <string name="widget_protected">محافظت‌شده</string>
   <string name="widget_free">آزاد</string>
   <string name="widget_used">مصرفی</string>

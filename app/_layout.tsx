@@ -392,7 +392,7 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
                 headerShown: false,
                 headerBackButtonDisplayMode: "minimal",
                 headerStyle: { backgroundColor: tokens.card },
-                headerTintColor: tokens.primary,
+                headerTintColor: tokens.primaryText,
                 headerTitleStyle: { color: tokens.foreground, fontFamily: fonts.medium },
                 headerShadowVisible: false,
                 // Screens that keep the bottom bar (RootTabBar, drawn over this
@@ -461,7 +461,7 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
           headerShown: false,
           headerBackButtonDisplayMode: "minimal",
           headerStyle: { backgroundColor: tokens.card },
-          headerTintColor: tokens.primary,
+          headerTintColor: tokens.primaryText,
           headerTitleStyle: { color: tokens.foreground, fontFamily: fonts.medium },
           headerShadowVisible: false,
           contentStyle: { backgroundColor: tokens.background },

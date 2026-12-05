@@ -53,7 +53,7 @@ export function TocSheet(props: {
                 className="flex-row items-center gap-1"
               >
                 <Icon name="chevron-back" size={18} color={tokens.primary} />
-                <Text style={{ color: tokens.primary }} className="text-[15px]">{t("navigation.accessibility.menu")}</Text>
+                <Text style={{ color: tokens.primaryText }} className="text-[15px]">{t("navigation.accessibility.menu")}</Text>
               </Pressable>
             </View>
           ) : null}

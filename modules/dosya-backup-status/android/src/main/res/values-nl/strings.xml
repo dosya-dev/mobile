@@ -4,7 +4,7 @@
   <string name="widget_name">dosya-back-up</string>
   <string name="widget_description">Back-upstatus en opslag van je dosya-werkruimte.</string>
   <string name="widget_empty">Open dosya om je back-up te bekijken</string>
-  <string name="widget_backing_up">Back-up maken</string>
+  <string name="widget_backing_up">Back-up wordt gemaakt</string>
   <string name="widget_protected">Beschermd</string>
   <string name="widget_free">Vrij</string>
   <string name="widget_used">Gebruikt</string>

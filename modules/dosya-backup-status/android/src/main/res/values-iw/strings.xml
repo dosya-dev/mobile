@@ -9,7 +9,7 @@
   <string name="widget_free">פנוי</string>
   <string name="widget_used">בשימוש</string>
   <string name="widget_progress">התקדמות</string>
-  <string name="widget_speed_now">מהירות כרגע</string>
+  <string name="widget_speed_now">מהירות נוכחית</string>
   <string name="widget_last_backup">גיבוי אחרון</string>
   <string name="widget_last_speed">מהירות אחרונה</string>
   <string name="widget_ring_used">בשימוש</string>

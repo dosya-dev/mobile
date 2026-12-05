@@ -106,3 +106,26 @@ describe("hint and error", () => {
     expect(screen.queryByTestId("f-error")).toBeNull();
   });
 });
+
+describe("TextField focus edge", () => {
+  // The resting edge is input-border (3:1); focus has to be a visible change, so
+  // the edge turns primary and doubles to 2px, taking the extra pixel out of the
+  // padding so the text does not move.
+  const style = () =>
+    StyleSheet.flatten(screen.getByTestId("f").props.style) as {
+      borderWidth?: number;
+      borderColor?: string;
+      paddingVertical?: number;
+    };
+
+  it("draws a 2px primary edge while focused and drops it on blur", () => {
+    render(<TextField testID="f" value="" onChangeText={() => {}} />);
+    expect(style().borderWidth).toBeUndefined();
+    fireEvent(screen.getByTestId("f"), "focus");
+    expect(style().borderWidth).toBe(2);
+    expect(style().borderColor).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(style().paddingVertical).toBe(11);
+    fireEvent(screen.getByTestId("f"), "blur");
+    expect(style().borderWidth).toBeUndefined();
+  });
+});

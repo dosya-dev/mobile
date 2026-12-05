@@ -61,7 +61,7 @@ export function TierPicker(props: {
             className="flex-row overflow-hidden rounded-full bg-muted"
             style={{ position: "absolute", left: SLOT / 2, right: SLOT / 2, height: 4 }}
           >
-            <View className="rounded-full bg-brand" style={{ width: `${fillPct}%` }} />
+            <View className="rounded-full bg-brand-text" style={{ width: `${fillPct}%` }} />
           </View>
           <View className="flex-row justify-between">
             {tiers.map((tier, i) => {
@@ -80,7 +80,7 @@ export function TierPicker(props: {
                   style={{ width: SLOT, height: 36, alignItems: "center", justifyContent: "center" }}
                 >
                   <View
-                    className={on ? "border-4 border-card bg-brand" : i < index ? "bg-brand" : "bg-border"}
+                    className={on ? "border-4 border-card bg-brand-text" : i < index ? "bg-brand-text" : "bg-border"}
                     style={on ? { width: 22, height: 22, borderRadius: 11 } : { width: 8, height: 8, borderRadius: 4 }}
                   />
                 </Pressable>

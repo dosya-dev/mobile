@@ -25,6 +25,7 @@ import { dirname, resolve } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const CSS = resolve(here, "../../web/src/index.css");
 const THEMES_TS = resolve(here, "../../web/src/lib/themes.ts");
+const EN_MESSAGES = resolve(here, "../../web/src/i18n/messages/en.json");
 const OUT = resolve(here, "../src/theme/tokens.ts");
 const GLOBAL_CSS = resolve(here, "../global.css");
 
@@ -45,6 +46,9 @@ const TOKENS = [
   ["cardForeground", "card-foreground", "card-fg"],
   ["primary", "primary", "primary"],
   ["primaryForeground", "primary-foreground", "primary-fg"],
+  // Primary drawn as text or a thin icon. Only Amber light declares it (its gold
+  // fill is too light to read as text); everywhere else it falls back to primary.
+  ["primaryText", "primary-text", "primary-text"],
   ["secondary", "secondary", "secondary"],
   ["secondaryForeground", "secondary-foreground", "secondary-fg"],
   ["muted", "muted", "muted"],
@@ -60,6 +64,9 @@ const TOKENS = [
   ["warningForeground", "warning-foreground", "warning-fg"],
   ["border", "border", "border"],
   ["input", "input", "input"],
+  // A field's edge: 3:1 against the card it sits on (WCAG 1.4.11). `border` is the
+  // quiet divider hairline and stays that way.
+  ["inputBorder", "input-border", "input-border"],
   ["ring", "ring", "ring"],
   // The brand green. It is NOT `primary`: under the shared system a primary button is
   // graphite, and green is reserved for the one conversion action and for confirmation
@@ -70,6 +77,9 @@ const TOKENS = [
   ["brandForeground", "brand-foreground", "brand-fg"],
   ["brandText", "brand-text", "brand-text"],
 ];
+
+/** Optional tokens: when a theme does not declare the key, it takes the value's. */
+const FALLBACK = { "primary-text": "primary" };
 
 /**
  * selector -> { cssVar: value }. Flat blocks only, which is all this file has.
@@ -113,11 +123,15 @@ const root = blocks.get(":root") ?? {};
 const darkBlock = blocks.get(".dark") ?? {};
 
 // Theme ids + labels come from web's registry so the two lists can't disagree.
+// The registry names each theme by a catalog key (`theme('neo-brutal',
+// 'common.label.neoBrutalism', ...)`), so the label is that key's English text.
 const themesSrc = readFileSync(THEMES_TS, "utf8");
-const metas = [...themesSrc.matchAll(/id:\s*'([^']+)'\s*,\s*label:\s*'([^']+)'/g)].map((m) => ({
-  id: m[1],
-  label: m[2],
-}));
+const enMessages = JSON.parse(readFileSync(EN_MESSAGES, "utf8"));
+const metas = [...themesSrc.matchAll(/theme\(\s*'([^']+)'\s*,\s*'([^']+)'/g)].map((m) => {
+  const label = enMessages[m[2]];
+  if (!label) throw new Error(`no English text for ${m[2]} in ${EN_MESSAGES}`);
+  return { id: m[1], label };
+});
 if (metas.length === 0) throw new Error("no themes parsed from " + THEMES_TS);
 
 function resolveTheme(id) {
@@ -135,7 +149,7 @@ for (const { id } of metas) {
   const pick = (vars, fmt) =>
     Object.fromEntries(
       TOKENS.map(([name, cssVar]) => {
-        const raw = vars[cssVar];
+        const raw = vars[cssVar] ?? vars[FALLBACK[cssVar]];
         if (!raw) throw new Error(`theme "${id}" is missing --${cssVar} even after cascade`);
         return [name, fmt(raw)];
       }),
@@ -144,10 +158,10 @@ for (const { id } of metas) {
     light: pick(r.light, hex),
     dark: pick(r.dark, hex),
     lightVars: Object.fromEntries(
-      TOKENS.map(([, cssVar, gVar]) => [`--${gVar}`, triple(r.light[cssVar])]),
+      TOKENS.map(([, cssVar, gVar]) => [`--${gVar}`, triple(r.light[cssVar] ?? r.light[FALLBACK[cssVar]])]),
     ),
     darkVars: Object.fromEntries(
-      TOKENS.map(([, cssVar, gVar]) => [`--${gVar}`, triple(r.dark[cssVar])]),
+      TOKENS.map(([, cssVar, gVar]) => [`--${gVar}`, triple(r.dark[cssVar] ?? r.dark[FALLBACK[cssVar]])]),
     ),
   };
 }

@@ -43,7 +43,7 @@ export function SupportAvatar({ persona, size = 28 }: { persona: Pick<Persona, "
 /** Green presence dot: support always reads as available. */
 export function OnlineDot() {
   const { tokens } = useColorTheme();
-  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tokens.brand }} />;
+  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tokens.brandText }} />;
 }
 
 export function Bubble({ message: m, status }: { message: ThreadMessage; status: string | null }) {

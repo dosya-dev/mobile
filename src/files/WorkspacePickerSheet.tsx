@@ -125,7 +125,7 @@ export function WorkspacePickerSheet({ visible, onClose }: { visible: boolean; o
                       ) : null}
                     </View>
                     {item.id === backupWorkspaceId ? (
-                      <Text testID={`ws-backing-${item.id}`} className="text-xs font-medium" style={{ color: tokens.primary }}>
+                      <Text testID={`ws-backing-${item.id}`} className="text-xs font-medium" style={{ color: tokens.primaryText }}>
                         {t("common.status.backingUpInFiles")}
                       </Text>
                     ) : item.storage && item.storage.total > 0 ? (

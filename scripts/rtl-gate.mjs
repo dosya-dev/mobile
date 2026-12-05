@@ -294,7 +294,7 @@ export function scanSource(text, file = '') {
   lines.forEach((l, i) => {
     const at = l.indexOf('rtl-ok:');
     if (at < 0) return;
-    const reason = l.slice(at + 'rtl-ok:'.length).split('*/')[0].replace(/-->.*$/, '').replace(/\}\s*$/, '');
+    const reason = l.slice(at + 'rtl-ok:'.length).split('*/')[0].replace(/--!?>.*$/, '').replace(/\}\s*$/, '');
     const err = reason.trim() ? reasonError(reason) : 'rtl-ok needs a reason';
     if (err) badMarks.push({ line: i + 1, token: 'rtl-ok:', kind: 'style', reason: err, start: starts[i] + at, end: starts[i] + at + 7 });
     else validMark[i + 1] = true;

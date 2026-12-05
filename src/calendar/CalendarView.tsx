@@ -79,7 +79,11 @@ function rsvpLabel(s: IcalPartStat | null, tr: Tr): string | null {
     default: return null;
   }
 }
-const RSVP_DOT: Record<string, string> = { accepted: "bg-green-500", tentative: "bg-amber-500", declined: "bg-red-500", "needs-action": "bg-muted-foreground" };
+// Theme tokens, not palette steps: each clears 3:1 beside the card in every theme
+// (theme/tokens.test.ts). The dot is decorative; the RSVP word sits beside it.
+export const RSVP_DOT: Partial<Record<IcalPartStat, "brandText" | "warning" | "destructive" | "mutedForeground">> = {
+  accepted: "brandText", tentative: "warning", declined: "destructive", "needs-action": "mutedForeground",
+};
 
 /** The organizer is usually on the guest list too; list them once. */
 const sameAs = (p: IcalPerson, o: IcalPerson | null) =>
@@ -522,11 +526,13 @@ function Row({ icon, children }: { icon: IconName; children: ReactNode }) {
 }
 
 function Person({ name, sub, status }: { name: string; sub: string | null; status: IcalPartStat | null }) {
+  const { tokens } = useColorTheme();
+  const dot = status ? RSVP_DOT[status] : undefined;
   return (
     <View className="flex-row items-center gap-2 py-1">
       <View className="h-7 w-7 items-center justify-center rounded-full bg-muted">
         <Text className="text-[10px] font-bold text-foreground">{initialsOf(name)}</Text>
-        {status && RSVP_DOT[status] ? <View className={`absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full border-2 border-card ${RSVP_DOT[status]}`} /> : null}
+        {dot ? <View testID={`rsvp-dot-${status}`} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full border-2 border-card" style={{ backgroundColor: tokens[dot] }} /> : null}
       </View>
       <Text className="flex-1 text-[13px] text-foreground" numberOfLines={1}>{name}</Text>
       {sub ? <Text className="text-[11px] text-muted-foreground">{sub}</Text> : null}
@@ -602,7 +608,7 @@ function DetailRows({ o }: { o: IcalOccurrence }) {
       {link && link !== call ? (
         <Row icon="link-outline">
           <Pressable onPress={() => openLink(link)} accessibilityRole="link">
-            <Text className="text-[13px] underline" style={{ color: tokens.primary }} numberOfLines={2}>{link}</Text>
+            <Text className="text-[13px] underline" style={{ color: tokens.primaryText }} numberOfLines={2}>{link}</Text>
           </Pressable>
         </Row>
       ) : null}

@@ -12,6 +12,7 @@ module.exports = {
         "card-foreground": "rgb(var(--card-fg) / <alpha-value>)",
         primary: "rgb(var(--primary) / <alpha-value>)",
         "primary-foreground": "rgb(var(--primary-fg) / <alpha-value>)",
+        "primary-text": "rgb(var(--primary-text) / <alpha-value>)",
         secondary: "rgb(var(--secondary) / <alpha-value>)",
         "secondary-foreground": "rgb(var(--secondary-fg) / <alpha-value>)",
         muted: "rgb(var(--muted) / <alpha-value>)",
@@ -26,7 +27,14 @@ module.exports = {
         "destructive-foreground": "rgb(var(--destructive-fg) / <alpha-value>)",
         border: "rgb(var(--border) / <alpha-value>)",
         input: "rgb(var(--input) / <alpha-value>)",
+        "input-border": "rgb(var(--input-border) / <alpha-value>)",
         ring: "rgb(var(--ring) / <alpha-value>)",
+      },
+      // `text-primary` is primary drawn as text, which in Amber light needs a darker
+      // bronze than the gold fill (bg-primary, border-primary) to reach 4.5:1. Pointing
+      // the text utility at its own token fixes every call site at once.
+      textColor: {
+        primary: "rgb(var(--primary-text) / <alpha-value>)",
       },
       borderRadius: { DEFAULT: "12px", lg: "12px", md: "10px", sm: "8px" },
     },

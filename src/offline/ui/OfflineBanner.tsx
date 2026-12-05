@@ -37,7 +37,7 @@ export function OfflineBanner() {
           hitSlop={8}
           onPress={() => router.push("/offline")}
         >
-          <Text className="text-xs" style={{ color: tokens.primary, fontFamily: fonts.medium }}>
+          <Text className="text-xs" style={{ color: tokens.primaryText, fontFamily: fonts.medium }}>
             {t("offline.action.seeOfflineFiles")}
           </Text>
         </Pressable>

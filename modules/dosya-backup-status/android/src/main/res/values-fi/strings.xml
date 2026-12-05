@@ -3,15 +3,15 @@
 <resources>
   <string name="widget_name">dosya-varmuuskopiointi</string>
   <string name="widget_description">dosya-työtilan varmuuskopioinnin tila ja tallennustila.</string>
-  <string name="widget_empty">Avaa dosya: varmuuskopiointi</string>
+  <string name="widget_empty">Avaa dosya ja katso varmuuskopioinnin tila</string>
   <string name="widget_backing_up">Varmuuskopioidaan</string>
   <string name="widget_protected">Suojattu</string>
   <string name="widget_free">Vapaa</string>
   <string name="widget_used">Käytetty</string>
   <string name="widget_progress">Edistyminen</string>
   <string name="widget_speed_now">Nopeus nyt</string>
-  <string name="widget_last_backup">Viime varmuuskopio</string>
-  <string name="widget_last_speed">Viime nopeus</string>
-  <string name="widget_ring_used">Käytössä</string>
+  <string name="widget_last_backup">Viimeisin varmuuskopio</string>
+  <string name="widget_last_speed">Viimeisin nopeus</string>
+  <string name="widget_ring_used">käytössä</string>
   <string name="widget_today_time">Tänään %1$s</string>
 </resources>

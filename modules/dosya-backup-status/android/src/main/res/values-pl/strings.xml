@@ -4,14 +4,14 @@
   <string name="widget_name">Kopie zapasowe dosya</string>
   <string name="widget_description">Status kopii zapasowej i miejsce na dane dla twojej przestrzeni roboczej dosya.</string>
   <string name="widget_empty">Otwórz dosya, aby zobaczyć kopię zapasową.</string>
-  <string name="widget_backing_up">Tworzę kopię zapasową</string>
+  <string name="widget_backing_up">Tworzenie kopii</string>
   <string name="widget_protected">Chronione</string>
   <string name="widget_free">Wolne</string>
-  <string name="widget_used">Użyte</string>
+  <string name="widget_used">Zajęte</string>
   <string name="widget_progress">Postęp</string>
-  <string name="widget_speed_now">Prędkość</string>
+  <string name="widget_speed_now">Obecna prędkość</string>
   <string name="widget_last_backup">Ostatnia kopia zapasowa</string>
-  <string name="widget_last_speed">Ostatnia szybkość</string>
-  <string name="widget_ring_used">użyte</string>
+  <string name="widget_last_speed">Ostatnia prędkość</string>
+  <string name="widget_ring_used">zajęte</string>
   <string name="widget_today_time">Dzisiaj %1$s</string>
 </resources>

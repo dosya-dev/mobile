@@ -7,11 +7,11 @@
   <string name="widget_backing_up">Mentés alatt</string>
   <string name="widget_protected">Védett</string>
   <string name="widget_free">Szabad</string>
-  <string name="widget_used">Haszn.</string>
+  <string name="widget_used">Foglalt</string>
   <string name="widget_progress">Folyamat</string>
-  <string name="widget_speed_now">Mostani seb.</string>
+  <string name="widget_speed_now">Jelenlegi sebesség</string>
   <string name="widget_last_backup">Utolsó mentés</string>
-  <string name="widget_last_speed">Utolsó tempó</string>
-  <string name="widget_ring_used">haszn.</string>
+  <string name="widget_last_speed">Legutóbbi sebesség</string>
+  <string name="widget_ring_used">foglalt</string>
   <string name="widget_today_time">Ma, %1$s</string>
 </resources>

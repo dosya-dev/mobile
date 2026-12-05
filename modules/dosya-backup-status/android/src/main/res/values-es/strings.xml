@@ -4,7 +4,7 @@
   <string name="widget_name">Copia de seguridad de dosya</string>
   <string name="widget_description">Estado y almacenamiento de la copia de seguridad de tu espacio de trabajo de dosya.</string>
   <string name="widget_empty">Abre dosya para ver tu copia de seguridad.</string>
-  <string name="widget_backing_up">Creando copia de seguridad</string>
+  <string name="widget_backing_up">Copia en curso</string>
   <string name="widget_protected">Protegido</string>
   <string name="widget_free">Libre</string>
   <string name="widget_used">Usado</string>

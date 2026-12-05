@@ -17,7 +17,7 @@ export function WhatYouGet({ row }: { row: PaywallRow }) {
       </Text>
       {featureLines(row).map((line) => (
         <View key={line.key} className="flex-row items-start gap-2 py-0.5">
-          <Icon name="checkmark" size={16} color={tokens.brand} style={{ marginTop: 2 }} />
+          <Icon name="checkmark" size={16} color={tokens.brandText} style={{ marginTop: 2 }} />
           <Text className="flex-1 text-sm text-foreground">{t(line.key, line.params)}</Text>
         </View>
       ))}

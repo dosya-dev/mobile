@@ -27,7 +27,7 @@ export default function FilesLayout() {
         headerShown: false,
         headerBackButtonDisplayMode: "minimal",
         headerStyle: { backgroundColor: tokens.card },
-        headerTintColor: tokens.primary,
+        headerTintColor: tokens.primaryText,
         headerTitleStyle: { color: tokens.foreground, fontFamily: fonts.medium },
         headerShadowVisible: false,
         contentStyle: { backgroundColor: tokens.background },

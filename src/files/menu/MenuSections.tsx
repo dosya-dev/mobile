@@ -192,7 +192,7 @@ export function FavouritesSection({ index }: { index: number }) {
         label={t("common.label.favourites")}
         action={
           <Pressable testID="files-menu-favourites-all" accessibilityRole="button" hitSlop={8} onPress={() => pick(() => router.push("/favourites"))}>
-            <Text className="text-xs" style={{ color: tokens.primary, fontFamily: fonts.medium }}>{t("files.action.seeAll")}</Text>
+            <Text className="text-xs" style={{ color: tokens.primaryText, fontFamily: fonts.medium }}>{t("files.action.seeAll")}</Text>
           </Pressable>
         }
       />

@@ -61,11 +61,25 @@ export function TextField(props: {
   const { tokens } = useColorTheme();
   const t = useT();
   const [visible, setVisible] = useState(false);
+  const [focused, setFocused] = useState(false);
   const isPassword = !!props.secureTextEntry;
   const defaults = autofillDefaults(props);
   const error = props.error || undefined;
   useAnnounce(error);
   const a11yHint = [error, props.hint].filter(Boolean).join(" ") || undefined;
+  // Focus is shown as a 2px primary edge (WCAG 2.4.7 / 1.4.11: the resting edge is
+  // input-border at 3:1, so the focused state needs a change you can see, not just a
+  // caret). The 1px of extra border comes out of the padding so nothing moves.
+  const focusStyle = focused
+    ? {
+        borderWidth: 2,
+        borderColor: tokens.primary,
+        paddingVertical: 11,
+        // The code field's padding is physical, as above (digits always run left to right).
+        // rtl-ok: centering
+        ...(props.mono ? { paddingLeft: 7, paddingRight: 11 } : { paddingStart: 11, paddingEnd: isPassword ? 43 : 11 }),
+      }
+    : null;
   return (
     <View className="mb-4">
       {props.label ? (
@@ -77,13 +91,13 @@ export function TextField(props: {
         <TextInput
           testID={props.testID}
           className={
-            "rounded-lg border border-border bg-card px-3 py-3 text-foreground" +
+            "rounded-lg border border-input-border bg-card px-3 py-3 text-foreground" +
             (isPassword ? " pe-11" : "")
           }
           // fontSize is set here rather than via `text-base`: that class also sets
           // lineHeight (24), which clips descenders inside the padded input. Letting
           // the font pick its natural line height keeps the text fully visible.
-          style={
+          style={[
             props.mono
               ? {
                   fontFamily: fonts.mono,
@@ -98,8 +112,11 @@ export function TextField(props: {
                   paddingLeft: 8,
                 }
               // Starts at the start edge on iOS in RTL (see inputStartAlign).
-              : { fontFamily: fonts.regular, fontSize: 16, ...inputStartAlign() }
-          }
+              : { fontFamily: fonts.regular, fontSize: 16, ...inputStartAlign() },
+            focusStyle,
+          ]}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           maxLength={props.maxLength}
           // The label above is a separate sibling Text - RN never associates it with
           // the input for assistive tech on its own, so without this the field has no

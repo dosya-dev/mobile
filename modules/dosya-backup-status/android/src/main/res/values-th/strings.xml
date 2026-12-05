@@ -4,14 +4,14 @@
   <string name="widget_name">การสำรองข้อมูล dosya</string>
   <string name="widget_description">สถานะการสำรองข้อมูลและพื้นที่เก็บข้อมูลสำหรับพื้นที่ทำงาน dosya</string>
   <string name="widget_empty">เปิด dosya เพื่อดูการสำรองข้อมูล</string>
-  <string name="widget_backing_up">กำลังสำรอง</string>
+  <string name="widget_backing_up">กำลังสำรองข้อมูล</string>
   <string name="widget_protected">ปลอดภัยแล้ว</string>
   <string name="widget_free">ว่าง</string>
-  <string name="widget_used">ใช้</string>
+  <string name="widget_used">ใช้ไป</string>
   <string name="widget_progress">ความคืบหน้า</string>
   <string name="widget_speed_now">ความเร็วตอนนี้</string>
   <string name="widget_last_backup">สำรองล่าสุด</string>
   <string name="widget_last_speed">ความเร็วล่าสุด</string>
-  <string name="widget_ring_used">ใช้</string>
+  <string name="widget_ring_used">ใช้ไป</string>
   <string name="widget_today_time">วันนี้ %1$s</string>
 </resources>

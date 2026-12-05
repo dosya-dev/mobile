@@ -12,6 +12,7 @@
   --card-fg: 24 24 24;
   --primary: 24 24 24;
   --primary-fg: 250 250 250;
+  --primary-text: 24 24 24;
   --secondary: 244 244 244;
   --secondary-fg: 39 39 39;
   --muted: 244 244 244;
@@ -24,7 +25,8 @@
   --warning-fg: 255 255 255;
   --border: 228 228 228;
   --input: 228 228 228;
-  --ring: 161 161 161;
+  --input-border: 140 140 140;
+  --ring: 140 140 140;
   --brand: 34 197 94;
   --brand-hover: 22 163 74;
   --brand-fg: 5 46 22;
@@ -37,6 +39,7 @@
   --card-fg: 237 237 237;
   --primary: 250 250 250;
   --primary-fg: 24 24 24;
+  --primary-text: 250 250 250;
   --secondary: 39 39 39;
   --secondary-fg: 237 237 237;
   --muted: 39 39 39;
@@ -49,6 +52,7 @@
   --warning-fg: 24 24 24;
   --border: 39 39 39;
   --input: 39 39 39;
+  --input-border: 113 113 113;
   --ring: 113 113 113;
   --brand: 34 197 94;
   --brand-hover: 22 163 74;

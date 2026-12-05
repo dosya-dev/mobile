@@ -312,6 +312,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       case .file(let id):
         let file = try await self.fileRecord(id)
         let workspaceId = file.workspace_id ?? ""
+        // Where the file is once this change is applied. A move earlier in the
+        // same call has already put it elsewhere on the server, and an edit
+        // that conflicts must be saved next to it there: in the folder it was
+        // moved out of, nobody would think to look.
+        var folderId = file.folder_id
         if changedFields.contains(.filename), item.filename != file.name {
           _ = try await self.api.send("PUT", "/api/files/\(id)/rename", json: ["name": item.filename])
         }
@@ -323,10 +328,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
           if target.folderId != file.folder_id {
             _ = try await self.api.send("PUT", "/api/files/\(id)/move", json: ["folder_id": jsonValue(target.folderId)])
           }
+          folderId = target.folderId
         }
         var conflicted = false
         if changedFields.contains(.contents), let newContents {
-          conflicted = try await self.uploadEdit(newContents, of: file, name: item.filename,
+          conflicted = try await self.uploadEdit(newContents, of: file, name: item.filename, folderId: folderId,
                                                  type: item.contentType ?? .data, baseVersion: version, progress: progress)
         }
         // After a conflict the local bytes are the user's edit (now saved as a
@@ -337,18 +343,26 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       }
     }) { result in
       switch result {
-      case .success(let (item, fetchContent)): completionHandler(item, [], fetchContent, nil)
+      case .success(let (item, fetchContent)):
+        completionHandler(item, [], fetchContent, nil)
+        // The conflicted copy is a new item the system has not heard of.
+        // Without a nudge it stays invisible in Files until the next poll.
+        if fetchContent { self.signalWorkingSet() }
       case .failure(let error): completionHandler(nil, [], false, error)
       }
     }
     return progress
   }
 
+  private func signalWorkingSet() {
+    NSFileProviderManager(for: domain)?.signalEnumerator(for: .workingSet) { _ in }
+  }
+
   /// A file edited in another app. Uploaded as a new version, but only on top of
   /// the version it was opened at: if someone else changed it meanwhile, the
   /// edit is kept as a separate "conflicted copy" next to it rather than
   /// overwriting their work, and Files then downloads the newer server version.
-  private func uploadEdit(_ source: URL, of file: FileDTO, name: String, type: UTType,
+  private func uploadEdit(_ source: URL, of file: FileDTO, name: String, folderId: String?, type: UTType,
                           baseVersion: NSFileProviderItemVersion, progress: Progress) async throws -> Bool {
     var extra: [String: Any] = ["file_id": file.id]
     if let base = Item.serverVersion(of: baseVersion) { extra["expected_version"] = base }
@@ -356,7 +370,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       // `name`, not file.name: a rename applied earlier in the same modifyItem
       // has already changed it on the server.
       _ = try await upload(source, name: name, type: type, workspaceId: file.workspace_id ?? "",
-                           folderId: file.folder_id, extra: extra, progress: progress)
+                           folderId: folderId, extra: extra, progress: progress)
       return false
     } catch let error as APIError where error.status == 409 && error.code == "version_conflict" {
       let ns = name as NSString
@@ -364,7 +378,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       let stem = ext.isEmpty ? name : ns.deletingPathExtension
       let copyName = ext.isEmpty ? "\(stem) (conflicted copy)" : "\(stem) (conflicted copy).\(ext)"
       _ = try await uploadNewFile(source, named: copyName, type: type, workspaceId: file.workspace_id ?? "",
-                                  folderId: file.folder_id, progress: progress)
+                                  folderId: folderId, progress: progress)
       return true
     }
   }

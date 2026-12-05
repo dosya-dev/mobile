@@ -79,11 +79,11 @@ export function SearchSheet(props: {
               className="flex-row items-center gap-1"
             >
               <Icon name="chevron-back" size={18} color={tokens.primary} />
-              <Text style={{ color: tokens.primary }} className="text-[15px]">{t("navigation.accessibility.menu")}</Text>
+              <Text style={{ color: tokens.primaryText }} className="text-[15px]">{t("navigation.accessibility.menu")}</Text>
             </Pressable>
             <Text className="text-base font-semibold text-foreground">{t("common.tooltip.search")}</Text>
             <Pressable testID="sheet-done" accessibilityRole="button" accessibilityLabel={t("common.done")} onPress={props.onClose} hitSlop={8}>
-              <Text style={{ color: tokens.primary }} className="text-[15px]">{t("common.done")}</Text>
+              <Text style={{ color: tokens.primaryText }} className="text-[15px]">{t("common.done")}</Text>
             </Pressable>
           </View>
 

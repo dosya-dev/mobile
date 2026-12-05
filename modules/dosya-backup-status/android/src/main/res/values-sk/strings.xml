@@ -9,9 +9,9 @@
   <string name="widget_free">Voľné</string>
   <string name="widget_used">Využité</string>
   <string name="widget_progress">Priebeh</string>
-  <string name="widget_speed_now">Rýchlosť</string>
+  <string name="widget_speed_now">Aktuálna rýchlosť</string>
   <string name="widget_last_backup">Posledná záloha</string>
-  <string name="widget_last_speed">Rýchlosť</string>
+  <string name="widget_last_speed">Posledná rýchlosť</string>
   <string name="widget_ring_used">využité</string>
   <string name="widget_today_time">Dnes %1$s</string>
 </resources>

@@ -51,7 +51,7 @@ describe("READER_HTML", () => {
     const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(READER_HTML)?.[1] ?? "";
     const scriptSrc = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src")) ?? "";
     expect(scriptSrc).not.toContain("unsafe-inline");
-    const scripts = [...READER_HTML.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    const scripts = [...READER_HTML.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)].map((m) => m[1]);
     expect(scripts).toHaveLength(1);
     const hash = createHash("sha256").update(scripts[0], "utf8").digest("base64");
     expect(scriptSrc).toBe(`script-src 'sha256-${hash}'`);

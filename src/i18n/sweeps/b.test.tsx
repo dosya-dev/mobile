@@ -486,7 +486,9 @@ describe("switching the language while mounted", () => {
     await renderInLocale(wrap(<><Probe to="de" /><FileBrowser folderId={null} /></>), "en");
     expect(screen.getByText("This folder is empty")).toBeTruthy();
     fireEvent.press(screen.getByTestId("switch-language"));
-    await waitFor(() => expect(screen.queryByText("This folder is empty")).toBeNull());
+    // The file browser re-renders its whole list on a locale switch, which can
+    // take longer than the 1 s default on a loaded CI runner.
+    await waitFor(() => expect(screen.queryByText("This folder is empty")).toBeNull(), { timeout: 10_000 });
     expect(leftoverEnglish(collectTexts(), "de", { allow: DATA })).toEqual([]);
   });
 

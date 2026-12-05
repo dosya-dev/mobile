@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { Linking, Text } from "react-native";
 import { CalendarView } from "./CalendarView";
 import { readCalendar } from "./calendarRead";
+import { THEME_TOKENS } from "@/theme/tokens";
 
 let written: { path: string; text: string } | null = null;
 jest.mock("expo-file-system/legacy", () => ({
@@ -87,6 +88,25 @@ describe("CalendarView", () => {
     expect(open).toHaveBeenCalledWith("https://maps.google.com/?q=Room%204");
     fireEvent.press(sheet.getByTestId("calendar-add-google"));
     expect(open).toHaveBeenLastCalledWith(expect.stringMatching(/^https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE&text=Team\+standup/));
+  });
+
+  it("draws RSVP dots in theme tokens, hidden from screen readers, with the status as text", () => {
+    const text = ics(
+      "BEGIN:VEVENT", "UID:r", "SUMMARY:Review", "DTSTART:20990105T090000Z", "DTEND:20990105T093000Z",
+      "ATTENDEE;PARTSTAT=TENTATIVE;CN=Sam Lee:mailto:sam@example.com",
+      "ATTENDEE;PARTSTAT=DECLINED;CN=Kim Park:mailto:kim@example.com",
+      "END:VEVENT",
+    );
+    // One event opens straight on its detail.
+    show(text);
+    expect(screen.getByText("Maybe")).toBeTruthy();
+    expect(screen.getByText("Declined")).toBeTruthy();
+    const warn = [THEME_TOKENS.default.light.warning, THEME_TOKENS.default.dark.warning];
+    const danger = [THEME_TOKENS.default.light.destructive, THEME_TOKENS.default.dark.destructive];
+    const maybe = screen.getByTestId("rsvp-dot-tentative", { includeHiddenElements: true });
+    expect(warn).toContain(maybe.props.style.backgroundColor);
+    expect(maybe.props.importantForAccessibility).toBe("no-hide-descendants");
+    expect(danger).toContain(screen.getByTestId("rsvp-dot-declined", { includeHiddenElements: true }).props.style.backgroundColor);
   });
 
   it("shares the one event as its own .ics", async () => {

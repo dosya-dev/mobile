@@ -36,7 +36,7 @@ export default function TabsLayout() {
             tabBar={(props) => <OrbitTabBar {...props} />}
             screenOptions={{
               headerShown: false,
-              tabBarActiveTintColor: tokens.primary,
+              tabBarActiveTintColor: tokens.primaryText,
               tabBarInactiveTintColor: tokens.mutedForeground,
             }}
           >

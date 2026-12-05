@@ -68,3 +68,72 @@ describe("generated multi-theme tokens", () => {
     expect(v).toBe("19 19 19");
   });
 });
+
+// WCAG 2.2 AA over every generated theme x scheme. Text needs 4.5:1; a component
+// boundary (a field edge, a checked checkbox fill, a focus ring) needs 3:1. The
+// values come from apps/web/src/index.css, so a failure here means fix the token
+// there and regenerate, not loosen the floor.
+describe("generated token contrast", () => {
+  const channel = (h: string, i: number) => {
+    const c = parseInt(h.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = (h: string) => 0.2126 * channel(h, 1) + 0.7152 * channel(h, 3) + 0.0722 * channel(h, 5);
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it("measures known pairs correctly", () => {
+    expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
+    expect(contrast("#767676", "#ffffff")).toBeCloseTo(4.54, 2);
+  });
+
+  type Pair = [label: string, fg: keyof typeof TOKENS_LIGHT, bg: keyof typeof TOKENS_LIGHT, min: number];
+  const PAIRS: Pair[] = [
+    ["body text", "foreground", "background", 4.5],
+    ["card text", "cardForeground", "card", 4.5],
+    ["secondary text on the page", "mutedForeground", "background", 4.5],
+    ["secondary text on a card", "mutedForeground", "card", 4.5],
+    ["secondary text on a muted well", "mutedForeground", "muted", 4.5],
+    ["primary button label", "primaryForeground", "primary", 4.5],
+    ["primary as a fill beside a card (checked checkbox)", "primary", "card", 3],
+    ["primary as text on a card", "primaryText", "card", 4.5],
+    ["primary as text on the page", "primaryText", "background", 4.5],
+    ["primary as text on a muted well", "primaryText", "muted", 4.5],
+    ["green text on the page", "brandText", "background", 4.5],
+    ["green text on a card", "brandText", "card", 4.5],
+    ["green button label", "brandForeground", "brand", 4.5],
+    ["green dot / icon / fill beside a card", "brandText", "card", 3],
+    // Calendar RSVP dots (calendar/CalendarView.tsx RSVP_DOT) sit on a card-coloured ring.
+    ["tentative (maybe) dot beside a card", "warning", "card", 3],
+    ["declined dot beside a card", "destructive", "card", 3],
+    ["no-reply dot beside a card", "mutedForeground", "card", 3],
+    ["field edge on a card", "inputBorder", "card", 3],
+    ["field edge on the page", "inputBorder", "background", 3],
+    ["focus ring on a card", "ring", "card", 3],
+  ];
+
+  for (const id of THEME_IDS) {
+    for (const scheme of ["light", "dark"] as const) {
+      it(`${id} ${scheme} clears AA for every pair`, () => {
+        const t = THEME_TOKENS[id][scheme];
+        for (const [label, fg, bg, min] of PAIRS) {
+          expect({ pair: `${id} ${scheme}: ${label} (${t[fg]} on ${t[bg]})`, ratio: contrast(t[fg], t[bg]) >= min }).toEqual({
+            pair: `${id} ${scheme}: ${label} (${t[fg]} on ${t[bg]})`,
+            ratio: true,
+          });
+        }
+      });
+    }
+  }
+
+  it("points the text-primary utility at primary-text, and bg-primary at the fill", () => {
+    // Amber light's gold fill is 3:1 (enough for a fill, not for text), so every
+    // text-primary call site reads the darker primary-text instead.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const config = require("../../tailwind.config.js");
+    expect(config.theme.extend.textColor.primary).toBe("rgb(var(--primary-text) / <alpha-value>)");
+    expect(config.theme.extend.colors.primary).toBe("rgb(var(--primary) / <alpha-value>)");
+  });
+});

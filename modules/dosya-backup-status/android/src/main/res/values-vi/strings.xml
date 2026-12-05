@@ -3,7 +3,7 @@
 <resources>
   <string name="widget_name">Sao lưu dosya</string>
   <string name="widget_description">Trạng thái sao lưu và bộ nhớ của không gian làm việc dosya của bạn.</string>
-  <string name="widget_empty">Bạn mở dosya để xem bản sao lưu</string>
+  <string name="widget_empty">Mở dosya để xem bản sao lưu</string>
   <string name="widget_backing_up">Đang sao lưu</string>
   <string name="widget_protected">Đã bảo vệ</string>
   <string name="widget_free">Trống</string>

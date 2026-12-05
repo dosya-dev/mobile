@@ -3,15 +3,15 @@
 <resources>
   <string name="widget_name">dosya dublēšana</string>
   <string name="widget_description">Rezerves kopijas statuss un krātuve jūsu dosya darbvietai.</string>
-  <string name="widget_empty">Atveriet dosya rezerves kopijai</string>
+  <string name="widget_empty">Atveriet dosya, lai skatītu rezerves kopiju</string>
   <string name="widget_backing_up">Dublēšana</string>
   <string name="widget_protected">Aizsargāta</string>
   <string name="widget_free">Brīvi</string>
   <string name="widget_used">Izmantots</string>
   <string name="widget_progress">Norise</string>
-  <string name="widget_speed_now">Ātrums tagad</string>
+  <string name="widget_speed_now">Pašreizējais ātrums</string>
   <string name="widget_last_backup">Pēdējā dublēšana</string>
-  <string name="widget_last_speed">Iepriekšējais</string>
+  <string name="widget_last_speed">Pēdējais ātrums</string>
   <string name="widget_ring_used">izmantots</string>
   <string name="widget_today_time">Šodien %1$s</string>
 </resources>

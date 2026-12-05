@@ -112,7 +112,7 @@ export function EncryptedOnPhoneArt(props: { height: number }) {
               {"8f3a c91e 7b20 d4e6 0a5f 92bc e17d 3b84 c6a0 5e29 f1d7 48ab"}
             </Text>
             <View className="mt-auto flex-row items-center gap-1">
-              <Icon name="lock-closed" size={12} color={tokens.brand} />
+              <Icon name="lock-closed" size={12} color={tokens.brandText} />
               <Text className="text-xs text-primary-foreground" style={{ fontFamily: fonts.medium }}>{t("vault.label.noKeyHere")}</Text>
             </View>
           </View>

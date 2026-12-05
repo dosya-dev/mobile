@@ -39,6 +39,14 @@ function resolveLocal(from: string, spec: string): string | null {
   return null;
 }
 
+/** `{ type A, type B }`: every named binding is type-only. Split, not one regex, so it stays linear. */
+function typeOnlyBraces(clause: string): boolean {
+  const c = clause.trim();
+  if (!c.startsWith("{") || !c.endsWith("}")) return false;
+  const names = c.slice(1, -1).split(",").map((n) => n.trim()).filter(Boolean);
+  return names.length > 0 && names.every((n) => /^type\s/.test(n));
+}
+
 /** Module-scope value imports (`import type` and type-only braces skipped; require() inside functions is lazy). */
 function staticImports(file: string): string[] {
   const s = fs.readFileSync(file, "utf8");
@@ -47,7 +55,7 @@ function staticImports(file: string): string[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
     if (m[1]) continue;
-    if (m[2] && /^\{\s*(?:type\s+[^,}]+,?\s*)+\}$/.test(m[2])) continue;
+    if (m[2] && typeOnlyBraces(m[2])) continue;
     out.push(m[3] ?? m[4]);
   }
   return out;
