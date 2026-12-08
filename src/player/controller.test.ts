@@ -1,5 +1,5 @@
 import TrackPlayer from "react-native-track-player";
-import { PLACEHOLDER_URL, cycleRepeat, jumpTo, next, playFolder, previous, resolveWindow, stopAndClear, toggleShuffle } from "./controller";
+import { PLACEHOLDER_URL, clearMusicQueue, cycleRepeat, jumpTo, next, playFolder, playMusicQueue, previous, resolveWindow, stopAndClear, toggleShuffle } from "./controller";
 import { usePlayerStore } from "./playerStore";
 import { fetchAllAudioTracks } from "./queue";
 import { resolveTrackUrl } from "./resolver";
@@ -28,6 +28,77 @@ beforeEach(() => {
   useMetadataStore.setState({ entries: {} });
   jest.clearAllMocks();
   (resolveTrackUrl as jest.Mock).mockImplementation(async (track: PlayerTrack) => ({ url: `https://r2/${track.fileId}`, fromCache: false }));
+});
+
+describe("playMusicQueue", () => {
+  it("playMusicQueue starts at the chosen song and tags tracks source music", async () => {
+    const ok = await playMusicQueue([t("a"), { ...t("b"), listId: "l1" }, t("c")], "b", "Road trip");
+    expect(ok).toBe(true);
+    const added = (TrackPlayer.add as jest.Mock).mock.calls[0][0];
+    expect(added.map((x: any) => x.url)).toEqual([PLACEHOLDER_URL, "https://r2/b", PLACEHOLDER_URL]);
+    expect(TrackPlayer.skip).toHaveBeenCalledWith(1);
+    expect(TrackPlayer.play).toHaveBeenCalled();
+    const s = usePlayerStore.getState();
+    expect(s.index).toBe(1);
+    expect(s.sourceName).toBe("Road trip");
+    expect(s.queue.every((x) => x.source === "music")).toBe(true);
+    expect(s.queue[1].listId).toBe("l1");
+  });
+
+  it("drops unplayable songs, caps the queue and keeps the chosen song", async () => {
+    const many = Array.from({ length: 600 }, (_, i) => t(`s${i}`));
+    await playMusicQueue(many, "s550", "All songs");
+    const s = usePlayerStore.getState();
+    expect(s.queue.length).toBe(500);
+    expect(s.queue[s.index].fileId).toBe("s550");
+  });
+
+  it("refuses a chosen song this phone can't play instead of starting another one", async () => {
+    const { Platform } = require("react-native");
+    const was = Platform.OS;
+    Object.defineProperty(Platform, "OS", { value: "ios", configurable: true });
+    try {
+      const ok = await playMusicQueue([t("a"), { ...t("b"), extension: "opus" }, t("c")], "b", "Road trip");
+      expect(ok).toBe(false);
+      expect(toast).toHaveBeenCalledWith("This file can't be played.");
+      expect(TrackPlayer.reset).not.toHaveBeenCalled();
+      expect(TrackPlayer.play).not.toHaveBeenCalled();
+      expect(usePlayerStore.getState().queue).toEqual([]);
+    } finally {
+      Object.defineProperty(Platform, "OS", { value: was, configurable: true });
+    }
+  });
+
+  it("declines an empty queue", async () => {
+    expect(await playMusicQueue([], "x", "Empty")).toBe(false);
+    expect(TrackPlayer.play).not.toHaveBeenCalled();
+  });
+});
+
+describe("clearMusicQueue", () => {
+  it("waits for a Music start still resolving, then clears it", async () => {
+    let release!: (v: { url: string; fromCache: boolean }) => void;
+    (resolveTrackUrl as jest.Mock).mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    const starting = playMusicQueue([t("a"), t("b")], "a", "Playlist");
+    const clearing = clearMusicQueue();
+    await flush();
+    expect(usePlayerStore.getState().queue).toEqual([]);
+    release({ url: "https://r2/a", fromCache: false });
+    await starting;
+    await clearing;
+    expect(usePlayerStore.getState().queue).toEqual([]);
+    const order = (TrackPlayer.reset as jest.Mock).mock.invocationCallOrder;
+    expect(order.length).toBe(2);
+    expect(order[1]).toBeGreaterThan((TrackPlayer.play as jest.Mock).mock.invocationCallOrder[0]);
+  });
+
+  it("leaves a non-music queue playing", async () => {
+    (fetchAllAudioTracks as jest.Mock).mockResolvedValue({ tracks: [t("a")], truncated: false });
+    await playFolder(P);
+    await clearMusicQueue();
+    expect(usePlayerStore.getState().queue.map((x) => x.fileId)).toEqual(["a"]);
+    expect(TrackPlayer.reset).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("playFolder", () => {

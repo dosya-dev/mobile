@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { AccessibilityInfo, Alert, Dimensions } from "react-native";
 import { __setLayoutRtlForTests } from "@/lib/direction";
 
@@ -360,6 +360,71 @@ describe("file viewer", () => {
       finishSheetDismissal();
       expect(mockUnarchive).toHaveBeenCalledWith(["f1"], expect.any(Object));
       expect(mockArchive).not.toHaveBeenCalled();
+    } finally {
+      mockAlbumOn.value = false;
+      useWorkspaceStore.setState({ activeId: null });
+      useViewerList.getState().clearViewerList();
+    }
+  });
+
+  it.each([
+    [true, "more-unarchive", "more-archive"],
+    [false, "more-archive", "more-unarchive"],
+  ])("opened from Album search, a row with archived=%s offers %s only", async (archived, shown, hidden) => {
+    mockFile = { ...BASE, name: "beach.jpg", mime_type: "image/jpeg", extension: ".jpg", workspace_id: "w1" };
+    mockAlbumOn.value = true;
+    useWorkspaceStore.setState({ activeId: "w1" });
+    useViewerList.getState().setViewerList([{ ...mockFile, archived } as never], "Search", "byItem");
+    try {
+      renderViewer();
+      await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("viewer-action-more"));
+      await waitFor(() => expect(screen.getByTestId(shown)).toBeTruthy());
+      expect(screen.queryByTestId(hidden)).toBeNull();
+    } finally {
+      mockAlbumOn.value = false;
+      useWorkspaceStore.setState({ activeId: null });
+      useViewerList.getState().clearViewerList();
+    }
+  });
+
+  it("opened from Album search, archiving marks the handed row so the next action is Unarchive", async () => {
+    mockFile = { ...BASE, name: "beach.jpg", mime_type: "image/jpeg", extension: ".jpg", workspace_id: "w1" };
+    mockAlbumOn.value = true;
+    useWorkspaceStore.setState({ activeId: "w1" });
+    useViewerList.getState().setViewerList([{ ...mockFile, archived: false } as never], "Search", "byItem");
+    try {
+      renderViewer();
+      await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("viewer-action-more"));
+      await waitFor(() => expect(screen.getByTestId("more-archive")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("more-archive"));
+      finishSheetDismissal();
+      const opts = mockArchive.mock.calls[0][1] as { onSuccess: () => void };
+      act(() => opts.onSuccess());
+      expect(useViewerList.getState().files[0]).toMatchObject({ id: "f1", archived: true });
+      fireEvent.press(screen.getByTestId("viewer-action-more"));
+      await waitFor(() => expect(screen.getByTestId("more-unarchive")).toBeTruthy());
+      expect(screen.queryByTestId("more-archive")).toBeNull();
+    } finally {
+      mockAlbumOn.value = false;
+      useWorkspaceStore.setState({ activeId: null });
+      useViewerList.getState().clearViewerList();
+    }
+  });
+
+  it("opened from Album search, a row whose archive state is unknown offers no archive action", async () => {
+    mockFile = { ...BASE, name: "beach.jpg", mime_type: "image/jpeg", extension: ".jpg", workspace_id: "w1" };
+    mockAlbumOn.value = true;
+    useWorkspaceStore.setState({ activeId: "w1" });
+    useViewerList.getState().setViewerList([mockFile as never], "Search", "byItem");
+    try {
+      renderViewer();
+      await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("viewer-action-more"));
+      await waitFor(() => expect(screen.getByTestId("more-add-to-album")).toBeTruthy());
+      expect(screen.queryByTestId("more-archive")).toBeNull();
+      expect(screen.queryByTestId("more-unarchive")).toBeNull();
     } finally {
       mockAlbumOn.value = false;
       useWorkspaceStore.setState({ activeId: null });

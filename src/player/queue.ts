@@ -20,6 +20,7 @@ export function buildTracks(files: FileItem[], sourceName: string): PlayerTrack[
       extension: f.extension,
       sizeBytes: f.size_bytes,
       modifiedAt: f.updated_at,
+      version: f.current_version,
     }));
 }
 

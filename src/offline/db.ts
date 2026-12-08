@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS folders (
   PRIMARY KEY (pin_id, id)
 );
 CREATE INDEX IF NOT EXISTS folders_parent ON folders (workspace_id, parent_id);
+CREATE TABLE IF NOT EXISTS music_list_pins (
+  list_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  owns_pin INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (list_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS music_list_pins_file ON music_list_pins (file_id);
 `;
 
 /**
@@ -69,8 +76,11 @@ CREATE INDEX IF NOT EXISTS folders_parent ON folders (workspace_id, parent_id);
  *  0 - the first build: no saved_ext.
  *  1 - saved_ext: the extension the saved bytes were written under, so a
  *      rename on the server (which keeps the version) cannot lose them.
+ *  2 - music_list_pins: which Music playlist or album saved which song
+ *      offline, and whether that list's save created the song's file pin.
+ *      A new table only, so CREATE TABLE IF NOT EXISTS is the whole step.
  */
-export const OFFLINE_SCHEMA_VERSION = 1;
+export const OFFLINE_SCHEMA_VERSION = 2;
 
 async function migrate(d: SQLite.SQLiteDatabase): Promise<void> {
   const v = (await d.getFirstAsync<{ user_version: number }>("PRAGMA user_version"))?.user_version ?? 0;
@@ -219,6 +229,27 @@ export async function deletePin(s: OfflineSession, pinId: string): Promise<strin
   await d.runAsync(`DELETE FROM pin_members WHERE pin_id = ?`, pinId);
   await d.runAsync(`DELETE FROM folders WHERE pin_id = ?`, pinId);
   await d.runAsync(`DELETE FROM pins WHERE id = ?`, pinId);
+  // A file pin's id is its file id. Lists that held this song no longer do:
+  // a later pin (from Files, say) must not be taken away by turning a list
+  // off, and the list shows the song as not saved, with Retry.
+  await d.runAsync(`DELETE FROM music_list_pins WHERE file_id = ?`, pinId);
+  return orphanedFiles(s);
+}
+
+/**
+ * deletePin for many pins at once: the same per-pin deletes, then ONE orphan
+ * scan once every pin is gone (a file covered only by pins in this batch is an
+ * orphan exactly as it would be after the last of those single unpins).
+ */
+export async function deletePins(s: OfflineSession, pinIds: readonly string[]): Promise<string[]> {
+  const d = await dbFor(s);
+  for (const c of chunks([...pinIds])) {
+    const ph = placeholders(c.length);
+    await d.runAsync(`DELETE FROM pin_members WHERE pin_id IN (${ph})`, ...c);
+    await d.runAsync(`DELETE FROM folders WHERE pin_id IN (${ph})`, ...c);
+    await d.runAsync(`DELETE FROM pins WHERE id IN (${ph})`, ...c);
+    await d.runAsync(`DELETE FROM music_list_pins WHERE file_id IN (${ph})`, ...c);
+  }
   return orphanedFiles(s);
 }
 
@@ -427,4 +458,61 @@ export async function getFolder(s: OfflineSession, folderId: string): Promise<Of
     `SELECT id, workspace_id, parent_id, name, pin_id FROM folders WHERE id = ? ORDER BY pin_id LIMIT 1`,
     folderId,
   );
+}
+
+// ── music lists ─────────────────────────────────────────────────────────────
+
+/**
+ * Which Music list saved which song offline. A song saved offline is a plain
+ * file pin (id = file id); this table only remembers who asked for it, so
+ * removing a list unpins a song when no other list holds it and the pin was
+ * not there before any list saved it (pinned from Files).
+ *
+ * `owns_pin` is 1 on the one row whose save created the file pin. When that
+ * list goes and another still holds the song, ownership moves to it.
+ */
+export interface MusicListPinRow { list_id: string; file_id: string; owns_pin: number }
+
+export async function listMusicListPins(s: OfflineSession, listId?: string): Promise<MusicListPinRow[]> {
+  const d = await dbFor(s);
+  if (listId != null) {
+    return d.getAllAsync<MusicListPinRow>(
+      `SELECT list_id, file_id, owns_pin FROM music_list_pins WHERE list_id = ? ORDER BY file_id`, listId,
+    );
+  }
+  return d.getAllAsync<MusicListPinRow>(`SELECT list_id, file_id, owns_pin FROM music_list_pins ORDER BY list_id, file_id`);
+}
+
+/** Record that a list holds a song. An existing row keeps its ownership. */
+export async function addMusicListPin(s: OfflineSession, row: MusicListPinRow): Promise<void> {
+  const d = await dbFor(s);
+  await d.runAsync(
+    `INSERT INTO music_list_pins (list_id, file_id, owns_pin) VALUES (?, ?, ?)
+     ON CONFLICT (list_id, file_id) DO UPDATE SET owns_pin = MAX(owns_pin, excluded.owns_pin)`,
+    row.list_id, row.file_id, row.owns_pin ? 1 : 0,
+  );
+}
+
+/**
+ * Forget a list's songs. Returns the songs whose file pin should go now: the
+ * ones this list's save created and no other list holds. A song another list
+ * still holds hands that list the ownership instead.
+ */
+export async function removeMusicListPins(s: OfflineSession, listId: string): Promise<string[]> {
+  const d = await dbFor(s);
+  const rows = await listMusicListPins(s, listId);
+  await d.runAsync(`DELETE FROM music_list_pins WHERE list_id = ?`, listId);
+  const unpin: string[] = [];
+  for (const r of rows) {
+    if (!r.owns_pin) continue;
+    const heir = await d.getFirstAsync<{ list_id: string }>(
+      `SELECT list_id FROM music_list_pins WHERE file_id = ? ORDER BY list_id LIMIT 1`, r.file_id,
+    );
+    if (heir) {
+      await d.runAsync(`UPDATE music_list_pins SET owns_pin = 1 WHERE list_id = ? AND file_id = ?`, heir.list_id, r.file_id);
+    } else {
+      unpin.push(r.file_id);
+    }
+  }
+  return unpin;
 }

@@ -9,6 +9,8 @@ import { playbackService } from "./src/player/service";
 import { installCarPlayBrowseScreen } from "./src/incar/browseScreen";
 import { installCarPlayNowPlaying } from "./src/incar/nowPlayingScreen";
 import { installHistoryHooks } from "./src/incar/historyHooks";
+import { startPlaysReporter } from "./src/music/playsReporter";
+import { useWorkspaceStore } from "./src/files/workspaceStore";
 import { installVoiceSearch } from "./src/incar/voice";
 import { logIntlProbe } from "./src/i18n/intl-probe";
 import { personasHeadlessTask } from "./src/personas/device/background";
@@ -32,6 +34,9 @@ AppRegistry.registerHeadlessTask("DosyaPersonasRead", () => personasHeadlessTask
 installCarPlayBrowseScreen();
 installCarPlayNowPlaying();
 installHistoryHooks();
+// Music play counts (30 s of listening, Music queues only) and clearing a Music
+// queue when the workspace changes - same lifetime as the history hooks.
+startPlaysReporter(() => useWorkspaceStore.getState().activeId);
 installVoiceSearch();
 
 if (__DEV__) logIntlProbe();

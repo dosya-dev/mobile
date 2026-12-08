@@ -6,7 +6,14 @@ import { hydrateForCarPlay } from "./bootstrap";
 import { listBrowseLevel, listBrowseLevelDeep } from "./browse";
 import type { BrowseLevel, DeepBrowseLevel } from "./browse";
 import { getCurrentPlayback, getRecent } from "./recents";
-import { playFileQueue, playSingleFile } from "@/player/controller";
+import { playFileQueue, playMusicQueue, playSingleFile } from "@/player/controller";
+import { queryClient } from "@/lib/queryClient";
+import { getWorkspaces } from "@/files/api";
+import { getMyPermissions } from "@/workspace/api";
+import { listMusic, listItems } from "@/music/api";
+import type { MusicKind, MusicList } from "@/music/api";
+import { isPlayableTrack, musicItemToTrack } from "@/music/tracks";
+import { musicEnabledFor } from "@/music/useMusicEnabled";
 import { usePlayerStore } from "@/player/playerStore";
 import { getFile } from "@/files/api";
 import { ApiError } from "@/api";
@@ -113,6 +120,46 @@ async function resumeSavedTrack(
   }
 }
 
+/** Rows per Music section; a head unit list is for glancing, not scrolling. */
+const MUSIC_SECTION_CAP = 12;
+/** How long the Music sections may take to arrive before they are skipped. */
+const MUSIC_FETCH_TIMEOUT_MS = 8000;
+
+/**
+ * Whether Music is open in this workspace. CarPlay runs outside React, so the
+ * workspace row and permission map come from the same React Query cache the
+ * phone UI fills (fetched when stale). Fails CLOSED on any error.
+ */
+async function musicOpenFor(workspaceId: string): Promise<boolean> {
+  try {
+    const [workspaces, me] = await Promise.all([
+      queryClient.fetchQuery({ queryKey: ["workspaces"], queryFn: getWorkspaces, staleTime: 5 * 60_000, retry: 0 }),
+      queryClient.fetchQuery({
+        queryKey: ["me-permissions", workspaceId],
+        queryFn: () => getMyPermissions(workspaceId),
+        staleTime: 60_000,
+        retry: 0,
+      }),
+    ]);
+    return musicEnabledFor(workspaces.find((w) => w.id === workspaceId), me.permissions);
+  } catch {
+    return false;
+  }
+}
+
+/** Plays a playlist or album from its first playable song. A failure is a no-op: no modal while driving. */
+async function playMusicList(workspaceId: string, list: MusicList): Promise<void> {
+  try {
+    const { items } = await listItems(workspaceId, list.id);
+    const tracks = items.map((i) => musicItemToTrack(i, list.id));
+    const first = tracks.find(isPlayableTrack);
+    if (!first) return;
+    await playMusicQueue(tracks, first.fileId, list.title);
+  } catch (e) {
+    console.warn("[carplay] couldn't play the music list", e);
+  }
+}
+
 export function installCarPlayBrowseScreen(): void {
   if (!isCarPlaySupported()) return;
   const { CarPlay, ListTemplate } = getCarPlayModule();
@@ -147,7 +194,9 @@ export function installCarPlayBrowseScreen(): void {
   }
 
   function buildList(sections: Section[], title: string): LiveTemplate {
-    const rows = sections.flatMap((s) => s.rows);
+    // The rows are read through `entry` so an in-place section update (the
+    // late Music sections) keeps onItemSelect's flattened indices right.
+    let entry!: LiveTemplate;
     const template = new ListTemplate({
       title,
       sections: toListSections(sections, currentlyPlayingFileId()),
@@ -160,7 +209,7 @@ export function installCarPlayBrowseScreen(): void {
           await buildRoot();
           return;
         }
-        await rows[e.index]?.onSelect();
+        await entry.sections.flatMap((x) => x.rows)[e.index]?.onSelect();
       },
       // react-native-carplay installs its own back CPBarButton on every
       // ListTemplate (RNCarPlay.m, `backButtonHidden` unset) and fires this
@@ -173,7 +222,8 @@ export function installCarPlayBrowseScreen(): void {
         if (live.length > 1) live.pop();
       },
     });
-    return { template, sections };
+    entry = { template, sections };
+    return entry;
   }
 
   async function pushList(sections: Section[], title: string) {
@@ -184,11 +234,12 @@ export function installCarPlayBrowseScreen(): void {
     applyProgress(entry);
   }
 
-  async function setRoot(sections: Section[]) {
+  async function setRoot(sections: Section[]): Promise<LiveTemplate> {
     const entry = buildList(sections, "dosya");
     live = [entry];
     await CarPlay.setRootTemplate(entry.template);
     applyProgress(entry);
+    return entry;
   }
 
   /** App lock is on and not open: one inert row, no names (F51). */
@@ -286,7 +337,42 @@ export function installCarPlayBrowseScreen(): void {
   // rebuilds only when it flips (a rebuild resets the driver's folder stack).
   let shownLocked: boolean | null = null;
 
+  let rootGen = 0;
+
+  /** Never rejects: a closed gate, a failure or a timeout is "no Music sections". */
+  async function loadMusicSections(workspaceId: string): Promise<Section[]> {
+    const work = (async (): Promise<Section[]> => {
+      if (!(await musicOpenFor(workspaceId))) return [];
+      const kinds: [MusicKind, string][] = [
+        ["playlist", t("carplay.label.playlists")],
+        ["album", t("carplay.label.musicAlbums")],
+      ];
+      const results = await Promise.all(
+        kinds.map(([kind]) => listMusic(workspaceId, kind).catch(() => [] as MusicList[])),
+      );
+      const out: Section[] = [];
+      kinds.forEach(([, header], i) => {
+        const lists = results[i].slice(0, MUSIC_SECTION_CAP);
+        if (lists.length === 0) return;
+        out.push({ header, rows: lists.map((list) => ({ text: list.title, onSelect: async () => playMusicList(workspaceId, list) })) });
+      });
+      return out;
+    })().catch(() => [] as Section[]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<Section[]>((r) => {
+      timer = setTimeout(() => r([]), MUSIC_FETCH_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function buildRoot() {
+    // Every path invalidates a pending Music update, so one that resolves
+    // after a lock, sign-out or rebuild can never touch the newer root.
+    const gen = ++rootGen;
     templateDepth = 1;
     const status = await hydrateForCarPlay();
     shownLocked = status === "locked";
@@ -371,9 +457,27 @@ export function installCarPlayBrowseScreen(): void {
         rows.push(fileRow(file, level.audioFiles, t("common.label.personal")));
       }
     }
-    sections.push({ header: t("carplay.label.yourFolders"), rows });
+    const foldersSection: Section = { header: t("carplay.label.yourFolders"), rows };
+    const base = [...sections];
 
-    await setRoot(sections);
+    const rootEntry = await setRoot([...base, foldersSection]);
+
+    // Music never delays the root: the gate and both lists are fetched after
+    // it is on screen, and the root is rebuilt only if Music turns out open
+    // and non-empty (and nothing newer has been built meanwhile).
+    // setRoot would replace the whole navigation stack and throw a driver who
+    // already browsed into a folder back to the top, so the sections are
+    // updated in place on the root template this build created.
+    void loadMusicSections(workspaceId).then((music) => {
+      if (music.length === 0 || gen !== rootGen || !connected || live[0] !== rootEntry) return;
+      try {
+        rootEntry.sections = [...base, ...music, foldersSection];
+        rootEntry.template.updateSections(toListSections(rootEntry.sections, currentlyPlayingFileId()));
+        applyProgress(rootEntry);
+      } catch (e) {
+        console.warn("[carplay] couldn't add the Music sections", e);
+      }
+    });
   }
 
   /**

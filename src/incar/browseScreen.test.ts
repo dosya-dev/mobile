@@ -12,6 +12,9 @@ import * as filesApi from "@/files/api";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { usePlayerStore } from "@/player/playerStore";
 import { ApiError } from "@/api";
+import * as musicApi from "@/music/api";
+import * as workspaceApi from "@/workspace/api";
+import { queryClient } from "@/lib/queryClient";
 import * as appLockSession from "@/auth/appLockSession";
 
 jest.mock("./bootstrap");
@@ -19,6 +22,8 @@ jest.mock("./browse");
 jest.mock("./recents");
 jest.mock("@/player/controller");
 jest.mock("@/files/api");
+jest.mock("@/music/api");
+jest.mock("@/workspace/api");
 jest.mock("@/auth/appLockSession", () => ({
   isAppLockEngaged: jest.fn(async () => false),
   onAppLockSessionChange: jest.fn(),
@@ -42,9 +47,9 @@ const audio = (id: string, name: string) => ({
 
 /** The connect handler's async work needs three microtask ticks to settle - see the comment in the 401 test. */
 async function settle() {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  // A macrotask: the connect handler now also awaits React Query fetches
+  // (Music gate), whose microtask depth is not worth counting.
+  await new Promise((r) => setImmediate(r));
 }
 
 const rowsOf = (template: any) => template.config.sections.flatMap((s: any) => s.items);
@@ -59,8 +64,160 @@ describe("installCarPlayBrowseScreen", () => {
     (recents.getRecent as jest.Mock).mockResolvedValue([]);
     (browse.listBrowseLevel as jest.Mock).mockResolvedValue({ folders: [], audioFiles: [] });
     (controller.playSingleFile as jest.Mock).mockResolvedValue(true);
+    queryClient.clear();
+    (filesApi.getWorkspaces as jest.Mock).mockResolvedValue([{ id: "ws1", music_enabled: 1, e2ee_mode: 0 }]);
+    (workspaceApi.getMyPermissions as jest.Mock).mockResolvedValue({ permissions: { access_music: false } });
+    (musicApi.listMusic as jest.Mock).mockImplementation(async (_ws: string, kind: string) =>
+      kind === "playlist" ? [{ id: "pl1", title: "Road mix" }] : [{ id: "al1", title: "Night album" }]);
+    (musicApi.listItems as jest.Mock).mockResolvedValue({
+      items: [
+        { file_id: "s1", name: "a.mp3", extension: "mp3", size_bytes: 1, meta: null },
+        { file_id: "s2", name: "b.mp3", extension: "mp3", size_bytes: 1, meta: null },
+      ],
+      hiddenCount: 0,
+    });
     useWorkspaceStore.setState({ activeId: "ws1", hydrated: true } as any);
     usePlayerStore.setState({ playing: false, index: -1, queue: [] });
+  });
+
+  describe("Music sections", () => {
+    beforeEach(() => {
+      (workspaceApi.getMyPermissions as jest.Mock).mockResolvedValue({ permissions: { access_music: true } });
+    });
+    const headers = () => mockedCarplay.__currentRoot().config.sections.map((x: any) => x.header);
+
+    it("music sections appear only when enabled", async () => {
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      expect(headers()).toEqual(expect.arrayContaining(["Playlists", "Music albums"]));
+      expect(headers().indexOf("Playlists")).toBeLessThan(headers().indexOf("Music albums"));
+      expect(JSON.stringify(mockedCarplay.__currentRoot().config.sections.filter((x: any) => x.header === "Playlists"))).not.toContain('"image"');
+
+      queryClient.clear();
+      (workspaceApi.getMyPermissions as jest.Mock).mockResolvedValue({ permissions: { access_music: false } });
+      mockedCarplay.__reset();
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      expect(headers()).not.toContain("Playlists");
+      expect(headers()).not.toContain("Music albums");
+    });
+
+    it("fails closed and keeps the root when the music fetch fails", async () => {
+      (musicApi.listMusic as jest.Mock).mockRejectedValue(new Error("boom"));
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      expect(headers()).not.toContain("Playlists");
+      expect(headers()).toContain("Your folders");
+    });
+
+    it("sets the root without waiting for Music, then adds the sections once it resolves", async () => {
+      let release!: (v: any) => void;
+      (musicApi.listMusic as jest.Mock).mockImplementation(
+        (_ws: string, kind: string) =>
+          new Promise((r) => {
+            if (kind === "playlist") release = r;
+            else r([]);
+          }),
+      );
+      (browse.listBrowseLevel as jest.Mock).mockResolvedValue({ folders: [folder("f1", "Podcasts")], audioFiles: [] });
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const first = mockedCarplay.__currentRoot();
+      expect(rowsOf(first).map((r: any) => r.text)).toEqual(["Podcasts"]);
+      expect(headers()).not.toContain("Playlists");
+
+      release([{ id: "pl1", title: "Road mix" }]);
+      await settle();
+      expect(mockedCarplay.__currentRoot()).toBe(first);
+      const hs = headers();
+      expect(hs.indexOf("Playlists")).toBeGreaterThan(-1);
+      expect(hs.indexOf("Playlists")).toBeLessThan(hs.indexOf("Your folders"));
+    });
+
+    /** Holds the playlist fetch so a test can act before Music arrives. */
+    function holdMusic() {
+      let release!: (v: any) => void;
+      (musicApi.listMusic as jest.Mock).mockImplementation(
+        (_ws: string, kind: string) =>
+          new Promise((r) => {
+            if (kind === "playlist") release = r;
+            else r([]);
+          }),
+      );
+      return (v: any) => release(v);
+    }
+
+    it("adds Music in place without leaving the folder the driver is in", async () => {
+      const release = holdMusic();
+      (browse.listBrowseLevel as jest.Mock).mockResolvedValue({ folders: [folder("f1", "Podcasts")], audioFiles: [] });
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const root = mockedCarplay.__currentRoot();
+      await mockedCarplay.__selectItem(root, 0);
+      await settle();
+      expect(mockedCarplay.__stack()).toHaveLength(2);
+
+      release([{ id: "pl1", title: "Road mix" }]);
+      await settle();
+      expect(carplay.CarPlay.setRootTemplate).toHaveBeenCalledTimes(1);
+      expect(mockedCarplay.__stack()).toHaveLength(2);
+      expect(root.config.sections.map((x: any) => x.header)).toContain("Playlists");
+      // Row indices still line up after the update.
+      const idx = rowsOf(root).findIndex((r: any) => r.text === "Road mix");
+      await mockedCarplay.__selectItem(root, idx);
+      expect(controller.playMusicQueue).toHaveBeenCalled();
+    });
+
+    it("never overwrites the locked root when Music resolves late", async () => {
+      const release = holdMusic();
+      const lockListener = () =>
+        (appLockSession.onAppLockSessionChange as jest.Mock).mock.calls.at(-1)![0] as () => void;
+      (browse.listBrowseLevel as jest.Mock).mockResolvedValue({ folders: [folder("f1", "Tax 2025")], audioFiles: [] });
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+
+      (appLockSession.isAppLockEngaged as jest.Mock).mockResolvedValue(true);
+      (bootstrap.hydrateForCarPlay as jest.Mock).mockResolvedValue("locked");
+      lockListener()();
+      await settle();
+      await settle();
+      const locked = mockedCarplay.__currentRoot();
+
+      release([{ id: "pl1", title: "Secret mix" }]);
+      await settle();
+      expect(mockedCarplay.__currentRoot()).toBe(locked);
+      expect(rowsOf(locked).map((r: any) => r.text)).toEqual(["Unlock dosya.dev"]);
+    });
+
+    it("a failing music fetch leaves the first root as is", async () => {
+      (workspaceApi.getMyPermissions as jest.Mock).mockRejectedValue(new Error("offline"));
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const first = mockedCarplay.__currentRoot();
+      await settle();
+      expect(mockedCarplay.__currentRoot()).toBe(first);
+      expect(headers()).toContain("Your folders");
+    });
+
+    it("selecting a playlist plays its songs in order", async () => {
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const idx = rowsOf(mockedCarplay.__currentRoot()).findIndex((r: any) => r.text === "Road mix");
+      await mockedCarplay.__selectItem(mockedCarplay.__currentRoot(), idx);
+      expect(controller.playMusicQueue).toHaveBeenCalledWith(
+        [expect.objectContaining({ fileId: "s1" }), expect.objectContaining({ fileId: "s2" })],
+        "s1",
+        "Road mix",
+      );
+    });
   });
 
   it("shows a sign-in row instead of browsing when there is no session", async () => {

@@ -284,13 +284,13 @@ const config: ExpoConfig = {
         category: ["DEFAULT"],
         // scheme "content" is required, not decorative: the Storage Access
         // Framework hands every file manager a content:// URI, never a file://
-        // one, so a filter without it matches nothing in practice. "file" is
-        // kept as well for the pre-SAF and OEM file managers that still fire
-        // ACTION_VIEW with a file:// URI; the receiver accepts both schemes.
-        data: [
-          { scheme: "content", mimeType: "*/*" },
-          { scheme: "file", mimeType: "*/*" },
-        ],
+        // one, so a filter without it matches nothing in practice.
+        // "file" is deliberately NOT claimed. Since Android 7 a file:// URI
+        // sent to another app throws FileUriExposedException, so no real file
+        // manager needs it - and accepting it let any app point us at a path
+        // in our own sandbox (offline.db etc.) and have us copy it with our
+        // permissions. The native receiver refuses file:// as well.
+        data: [{ scheme: "content", mimeType: "*/*" }],
       },
       // The dosya TV app's QR code (https://app.dosya.dev/tv?code=...) opens
       // app/tv.tsx. /tv only, so no other app.dosya.dev link is captured.

@@ -1,12 +1,13 @@
-// /album/[id]: one album. Its photos in the timeline grid (pointers plus
-// whatever lives in the album's own folder), "Add photos" from the Photos
+// /album/[id]: one album. Its photos drawn by its kind (src/album/layouts:
+// the timeline grid for a Gallery, the route and places for a Trip, the day-by-day captioned page for a Story; pointers
+// plus whatever lives in the album's own folder), "Add photos" from the Photos
 // timeline, removal (photos in the album's folder get the move-or-trash
 // prompt, see useRemoveFromAlbum) and who can see it.
 //
 // Upload into the album's folder is not offered here yet: the phone's upload
 // flow does not take a target folder id. "Add photos" points at photos that
 // are already in dosya.
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useLocalSearchParams } from "expo-router";
@@ -18,14 +19,20 @@ import { Text } from "@/ui/Text";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
-import type { LibraryItem, LibraryScope } from "@/library/api";
+import type { LibraryItem } from "@/library/api";
 import { canAddToAlbum, canEditAlbum } from "@/album/api";
 import { useAlbum } from "@/album/hooks";
 import { useAlbumWorkspace } from "@/album/useAlbumEnabled";
 import { useRemoveFromAlbum } from "@/album/useRemoveFromAlbum";
 import { AddPhotosSheet } from "@/album/components/AddPhotosSheet";
+import { ChangeKindSheet } from "@/album/components/ChangeKindSheet";
 import { MembersSheet } from "@/album/components/MembersSheet";
-import { AlbumEmpty, SelectionBar, TimelineGrid, useSelection } from "@/album/components/TimelineGrid";
+import { AlbumEmpty, SelectionBar, useSelection } from "@/album/components/TimelineGrid";
+import { layoutOf } from "@/album/layout";
+import { GalleryBody } from "@/album/layouts/GalleryBody";
+import { BoardBody } from "@/album/layouts/BoardBody";
+import { StoryBody } from "@/album/layouts/StoryBody";
+import { TripBody } from "@/album/layouts/TripBody";
 
 export default function AlbumDetailScreen() {
   const t = useT();
@@ -34,13 +41,16 @@ export default function AlbumDetailScreen() {
   const albumId = id ?? "";
   const { wsId, workspace } = useAlbumWorkspace();
   const q = useAlbum(wsId, albumId);
-  const scope = useMemo<LibraryScope>(() => ({ albumId }), [albumId]);
   const sel = useSelection();
   // The rows the grid has loaded: a Live Photo still's twin goes with it on move or trash.
   const loaded = useRef<readonly LibraryItem[]>([]);
+  const onLoadedFiles = useCallback((files: LibraryItem[]) => { loaded.current = files; }, []);
   const remove = useRemoveFromAlbum(wsId, albumId, () => loaded.current);
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [storyCover, setStoryCover] = useState(false);
+  const [pastCover, setPastCover] = useState(false);
 
   const detail = q.data;
   const title = detail?.album.title ?? t("album.label.album");
@@ -49,6 +59,8 @@ export default function AlbumDetailScreen() {
   const isPrivate = !!detail && detail.members.length === 0;
 
   let body;
+  let story = false;
+  let coverUnderHeader = false;
   if (!wsId || q.isLoading) {
     body = <View className="flex-1 items-center justify-center"><ActivityIndicator testID="album-detail-loading" accessibilityLabel={t("common.status.loading")} /></View>;
   } else if (q.isError || !detail) {
@@ -61,8 +73,11 @@ export default function AlbumDetailScreen() {
       </AlbumEmpty>
     );
   } else {
-    body = (
-      <>
+    const layout = layoutOf(detail.album);
+    story = layout === "story";
+    coverUnderHeader = story && storyCover && !pastCover;
+    const Body = layout === "trip" ? TripBody : layout === "story" ? StoryBody : layout === "board" ? BoardBody : GalleryBody;
+    const info = (
         <View className="px-4 pb-2 pt-3">
           {detail.album.description ? (
             <Text className="mb-1.5 text-sm leading-5 text-foreground">{detail.album.description}</Text>
@@ -94,15 +109,23 @@ export default function AlbumDetailScreen() {
             </View>
           ) : null}
         </View>
-        <TimelineGrid
+    );
+    body = (
+      <>
+        {layout === "story" ? null : info}
+        <Body
           wsId={wsId}
-          scope={scope}
-          kind="media"
-          onLoadedFiles={(files) => { loaded.current = files; }}
+          albumId={albumId}
+          album={detail.album}
+          canEdit={editor}
+          onLoadedFiles={onLoadedFiles}
           selecting={sel.selecting}
           selected={sel.selected}
           onToggle={sel.toggle}
-          viewerTitle={detail.album.title}
+          onBeginSelect={editor ? (id) => { sel.start(); sel.toggle(id); } : undefined}
+          header={layout === "story" ? info : undefined}
+          onCover={layout === "story" ? setStoryCover : undefined}
+          onPastCover={layout === "story" ? setPastCover : undefined}
           empty={
             <AlbumEmpty testID="album-detail-empty" icon="images-outline" title={t("album.empty.thisAlbumIsEmpty")} description={t("album.description.gatherPhotosFromAnyFolderTheyStayWhereTheyAre")} />
           }
@@ -118,21 +141,42 @@ export default function AlbumDetailScreen() {
     );
   }
 
+  const iconColor = coverUnderHeader ? "#ffffff" : tokens.foreground;
+  // Stack.Screen goes through navigation.setOptions, which MERGES with what came
+  // before: every state sets every key it changes, or an old value sticks.
+  // A Story's header floats over the screen the whole time (flipping
+  // headerTransparent would re-layout the list mid-scroll); over the cover it is
+  // clear, white and titleless (the cover carries the title), past it the app's
+  // solid header. Every other kind gets the normal opaque header.
+  const headerLook = coverUnderHeader
+    ? { headerStyle: { backgroundColor: "transparent" }, headerTintColor: "#ffffff", headerTitleStyle: { color: "#ffffff", fontFamily: fonts.medium }, title: "" }
+    : { headerStyle: { backgroundColor: tokens.card }, headerTintColor: tokens.primaryText, headerTitleStyle: { color: tokens.foreground, fontFamily: fonts.medium }, title };
   return (
     <SafeAreaView className="flex-1 bg-background" edges={["bottom"]}>
       <Stack.Screen
         options={{
           headerShown: true,
-          title,
+          headerTransparent: story,
+          headerShadowVisible: false,
+          ...headerLook,
           headerRight: editor
             ? () => (
-              <IconButton
-                testID="album-share"
-                accessibilityLabel={t("album.heading.whoCanSeeIt")}
-                icon="person-add-outline"
-                color={tokens.foreground}
-                onPress={() => setSharing(true)}
-              />
+              <View className="flex-row items-center">
+                <IconButton
+                  testID="album-change-kind"
+                  accessibilityLabel={t("album.action.changeKind")}
+                  icon="grid-outline"
+                  color={iconColor}
+                  onPress={() => setChanging(true)}
+                />
+                <IconButton
+                  testID="album-share"
+                  accessibilityLabel={t("album.heading.whoCanSeeIt")}
+                  icon="person-add-outline"
+                  color={iconColor}
+                  onPress={() => setSharing(true)}
+                />
+              </View>
             )
             : undefined,
         }}
@@ -141,6 +185,7 @@ export default function AlbumDetailScreen() {
       {detail && wsId ? (
         <>
           <AddPhotosSheet visible={adding} wsId={wsId} albumId={albumId} albumTitle={detail.album.title} onClose={() => setAdding(false)} />
+          {editor ? <ChangeKindSheet visible={changing} wsId={wsId} album={detail.album} onClose={() => setChanging(false)} /> : null}
           <MembersSheet
             visible={sharing}
             wsId={wsId}

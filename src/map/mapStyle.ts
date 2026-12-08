@@ -90,3 +90,13 @@ export function buildMapStyle(dark: boolean, hasBasemap: boolean): StyleSpecific
     ] as StyleSpecification["layers"],
   };
 }
+
+/**
+ * The same map without its basemap text labels, for the trip route map: its own
+ * stop labels sit on the map and must not collide with town or country names.
+ * Glyphs stay declared, because the route's stop labels are text.
+ */
+export function buildMapStyleNoLabels(dark: boolean, hasBasemap: boolean): StyleSpecification {
+  const style = buildMapStyle(dark, hasBasemap);
+  return { ...style, layers: style.layers.filter((l) => l.type !== "symbol") };
+}

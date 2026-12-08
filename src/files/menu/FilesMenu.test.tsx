@@ -34,10 +34,13 @@ jest.mock("../api", () => ({ ...jest.requireActual("../api"), getFavourites: jes
 jest.mock("@/groups/api", () => ({ getGroups: jest.fn() }));
 jest.mock("@/personas/hooks", () => ({ usePersonasEntry: jest.fn() }));
 jest.mock("@/album/useAlbumEnabled", () => ({ useAlbumEnabled: jest.fn(() => false) }));
+jest.mock("@/music/useMusicEnabled", () => ({ useMusicEnabled: jest.fn(() => false) }));
 
 const mockFavourites = getFavourites as jest.Mock;
 const mockGroups = getGroups as jest.Mock;
 const mockPersonas = usePersonasEntry as jest.Mock;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const mockMusicEnabled = (require("@/music/useMusicEnabled") as { useMusicEnabled: jest.Mock }).useMusicEnabled;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const mockAlbumEnabled = (require("@/album/useAlbumEnabled") as { useAlbumEnabled: jest.Mock }).useAlbumEnabled;
 
@@ -167,6 +170,24 @@ describe("FilesMenu", () => {
     fireEvent.press(screen.getByTestId("files-menu-album"));
     expect(mockPush).toHaveBeenCalledWith("/album");
     expect(useFilesMenu.getState().open).toBe(false);
+  });
+
+  it("music row appears only when enabled", () => {
+    const { unmount } = renderMenu();
+    openMenu();
+    expect(screen.queryByTestId("files-menu-music")).toBeNull();
+    unmount();
+
+    mockMusicEnabled.mockReturnValue(true);
+    useFilesMenu.setState({ open: false });
+    renderMenu();
+    openMenu();
+    const ids = screen.getAllByTestId(/^files-menu-(album|music|view-hidden)$/).map((n) => n.props.testID as string);
+    expect(ids).toEqual(["files-menu-music", "files-menu-view-hidden"]);
+    fireEvent.press(screen.getByTestId("files-menu-music"));
+    expect(mockPush).toHaveBeenCalledWith("/music");
+    expect(useFilesMenu.getState().open).toBe(false);
+    mockMusicEnabled.mockReturnValue(false);
   });
 
   it("Android back closes the menu while open and reports it handled", () => {

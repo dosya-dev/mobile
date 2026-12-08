@@ -4,10 +4,12 @@ import { PARSER_VERSION, useMetadataStore } from "./metadataStore";
 import { usePlayerStore } from "../playerStore";
 import { extractMetadata } from "./extract";
 import { getCachedUri, setOnTrackCached } from "../cache";
+import { savedCopy } from "@/offline/read";
 import type { PlayerTrack } from "../types";
 
 jest.mock("./extract", () => ({ extractMetadata: jest.fn(async () => ({ fileId: "a", title: "Tagged", artist: "Artist", artworkUri: "file:///art.jpg", sizeBytes: 1, modifiedAt: 1 })) }));
 jest.mock("../cache", () => ({ getCachedUri: jest.fn(), setOnTrackCached: jest.fn() }));
+jest.mock("@/offline/read", () => ({ savedCopy: jest.fn(async () => null) }));
 jest.mock("expo-file-system/legacy", () => ({
   cacheDirectory: "file:///cache/",
   makeDirectoryAsync: jest.fn(async () => {}),
@@ -94,6 +96,17 @@ describe("onPlaybackStarted", () => {
     await onPlaybackStarted();
     expect(extractMetadata).toHaveBeenCalled();
     expect(TrackPlayer.updateMetadataForTrack).toHaveBeenCalledWith(0, expect.objectContaining({ title: "Tagged", artist: "Artist", artwork: "file:///art.jpg" }));
+  });
+
+  it("reads tags from the saved offline copy when the audio cache has none, and pushes them", async () => {
+    usePlayerStore.getState().setQueue([t("a")], 0, "Mix");
+    (TrackPlayer.getProgress as jest.Mock).mockResolvedValue({ position: 0, duration: 0, buffered: 0 });
+    (getCachedUri as jest.Mock).mockResolvedValue(null);
+    (savedCopy as jest.Mock).mockResolvedValueOnce({ uri: "file:///offline/a-1.mp3", version: 1, rendition: "none" });
+    await onPlaybackStarted();
+    expect(savedCopy).toHaveBeenCalledWith("a");
+    expect(extractMetadata).toHaveBeenCalledWith(t("a"), "file:///offline/a-1.mp3");
+    expect(TrackPlayer.updateMetadataForTrack).toHaveBeenCalledWith(0, expect.objectContaining({ title: "Tagged", artwork: "file:///art.jpg" }));
   });
 
   it("does not re-extract when metadata already exists and was parsed", async () => {

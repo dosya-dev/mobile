@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AlbumScreen from "./index";
 import { listLibrary } from "@/library/api";
-import { listAlbums, listPlaceTrips } from "@/album/api";
+import { createAlbum, listAlbums, listPlaceTrips } from "@/album/api";
 import { albumOnboardedKey, resetAlbumPeopleStepLaunch } from "@/album/onboardingState";
 import type { AlbumPeopleStep } from "@/album/useAlbumPeopleStep";
 
@@ -21,13 +21,15 @@ jest.mock("expo-secure-store", () => ({
 }));
 
 let mockState: "loading" | "on" | "off" = "on";
+let mockSearchOn = false;
 jest.mock("@/album/useAlbumEnabled", () => ({
   useAlbumState: () => mockState,
+  useAlbumSearchEnabled: () => mockSearchOn,
   useAlbumWorkspace: () => ({ wsId: "w1", workspace: { id: "w1", name: "Acme" } }),
   useAlbumEnabled: () => mockState === "on",
 }));
 jest.mock("@/library/api", () => ({ ...jest.requireActual("@/library/api"), listLibrary: jest.fn() }));
-jest.mock("@/album/api", () => ({ ...jest.requireActual("@/album/api"), listAlbums: jest.fn(), listPlaceTrips: jest.fn() }));
+jest.mock("@/album/api", () => ({ ...jest.requireActual("@/album/api"), listAlbums: jest.fn(), listPlaceTrips: jest.fn(), createAlbum: jest.fn() }));
 const mockCan = { create_folders: true };
 jest.mock("@/workspace/usePermissions", () => ({
   usePermissions: () => ({ can: (p: string) => (mockCan as Record<string, boolean>)[p] ?? false }),
@@ -41,6 +43,7 @@ jest.mock("@/album/useAlbumPeopleStep", () => ({ useAlbumPeopleStep: () => mockP
 const mockList = listLibrary as jest.Mock;
 const mockAlbums = listAlbums as jest.Mock;
 const mockTrips = listPlaceTrips as jest.Mock;
+const mockCreateAlbum = createAlbum as jest.Mock;
 
 function renderScreen() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { gcTime: 0 } } });
@@ -55,6 +58,7 @@ afterEach(async () => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockState = "on";
+  mockSearchOn = false;
   mockCan.create_folders = true;
   mockStore.clear();
   mockStore.set(albumOnboardedKey("w1"), "1");
@@ -72,6 +76,20 @@ describe("Album screen", () => {
     await waitFor(() => expect(mockList).toHaveBeenCalled());
     expect(mockList.mock.calls[0][0]).toMatchObject({ workspaceId: "w1", kind: "media", scope: { archived: "exclude" } });
     expect(screen.getByTestId("album-tab-photos").props.accessibilityState).toMatchObject({ selected: true });
+  });
+
+  it("shows no search icon while search inside Album is off", async () => {
+    renderScreen();
+    await waitFor(() => expect(mockList).toHaveBeenCalled());
+    expect(screen.queryByTestId("album-search-open")).toBeNull();
+  });
+
+  it("the search icon on Photos opens /album/search when search is on", async () => {
+    mockSearchOn = true;
+    renderScreen();
+    await waitFor(() => expect(mockList).toHaveBeenCalled());
+    fireEvent.press(screen.getByTestId("album-search-open"));
+    expect(mockPush).toHaveBeenCalledWith("/album/search");
   });
 
   it("a chip adds its filter to the Photos request", async () => {
@@ -159,6 +177,19 @@ describe("Album screen", () => {
     expect(await screen.findByTestId("album-new-button")).toBeTruthy();
   });
 
+  it("New album opens the kind sheet, and Create sends the picked kind then opens the album", async () => {
+    mockAlbums.mockResolvedValue([]);
+    mockCreateAlbum.mockResolvedValue({ id: "alb_new", title: "Aegean", layout: "trip" });
+    renderScreen();
+    fireEvent.press(screen.getByTestId("album-tab-albums"));
+    fireEvent.press(await screen.findByTestId("album-new-button"));
+    fireEvent.press(await screen.findByTestId("kind-trip"));
+    fireEvent.changeText(screen.getByTestId("new-album-name"), "Aegean");
+    fireEvent.press(screen.getByTestId("new-album-create"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: "/album/[id]", params: { id: "alb_new" } }));
+    expect(mockCreateAlbum).toHaveBeenCalledWith("w1", expect.objectContaining({ title: "Aegean", layout: "trip" }));
+  });
+
   it("an album card opens the album", async () => {
     mockAlbums.mockResolvedValue([
       { id: "alb_1", title: "Kaş 2024", description: null, access: "owner", created_by: "u1", owner_name: null, cover: null, count: 3, member_count: 0, is_shared: false, from: null, to: null, home_folder_id: "d1" },
@@ -181,6 +212,54 @@ describe("Album screen", () => {
     expect(screen.getByTestId("album-kind-alb_g").props.children).toBe("Gallery");
     fireEvent.press(screen.getByTestId("album-card-alb_s"));
     expect(mockPush).toHaveBeenCalledWith({ pathname: "/album/[id]", params: { id: "alb_s" } });
+  });
+
+  it("kind chips show every kind with its count, keep zero counts, and a chip lists only that kind", async () => {
+    const base = { description: null, access: "owner", created_by: "u1", owner_name: null, cover: null, count: 3, member_count: 0, is_shared: false, from: null, to: null, home_folder_id: "d1" };
+    mockAlbums.mockResolvedValue([
+      { ...base, id: "alb_t", title: "Aegean", layout: "trip" },
+      { ...base, id: "alb_g1", title: "One", layout: "gallery" },
+      { ...base, id: "alb_g2", title: "Old" },
+    ]);
+    renderScreen();
+    fireEvent.press(screen.getByTestId("album-tab-albums"));
+    await screen.findByTestId("album-card-alb_t");
+    const label = (k: string) => screen.getByTestId(`album-kind-chip-${k}`).props.accessibilityLabel;
+    expect(label("all")).toBe("All 3");
+    expect(label("gallery")).toBe("Galleries 2");
+    expect(label("trip")).toBe("Trips 1");
+    expect(label("story")).toBe("Stories 0");
+    expect(label("board")).toBe("Boards 0");
+    fireEvent.press(screen.getByTestId("album-kind-chip-trip"));
+    expect(screen.getByTestId("album-card-alb_t")).toBeTruthy();
+    expect(screen.queryByTestId("album-card-alb_g1")).toBeNull();
+    expect(screen.queryByTestId("album-card-alb_g2")).toBeNull();
+    expect(screen.getByTestId("album-kind-alb_t").props.children).toBe("Trip");
+    fireEvent.press(screen.getByTestId("album-kind-chip-all"));
+    expect(screen.getByTestId("album-card-alb_g1")).toBeTruthy();
+  });
+
+  it("a kind chip with no albums says so, and offers New album only to a role that may create", async () => {
+    const base = { description: null, access: "owner", created_by: "u1", owner_name: null, cover: null, count: 3, member_count: 0, is_shared: false, from: null, to: null, home_folder_id: "d1" };
+    mockAlbums.mockResolvedValue([{ ...base, id: "alb_t", title: "Aegean", layout: "trip" }]);
+    const view = renderScreen();
+    fireEvent.press(screen.getByTestId("album-tab-albums"));
+    await screen.findByTestId("album-card-alb_t");
+    fireEvent.press(screen.getByTestId("album-kind-chip-board"));
+    expect(screen.getByText("No boards yet")).toBeTruthy();
+    expect(screen.queryByText("No albums yet")).toBeNull();
+    expect(screen.getByTestId("album-new-button")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("album-kind-chip-all"));
+    expect(screen.queryByText("No boards yet")).toBeNull();
+    view.unmount();
+
+    mockCan.create_folders = false;
+    renderScreen();
+    fireEvent.press(screen.getByTestId("album-tab-albums"));
+    await screen.findByTestId("album-card-alb_t");
+    fireEvent.press(screen.getByTestId("album-kind-chip-story"));
+    expect(screen.getByText("No stories yet")).toBeTruthy();
+    expect(screen.queryByTestId("album-new-button")).toBeNull();
   });
 
   it("shows the intro the first time Album opens in a workspace, and only then", async () => {

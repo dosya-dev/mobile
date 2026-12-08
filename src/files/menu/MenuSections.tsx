@@ -96,9 +96,10 @@ export function WorkspaceCard({ index }: { index: number }) {
  * All, Documents, Videos, Images, Personas, Album, Hidden. Personas and Album
  * are destinations, not views: they sit in the web sidebar's place (before
  * Hidden), push their screen and are never the highlighted row. Album shows
- * only where it is open (useAlbumEnabled), right after Personas.
+ * only where it is open (useAlbumEnabled), right after Personas; Music the
+ * same (useMusicEnabled), right after Album.
  */
-export function ViewRows({ index, personas, album = false }: { index: number; personas: boolean; album?: boolean }) {
+export function ViewRows({ index, personas, album = false, music = false }: { index: number; personas: boolean; album?: boolean; music?: boolean }) {
   const t = useT();
   const router = useRouter();
   const pick = usePick();
@@ -127,6 +128,18 @@ export function ViewRows({ index, personas, album = false }: { index: number; pe
           icon="images-outline"
           label={t("album.label.album")}
           onPress={() => pick(() => router.push("/album"))}
+        />,
+      );
+    }
+    if (v.key === "hidden" && music) {
+      rows.push(
+        <MenuRow
+          key="music"
+          testID="files-menu-music"
+          index={index + rows.length}
+          icon="musical-notes"
+          label={t("music.label.music")}
+          onPress={() => pick(() => router.push("/music"))}
         />,
       );
     }

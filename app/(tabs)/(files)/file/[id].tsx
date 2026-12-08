@@ -666,9 +666,15 @@ export default function FileViewerRoute() {
     && (fileKind(file.mime_type, file.extension) === "image" || fileKind(file.mime_type, file.extension) === "video");
   const archiveMutate = albumMut.archive.mutate;
   const unarchiveMutate = albumMut.unarchive.mutate;
+  const markArchived = useViewerList((s) => s.markArchived);
   // Opened from Album's Archive tab the action is Unarchive - but only while
   // the handed-over list is the one this file came from (resolveContext's rule).
-  const unarchiveHere = listCtx.archiveMode === "unarchive" && !!file && listCtx.files.some((f) => f.id === file.id);
+  // Album search hands over 'byItem': each row says whether it is archived; a row
+  // that does not know (a person's photos, read on this phone) offers neither.
+  const handedRow = file ? listCtx.files.find((f) => f.id === file.id) : undefined;
+  const archiveAction: "archive" | "unarchive" | null = listCtx.archiveMode === "byItem" && handedRow
+    ? archivedOf(handedRow) === true ? "unarchive" : archivedOf(handedRow) === false ? "archive" : null
+    : listCtx.archiveMode === "unarchive" && !!handedRow ? "unarchive" : "archive";
 
   const moreActions: MoreAction[] = useMemo(() => {
     if (!file) return [];
@@ -724,12 +730,12 @@ export default function FileViewerRoute() {
     if (albumFile) {
       actions.push({ id: "add-to-album", label: t("album.action.addToAlbum"), icon: "albums-outline", onPress: () => setAddingToAlbum(true) });
       const onArchiveError = (e: unknown) => toast(e instanceof Error ? e.message : t("common.error.somethingWentWrong"), "error");
-      actions.push(unarchiveHere ? {
+      if (archiveAction) actions.push(archiveAction === "unarchive" ? {
         id: "unarchive",
         label: t("album.action.unarchive"),
         icon: "arrow-undo-outline",
         onPress: () => unarchiveMutate([file.id], {
-          onSuccess: () => toast(t("album.status.backInYourPhotos")),
+          onSuccess: () => { markArchived(file.id, false); toast(t("album.status.backInYourPhotos")); },
           onError: onArchiveError,
         }),
       } : {
@@ -737,7 +743,7 @@ export default function FileViewerRoute() {
         label: t("album.action.archive"),
         icon: "archive-outline",
         onPress: () => archiveMutate([file.id], {
-          onSuccess: () => toast(t("album.status.movedToArchive")),
+          onSuccess: () => { markArchived(file.id, true); toast(t("album.status.movedToArchive")); },
           onError: onArchiveError,
         }),
       });
@@ -779,7 +785,7 @@ export default function FileViewerRoute() {
       },
     });
     return actions;
-  }, [file, twinId, isVcf, expanded, restoring, router, mutations.remove, mutations.removeWithTwin, onRestoreContacts, onShareVia, offlineRow, castable, airPlay, castStatus, castDevice, activeWsId, albumFile, archiveMutate, unarchiveMutate, unarchiveHere, t]);
+  }, [file, twinId, isVcf, expanded, restoring, router, mutations.remove, mutations.removeWithTwin, onRestoreContacts, onShareVia, offlineRow, castable, airPlay, castStatus, castDevice, activeWsId, albumFile, archiveMutate, unarchiveMutate, archiveAction, markArchived, t]);
 
   // ── loading and hard failure ──────────────────────────────────────────────
   if (isLoading && !file) {
@@ -1336,4 +1342,10 @@ function NeighbourPage({ file }: { file: FileItem }) {
       </View>
     </View>
   );
+}
+
+/** A handed-over row's archive state (Album search rows carry `archived`); undefined when it does not say. */
+function archivedOf(row: object): boolean | undefined {
+  const v = (row as { archived?: unknown }).archived;
+  return typeof v === "boolean" ? v : undefined;
 }

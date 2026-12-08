@@ -8,6 +8,19 @@ describe("places helpers", () => {
     expect(tripTitle({ title_places: ["Kaş"], extra_places: 0, places: [] }, t)).toBe("Kaş");
   });
 
+  it("reads a country-only place as the country in the app language, in the title and the section heading", () => {
+    const places = [
+      { key: "IS", name: "Iceland", country_code: "IS", country: "Iceland", count: 3 },
+      { key: "TR:Kaş", name: "Kaş", country_code: "TR", country: "Türkiye", count: 2 },
+    ];
+    const trip = { title_places: ["Iceland", "Kaş"], extra_places: 0, places };
+    expect(tripTitle(trip, t, "tr")).toBe("İzlanda · Kaş");
+    expect(tripTitle(trip, t, "en")).toBe("Iceland · Kaş");
+    expect(placeLabel(places[0], t, "tr")).toBe("İzlanda");
+    expect(placeLabel(places[0], t, "en")).toBe("Iceland");
+    expect(placeLabel(places[1], t, "tr")).toBe("Kaş");
+  });
+
   it("shows the translated label for the unnamed place (key unknown), never the server's English", () => {
     const tDe = ((k: string, v?: Record<string, unknown>) => (k === "album.label.unnamedPlace" ? "Unbenannter Ort" : t(k as never, v as never))) as typeof t;
     expect(placeLabel({ key: "TR:Kaş", name: "Kaş" }, tDe)).toBe("Kaş");
@@ -39,5 +52,22 @@ describe("places helpers", () => {
     expect(cells[7]).toMatchObject({ t: "header", count: 1 });
     expect((cells[7] as { title: string }).title).toMatch(/^Unnamed place · /);
     expect((cells[0] as { title: string }).title).toMatch(/^Kaş · /);
+  });
+});
+
+describe("country names without Intl.DisplayNames (Hermes)", () => {
+  const original = Intl.DisplayNames;
+  beforeEach(() => { (Intl as { DisplayNames?: unknown }).DisplayNames = undefined; });
+  afterEach(() => { (Intl as { DisplayNames?: unknown }).DisplayNames = original; });
+
+  it("reads a country-only place from the language's table", () => {
+    const place = { key: "IS", name: "Iceland" };
+    expect(placeLabel(place, t, "tr")).toBe("İzlanda");
+    expect(placeLabel(place, t, "en")).toBe("Iceland");
+    expect(placeLabel(place, t, "ja")).toBe("アイスランド");
+  });
+
+  it("falls back to the server's name for a code the table lacks", () => {
+    expect(placeLabel({ key: "ZZ", name: "Nowhere" }, t, "tr")).toBe("Nowhere");
   });
 });

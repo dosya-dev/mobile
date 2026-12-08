@@ -33,14 +33,16 @@ describe("android intent filters", () => {
     );
   });
 
-  it("also claims VIEW for file:// URIs from older file managers", () => {
-    // Pre-SAF and some OEM file managers still fire ACTION_VIEW with a file://
-    // URI. The native receiver accepts that scheme already; without the
-    // filter entry those apps simply never list dosya.dev.
-    const view = fileViews();
-    expect(view[0].data).toEqual(
-      expect.arrayContaining([expect.objectContaining({ scheme: "file", mimeType: "*/*" })]),
-    );
+  it("does not claim file:// URIs (bounty ct_ABHg: confused deputy)", () => {
+    // A file:// filter let any app fire ACTION_VIEW at a path inside our own
+    // sandbox (file:///data/user/0/dev.dosya/files/offline/.../offline.db) and
+    // have us copy it with our permissions. Real senders use content:// since
+    // Android 7 made cross-app file:// URIs throw. The native receiver and
+    // src/share-intent/sourceGuard.ts refuse file:// too; this keeps the
+    // chooser from routing such intents to us in the first place.
+    for (const f of filters) {
+      for (const d of ([] as { scheme?: string }[]).concat(f.data ?? [])) expect(d.scheme).not.toBe("file");
+    }
   });
 
   it("claims SEND and SEND_MULTIPLE so the app appears in the share sheet", () => {

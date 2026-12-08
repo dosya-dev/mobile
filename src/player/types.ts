@@ -9,4 +9,15 @@ export interface PlayerTrack {
   /** size_bytes + updated_at from the listing - the cache invalidation key. */
   sizeBytes: number;
   modifiedAt: number;
+  /**
+   * The file version this entry stands for, when the source knows it. A saved
+   * offline copy older than this is skipped while the newer one can be fetched.
+   */
+  version?: number;
+  /** "music" for queues started from Music: only those report plays. */
+  source?: "music";
+  /** The playlist or music album the song was played from (play reporting). */
+  listId?: string | null;
+  album?: string | null;
+  durationMs?: number | null;
 }

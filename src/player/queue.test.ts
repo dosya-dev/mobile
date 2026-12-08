@@ -30,7 +30,7 @@ describe("buildTracks", () => {
   it("keeps only unlocked audio, preserving order, and maps metadata", () => {
     const tracks = buildTracks([doc("d1"), audio("a1", "one.mp3"), audio("a2", "two.mp3", "full_lock"), audio("a3", "three.mp3")], "Road trip");
     expect(tracks.map((t) => t.fileId)).toEqual(["a1", "a3"]);
-    expect(tracks[0]).toEqual({ fileId: "a1", title: "one", artist: "Road trip", extension: "mp3", sizeBytes: 1000, modifiedAt: 5 });
+    expect(tracks[0]).toEqual({ fileId: "a1", title: "one", artist: "Road trip", extension: "mp3", sizeBytes: 1000, modifiedAt: 5, version: 1 });
   });
 });
 

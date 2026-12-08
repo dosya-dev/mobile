@@ -81,7 +81,36 @@ class DosyaShareIntentModule : Module() {
   // A share sheet can hand over plain text with no stream at all (EXTRA_TEXT).
   // There is nothing to upload in that case, so it is dropped here rather than
   // opening a destination picker for a file that does not exist.
-  }.filter { it.scheme == "content" || it.scheme == "file" }
+  }.filter { isAcceptableSource(it) }
+
+  /**
+   * Only content:// from SOMEONE ELSE's provider.
+   *
+   * The copy in src/share-intent/copy.ts runs with this app's own permissions,
+   * so any URI accepted here is read as dosya.dev, not as the sender. That makes
+   * two kinds of URI a confused deputy:
+   *
+   *  - file://. A sender could name a path inside our sandbox (e.g.
+   *    /data/user/0/dev.dosya/files/offline/<account>/offline.db) and have us
+   *    read it for them. Path checks are fragile (/data/data vs /data/user/0
+   *    aliases, symlinks), and no modern sender needs file:// - since Android 7
+   *    a file:// URI crossing apps throws FileUriExposedException, so
+   *    everything real arrives as content:// through a FileProvider. Refused
+   *    outright; the manifest filter no longer claims the scheme either.
+   *  - content:// into one of OUR providers. We can read our own providers
+   *    whether or not they are exported or the sender holds a grant.
+   */
+  private fun isAcceptableSource(uri: Uri): Boolean {
+    if (uri.scheme != "content") return false
+    // ContentResolver honours a "<userId>@" prefix ("0@dev.dosya.documents"),
+    // so the vetted name must be the provider authority without it.
+    val authority = uri.authority?.substringAfterLast('@')?.takeIf { it.isNotEmpty() } ?: return false
+    val context = appContext.reactContext ?: return false
+    val ownPackage = context.packageName
+    if (authority.split(';').any { it == ownPackage || it.startsWith("$ownPackage.") }) return false
+    val owner = runCatching { context.packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
+    return owner != ownPackage
+  }
 
   /** null when the URI cannot be read at all - a revoked grant, or a provider that has gone away. */
   private fun describe(uri: Uri): Map<String, Any?>? {
@@ -92,20 +121,17 @@ class DosyaShareIntentModule : Module() {
 
     var name: String? = null
     var size: Long = 0
-    if (uri.scheme == "content") {
-      val cursor: Cursor? = runCatching {
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-      }.getOrNull() ?: return null
-      cursor?.use {
-        if (it.moveToFirst()) {
-          val nameIdx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-          if (nameIdx >= 0 && !it.isNull(nameIdx)) name = it.getString(nameIdx)
-          val sizeIdx = it.getColumnIndex(OpenableColumns.SIZE)
-          if (sizeIdx >= 0 && !it.isNull(sizeIdx)) size = it.getLong(sizeIdx)
-        }
+    // Only content:// reaches here (isAcceptableSource).
+    val cursor: Cursor = runCatching {
+      resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+    }.getOrNull() ?: return null
+    cursor.use {
+      if (it.moveToFirst()) {
+        val nameIdx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (nameIdx >= 0 && !it.isNull(nameIdx)) name = it.getString(nameIdx)
+        val sizeIdx = it.getColumnIndex(OpenableColumns.SIZE)
+        if (sizeIdx >= 0 && !it.isNull(sizeIdx)) size = it.getLong(sizeIdx)
       }
-    } else {
-      name = uri.lastPathSegment
     }
 
     return mapOf(

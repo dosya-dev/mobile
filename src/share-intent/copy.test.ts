@@ -1,5 +1,6 @@
 jest.mock("expo-file-system/legacy", () => ({
   cacheDirectory: "file:///cache/",
+  documentDirectory: "file:///private/var/mobile/Containers/Data/Application/ABC/Documents/",
   copyAsync: jest.fn(async () => {}),
   getInfoAsync: jest.fn(async () => ({ exists: true, isDirectory: false, size: 1400 })),
   deleteAsync: jest.fn(async () => {}),
@@ -83,7 +84,7 @@ describe("toUploadDrafts", () => {
     // the app. The cache copy is what uploads; keeping the original as well
     // doubles the disk cost of every file and never gets reclaimed.
     const inbox = "file:///private/var/mobile/Containers/Data/Application/ABC/Documents/Inbox/invoice.pdf";
-    const { drafts } = await toUploadDrafts([{ ...pdf, uri: inbox }]);
+    const { drafts } = await toUploadDrafts([{ ...pdf, uri: inbox }], "ios");
     expect(drafts).toHaveLength(1);
     expect(FS.deleteAsync).toHaveBeenCalledWith(inbox, { idempotent: true });
   });
@@ -98,7 +99,7 @@ describe("toUploadDrafts", () => {
   it("still produces the draft when the Inbox delete fails", async () => {
     (FS.deleteAsync as jest.Mock).mockRejectedValueOnce(new Error("EPERM"));
     const inbox = "file:///private/var/mobile/Containers/Data/Application/ABC/Documents/Inbox/a.pdf";
-    const { drafts, failed } = await toUploadDrafts([{ ...pdf, uri: inbox }]);
+    const { drafts, failed } = await toUploadDrafts([{ ...pdf, uri: inbox }], "ios");
     expect(drafts).toHaveLength(1);
     expect(failed).toEqual([]);
   });
@@ -111,5 +112,31 @@ describe("toUploadDrafts", () => {
     expect(drafts[0].folderId).toBeNull();
     expect(drafts[0].status).toBe("queued");
     expect(drafts[0].progress).toBe(0);
+  });
+
+  it("refuses a file:// URI into our own sandbox without reading it (bounty ct_ABHg)", async () => {
+    // A malicious app fired ACTION_VIEW at our offline database. The copy runs
+    // with our permissions, so it must never be attempted.
+    const evil = "file:///data/user/0/dev.dosya/files/offline/acc/offline.db";
+    const { drafts, failed } = await toUploadDrafts([{ ...pdf, uri: evil, name: "offline.db" }, pdf], "android");
+    expect(FS.copyAsync).toHaveBeenCalledTimes(1);
+    expect(FS.copyAsync).not.toHaveBeenCalledWith(expect.objectContaining({ from: evil }));
+    expect(failed).toEqual(["offline.db"]);
+    expect(drafts.map((d) => d.name)).toEqual(["invoice-2026.pdf"]);
+  });
+
+  it("refuses content:// into our own provider", async () => {
+    const own = "content://dev.dosya.documents/document/1";
+    const { failed } = await toUploadDrafts([{ ...pdf, uri: own }], "android");
+    expect(FS.copyAsync).not.toHaveBeenCalled();
+    expect(failed).toEqual([pdf.name]);
+  });
+
+  it("refuses an iOS path that climbs out of the Inbox into the container", async () => {
+    const escape = "file:///private/var/mobile/Containers/Data/Application/ABC/Documents/Inbox/../offline/offline.db";
+    const { failed } = await toUploadDrafts([{ ...pdf, uri: escape }], "ios");
+    expect(FS.copyAsync).not.toHaveBeenCalled();
+    expect(FS.deleteAsync).not.toHaveBeenCalled();
+    expect(failed).toEqual([pdf.name]);
   });
 });

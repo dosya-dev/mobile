@@ -9,6 +9,7 @@
  */
 import { apiRequest, ApiError } from "@/api";
 import type { LibraryItem } from "@/library/api";
+import { albumSearchParams, type ParsedAlbumQuery } from "./searchQuery";
 
 export type AlbumRole = "viewer" | "contributor" | "editor";
 /** What the caller may do in an album. `owner` is the creator, never a stored role. */
@@ -87,8 +88,9 @@ export async function listAlbums(ws: string): Promise<AlbumSummary[]> {
   return data.albums ?? [];
 }
 
-export async function createAlbum(ws: string, input: { title: string; fileIds?: string[] }): Promise<AlbumRow> {
+export async function createAlbum(ws: string, input: { title: string; fileIds?: string[]; layout?: string }): Promise<AlbumRow> {
   const body: Record<string, unknown> = { workspace_id: ws, title: input.title };
+  if (input.layout) body.layout = input.layout;
   if (input.fileIds && input.fileIds.length > 0) body.file_ids = input.fileIds;
   const data = await apiRequest<{ ok: true; album: AlbumRow }>("/api/albums", { method: "POST", body });
   return data.album;
@@ -181,6 +183,9 @@ export interface PlaceSection {
   to: number;
   from_day: string;
   to_day: string;
+  /** Where the place sits on the map; absent on an older server, which then gets no route map. */
+  latitude?: number;
+  longitude?: number;
   count: number;
   items: LibraryItem[];
 }
@@ -215,8 +220,154 @@ export function isAlbumNotEnabled(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404 && err.message === "album_not_enabled";
 }
 
+/**
+ * True when a search route refused because Album, or search inside it, is off
+ * for this workspace (404 album_not_enabled or album_search_not_enabled): say
+ * "not available", never offer a retry.
+ */
+export function isAlbumSearchOff(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404 && (err.message === "album_not_enabled" || err.message === "album_search_not_enabled");
+}
+
 /** GET /api/albums/places/trip: one trip with its photos grouped by place. 404 when the id no longer names a trip. */
 export async function getPlaceTrip(ws: string, tripId: string): Promise<PlaceTripDetail> {
   const data = await apiRequest<{ ok: true } & PlaceTripDetail>(`/api/albums/places/trip?${q(ws, { id: tripId, tz_offset: tzOffset() })}`);
   return { trip: data.trip, sections: data.sections ?? [] };
+}
+
+/** One place on an album's Trip map: a Places trip section without `from`/`to`, which this route does not send. */
+export type AlbumPlaceSection = Omit<PlaceSection, "from" | "to">;
+
+export interface AlbumPlaces {
+  sections: AlbumPlaceSection[];
+  /** Photos and videos with no location; nothing is dropped. */
+  noLocation: LibraryItem[];
+  truncated: boolean;
+}
+
+/** PATCH /api/albums/:id: change the album's kind. Photos, members and folder stay. */
+export async function updateAlbumLayout(ws: string, albumId: string, layout: string): Promise<AlbumRow> {
+  const data = await apiRequest<{ ok: true; album: AlbumRow }>(`/api/albums/${id(albumId)}`, { method: "PATCH", body: { workspace_id: ws, layout } });
+  return data.album;
+}
+
+export async function listAlbumCaptions(ws: string, albumId: string): Promise<{ day: string; caption: string }[]> {
+  const data = await apiRequest<{ ok: true; captions?: { day: string; caption: string }[] }>(`/api/albums/${id(albumId)}/captions?${q(ws)}`);
+  return data.captions ?? [];
+}
+
+/** An empty caption deletes the day's caption. */
+export async function putAlbumCaption(ws: string, albumId: string, day: string, caption: string): Promise<void> {
+  await apiRequest(`/api/albums/${id(albumId)}/captions/${id(day)}`, { method: "PUT", body: { workspace_id: ws, caption } });
+}
+
+export async function getAlbumPlaces(ws: string, albumId: string): Promise<AlbumPlaces> {
+  const data = await apiRequest<{ ok: true; sections?: AlbumPlaceSection[]; no_location?: LibraryItem[]; truncated?: boolean }>(
+    `/api/albums/${id(albumId)}/places?${q(ws, { tz_offset: tzOffset() })}`,
+  );
+  return { sections: data.sections ?? [], noLocation: data.no_location ?? [], truncated: data.truncated === true };
+}
+
+// ── Search inside Photos (GET /api/albums/search and /search/place) ─────
+// Mirrors apps/web/src/lib/album-api.ts searchAlbum / searchAlbumPlace.
+
+/** A search hit: a Library row, marked when it sits in the viewer's own archive. */
+export interface SearchItem extends LibraryItem {
+  /** Absent only on a row built on this phone (a person alone), whose archive state is unknown. */
+  archived?: boolean;
+  /** How it matched: what is in the photo (AI search) or its name, camera or place. */
+  match?: "content" | "meta";
+}
+
+/** A place whose name matched, with how many of the viewer's photos are there. */
+export interface SearchPlace {
+  /** A town index or `cc:<CC>`: the place screen's route key. */
+  key: string;
+  name: string;
+  country_code: string;
+  country: string;
+  count: number;
+  cover_file_id: string;
+}
+
+/**
+ * What the search says about the AI content part. `reason: null` with
+ * `available: false` means it was not asked (a later page, no text), not that
+ * it is missing.
+ */
+export interface SearchContent {
+  available: boolean;
+  partial?: boolean;
+  reason: null | "not_in_plan" | "off" | "busy" | "unavailable";
+  /** The viewer may switch AI search on in Settings (owner, or change_ai_search). */
+  can_enable: boolean;
+  indexing_pending: number;
+}
+
+export interface AlbumSearchResult {
+  places: SearchPlace[];
+  albums: AlbumSummary[];
+  items: SearchItem[];
+  /** Page on this, never on page length: a page may come back short with more behind it. */
+  nextCursor: string | null;
+  content: SearchContent;
+}
+
+export const CONTENT_NOT_ASKED: SearchContent = { available: false, reason: null, can_enable: false, indexing_pending: 0 };
+
+/**
+ * One page of search results. Only the parsed query's q, range and country
+ * codes travel (albumSearchParams); the person stays on this phone. With
+ * `idsOnly` the server answers up to 1,000 ranked rows and nothing else, for
+ * a caller that keeps only one person's photos.
+ */
+export async function searchAlbum(
+  ws: string,
+  p: ParsedAlbumQuery,
+  opts: { cursor?: string | null; idsOnly?: boolean; signal?: AbortSignal; tzOffset?: number } = {},
+): Promise<AlbumSearchResult> {
+  const params = albumSearchParams(p, opts.tzOffset ?? -new Date().getTimezoneOffset());
+  params.set("workspace_id", ws);
+  if (opts.cursor) params.set("cursor", opts.cursor);
+  if (opts.idsOnly) params.set("ids_only", "1");
+  const data = await apiRequest<{
+    ok: true; places?: SearchPlace[]; albums?: AlbumSummary[]; items?: SearchItem[]; next_cursor?: string | null; content?: SearchContent;
+  }>(`/api/albums/search?${params.toString()}`, opts.signal ? { signal: opts.signal } : {});
+  return {
+    places: data.places ?? [],
+    albums: data.albums ?? [],
+    items: data.items ?? [],
+    nextCursor: data.next_cursor ?? null,
+    content: data.content ?? CONTENT_NOT_ASKED,
+  };
+}
+
+export interface AlbumPlacePage {
+  place: { key: string; name: string; country_code: string; country: string };
+  items: SearchItem[];
+  nextCursor: string | null;
+  /** The server read only the newest PLACES_MAX_ITEMS geotagged photos. */
+  truncated: boolean;
+}
+
+/** One page of a search place's photos, newest first. */
+export async function searchAlbumPlace(ws: string, key: string, cursor?: string | null): Promise<AlbumPlacePage> {
+  const extra: Record<string, string> = { key, tz_offset: tzOffset() };
+  if (cursor) extra.cursor = cursor;
+  const data = await apiRequest<{ ok: true; place: AlbumPlacePage["place"]; items?: SearchItem[]; next_cursor?: string | null; truncated?: boolean }>(
+    `/api/albums/search/place?${q(ws, extra)}`,
+  );
+  return { place: data.place, items: data.items ?? [], nextCursor: data.next_cursor ?? null, truncated: data.truncated === true };
+}
+
+/** `prev` then the items of `next` not already shown (an offset cursor may repeat a row). */
+export function mergeSearchItems<T extends { id: string }>(prev: T[], next: T[]): T[] {
+  const seen = new Set(prev.map((x) => x.id));
+  const out = [...prev];
+  for (const x of next) {
+    if (seen.has(x.id)) continue;
+    seen.add(x.id);
+    out.push(x);
+  }
+  return out;
 }

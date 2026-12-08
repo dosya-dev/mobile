@@ -23,8 +23,12 @@ export interface Workspace {
   default_region?: string;
   /** Album switched on for this workspace (admin switch); absent on older servers. */
   album_enabled?: number;
+  /** Album search switched on for this workspace (admin switch); absent on older servers. */
+  album_search_enabled?: number;
   /** End-to-end encrypted workspace (non-zero): Album never runs there. */
   e2ee_mode?: number;
+  /** Music switched on for this workspace (admin switch); absent on older servers. */
+  music_enabled?: 0 | 1;
 }
 
 export interface FileItem {

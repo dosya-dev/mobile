@@ -7,7 +7,7 @@ import { beginSession, __resetSessionForTests, type OfflineSession } from "./ses
 import {
   OFFLINE_SCHEMA_VERSION, addMembers, applyMembers, closeOfflineDb, inTransaction, schemaVersion, deleteFileRows, deletePin, getFileRow, hasLivePin, listChildren,
   listFiles, listFolders, listMembers, listPins, openOfflineDb, orphanedFiles, pinRevision, publishSaved,
-  replaceFolders, setPinChecked, setPinStatus, setRendition, upsertMeta, upsertPin,
+  replaceFolders, setPinChecked, addMusicListPin, listMusicListPins, removeMusicListPins, setPinStatus, setRendition, upsertMeta, upsertPin,
 } from "./db";
 import type { DesiredFile } from "./types";
 
@@ -190,6 +190,33 @@ describe("offline db", () => {
     await openOfflineDb(s);
     expect(await getFileRow(s, "old")).toMatchObject({ saved_version: 1, saved_ext: null });
     expect(await schemaVersion(s)).toBe(OFFLINE_SCHEMA_VERSION);
+  });
+
+  it("migrates a version-1 database to music_list_pins", async () => {
+    await closeOfflineDb();
+    resetSqlite();
+    const raw = await (SQLite.openDatabaseAsync as jest.Mock)("offline.db", undefined, s.root);
+    await raw.execAsync(`CREATE TABLE pins (id TEXT PRIMARY KEY, kind TEXT NOT NULL, workspace_id TEXT NOT NULL, name TEXT NOT NULL,
+      created_at INTEGER NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', last_checked_at INTEGER, last_error TEXT);
+      INSERT INTO pins (id, kind, workspace_id, name, created_at, revision) VALUES ('a', 'file', 'w1', 'a', 1, 1);
+      PRAGMA user_version = 1;`);
+    await openOfflineDb(s);
+    expect(OFFLINE_SCHEMA_VERSION).toBe(2);
+    expect(await schemaVersion(s)).toBe(2);
+    expect((await listPins(s)).map((p) => p.id)).toEqual(["a"]);
+    await addMusicListPin(s, { list_id: "L1", file_id: "a", owns_pin: 1 });
+    expect(await listMusicListPins(s)).toEqual([{ list_id: "L1", file_id: "a", owns_pin: 1 }]);
+  });
+
+  it("removeMusicListPins returns owned songs no other list holds, and hands the rest on", async () => {
+    await addMusicListPin(s, { list_id: "L1", file_id: "own", owns_pin: 1 });
+    await addMusicListPin(s, { list_id: "L1", file_id: "shared", owns_pin: 1 });
+    await addMusicListPin(s, { list_id: "L1", file_id: "files", owns_pin: 0 });
+    await addMusicListPin(s, { list_id: "L2", file_id: "shared", owns_pin: 0 });
+    // Re-recording never takes ownership away.
+    await addMusicListPin(s, { list_id: "L1", file_id: "own", owns_pin: 0 });
+    expect(await removeMusicListPins(s, "L1")).toEqual(["own"]);
+    expect(await listMusicListPins(s)).toEqual([{ list_id: "L2", file_id: "shared", owns_pin: 1 }]);
   });
 
   it("an ended session never reopens its database", async () => {

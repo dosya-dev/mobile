@@ -25,7 +25,7 @@ import {
 import { finalPath } from "./store";
 import * as sync from "./sync";
 import { useOfflineStore } from "./offlineStore";
-import { LARGE_FOLDER_BYTES, canPin, estimateFolder, pinFile, pinFolder, removeAll, unpin } from "./pins";
+import { LARGE_FOLDER_BYTES, canPin, estimateFolder, pinFile, pinFiles, pinFolder, removeAll, unpin, unpinFiles } from "./pins";
 import type { FileItem, FolderItem } from "@/files/types";
 import type { DesiredFile } from "./types";
 
@@ -85,6 +85,31 @@ describe("canPin", () => {
   });
 });
 
+describe("pinFiles", () => {
+  it("pins a batch in one go: one refresh, one sync, restricted and existing reported", async () => {
+    await pinFile(fileItem("old", { current_version: 5 }), "w1");
+    const before = await pinRevision(s, "old");
+    const syncSpy = jest.spyOn(sync, "runOfflineSync").mockResolvedValue();
+    const refresh = jest.spyOn(useOfflineStore.getState(), "refresh");
+    const r = await pinFiles([fileItem("a"), fileItem("b"), fileItem("old"), fileItem("lk", { lock_mode: "view_only" }), fileItem("a")], "w1");
+    expect(r).toEqual({ pinned: ["a", "b"], existing: ["old"], failed: [{ id: "lk", reason: "restricted" }] });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    expect(syncSpy).toHaveBeenCalledWith({ reason: "pin" });
+    expect(await pinRevision(s, "old")).toBe(before);
+    expect((await listMembers(s)).map((m) => m.file_id).sort()).toEqual(["a", "b", "old"]);
+    syncSpy.mockRestore();
+  });
+
+  it("starts no sync when nothing new was pinned", async () => {
+    const syncSpy = jest.spyOn(sync, "runOfflineSync").mockResolvedValue();
+    const r = await pinFiles([fileItem("lk", { lock_mode: "full_lock" })], "w1");
+    expect(r.pinned).toEqual([]);
+    expect(syncSpy).not.toHaveBeenCalled();
+    syncSpy.mockRestore();
+  });
+});
+
 describe("unpin", () => {
   it("unpin offline frees space at once, no API call", async () => {
     await plant("P", ["a", "b"]);
@@ -114,6 +139,20 @@ describe("unpin", () => {
     await unpin("P");
     expect(orphanTask.cancelAsync).toHaveBeenCalled();
     expect(sharedTask.cancelAsync).not.toHaveBeenCalled();
+  });
+
+  it("unpinFiles drops many pins like unpin, keeping files another pin covers, in one refresh", async () => {
+    await plant("P", ["a", "shared"]);
+    await plant("Q", ["b"]);
+    await plant("R", ["shared"]);
+    // Same spy shape as the pinFiles test (zustand copies the spied fn into each new state).
+    const refresh = jest.spyOn(useOfflineStore.getState(), "refresh");
+    const before = refresh.mock.calls.length;
+    await unpinFiles(["P", "Q"]);
+    expect(refresh.mock.calls.length - before).toBe(1);
+    expect((await listPins(s)).map((p) => p.id)).toEqual(["R"]);
+    expect((await listFiles(s)).map((f) => f.file_id)).toEqual(["shared"]);
+    expect(filesUnder(s.root)).toEqual([finalPath(s, "shared", 1, "txt")]);
   });
 
   it("re-pinning after unpin gets a higher revision", async () => {

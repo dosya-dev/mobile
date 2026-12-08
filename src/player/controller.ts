@@ -9,6 +9,7 @@ import { cacheTrack, cancelCachingExcept, getCachedUri, markPlayed } from "./cac
 import { extractMetadataFromUrl } from "./metadata/extract";
 import { getForTrack, isStaleParse } from "./metadata/metadataStore";
 import type { PlayerTrack } from "./types";
+import { isPlayableTrack } from "@/music/tracks";
 import type { FileItem } from "@/files/types";
 import { localDigits } from "@/lib/format-locale";
 
@@ -124,6 +125,36 @@ export async function playFileQueue(
   }
   const found = tracks.findIndex((t) => t.fileId === startFileId);
   await startQueue(tracks, Math.max(0, found), sourceName);
+  return true;
+}
+
+/**
+ * Play a queue built by Music (playlist, album, library view), starting at one
+ * song. Same serialized, lazy-URL path as playFileQueue; every entry is tagged
+ * source "music" so the plays reporter counts it. Unplayable formats are
+ * dropped, and a queue past the cap keeps the chosen song in the window.
+ * Returns false (queue untouched) when the chosen song itself can't play here.
+ */
+export async function playMusicQueue(tracks: PlayerTrack[], startFileId: string, sourceName: string): Promise<boolean> {
+  const playable = tracks.filter(isPlayableTrack).map((x) => ({ ...x, source: "music" as const }));
+  if (playable.length === 0) {
+    toast(t("common.error.thisFileCanTBePlayed"));
+    return false;
+  }
+  let start = playable.findIndex((x) => x.fileId === startFileId);
+  // The chosen song is one this phone can't decode: say so, and leave whatever
+  // is playing alone rather than starting some other song from the list.
+  if (start < 0) {
+    toast(t("common.error.thisFileCanTBePlayed"));
+    return false;
+  }
+  let queue = playable;
+  if (playable.length > QUEUE_CAP) {
+    const from = start < QUEUE_CAP ? 0 : Math.min(start, playable.length - QUEUE_CAP);
+    queue = playable.slice(from, from + QUEUE_CAP);
+    start -= from;
+  }
+  await startQueue(queue, start, sourceName);
   return true;
 }
 
@@ -352,4 +383,16 @@ async function stopAndClearImpl(): Promise<void> {
 
 export function stopAndClear(): Promise<void> {
   return serialized(stopAndClearImpl);
+}
+
+/**
+ * Stop and clear only when the queue is a Music queue. Serialized, so it runs
+ * after any start still in flight and sees the queue that start installed - a
+ * workspace switch while a Music queue is resolving its first URL must still
+ * end in silence.
+ */
+export function clearMusicQueue(): Promise<void> {
+  return serialized(async () => {
+    if (usePlayerStore.getState().queue.some((x) => x.source === "music")) await stopAndClearImpl();
+  });
 }

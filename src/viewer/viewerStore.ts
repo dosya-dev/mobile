@@ -24,14 +24,20 @@ export interface ViewerContext {
   sourceName: string;
 }
 
-/** What the viewer's Album archive action does: Album's Archive tab hands over 'unarchive'. */
-export type ViewerArchiveMode = "archive" | "unarchive";
+/**
+ * What the viewer's Album archive action does: Album's Archive tab hands over
+ * 'unarchive'; Album search hands over 'byItem' (each list row's `archived`:
+ * true = Unarchive, false = Archive, absent = unknown, so no archive action).
+ */
+export type ViewerArchiveMode = "archive" | "unarchive" | "byItem";
 
 interface ViewerListState extends ViewerContext {
   archiveMode: ViewerArchiveMode;
   /** `archiveMode` defaults to 'archive' on every hand-off, so it never leaks from the Archive tab to another list. */
   setViewerList: (files: FileItem[], sourceName: string, archiveMode?: ViewerArchiveMode) => void;
   clearViewerList: () => void;
+  /** 'byItem' lists only: the viewer archived or unarchived this row, so the list (and the next action) says so. */
+  markArchived: (fileId: string, archived: boolean) => void;
 }
 
 export const useViewerList = create<ViewerListState>((set) => ({
@@ -40,6 +46,9 @@ export const useViewerList = create<ViewerListState>((set) => ({
   archiveMode: "archive",
   setViewerList: (files, sourceName, archiveMode = "archive") => set({ files, sourceName, archiveMode }),
   clearViewerList: () => set({ files: [], sourceName: "dosya", archiveMode: "archive" }),
+  markArchived: (fileId, archived) => set((s) => (s.archiveMode !== "byItem" || !s.files.some((f) => f.id === fileId)
+    ? s
+    : { files: s.files.map((f) => (f.id === fileId ? { ...f, archived } as FileItem : f)) })),
 }));
 
 export interface ResolvedContext {

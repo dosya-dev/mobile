@@ -35,7 +35,15 @@ const BOX = StyleSheet.create({
  *
  * `variant="list"` renders a small 40pt square; `variant="grid"` fills a square tile.
  */
-export function FileThumb({ file, variant, live }: { file: FileItem; variant: "list" | "grid" | "photo"; live?: boolean }) {
+export function FileThumb({ file, variant, live, columns = 3, aspectRatio, onImageSize }: {
+  file: FileItem; variant: "list" | "grid" | "photo"; live?: boolean;
+  /** Tiles across the window, to pick the derivative (3 by default; the Board is 2-up). */
+  columns?: number;
+  /** Draws the box at this shape instead of square (the Board's own-shape tiles). */
+  aspectRatio?: number;
+  /** Reports the picture's pixel size once it has loaded. */
+  onImageSize?: (width: number, height: number) => void;
+}) {
   const { tokens } = useColorTheme();
   const kind = fileKind(file.mime_type, file.extension);
   const isGrid = variant !== "list";
@@ -47,7 +55,7 @@ export function FileThumb({ file, variant, live }: { file: FileItem; variant: "l
   // Grid tiles are a third of the window wide (both grids are 3-up); in
   // physical pixels that picks the derivative (see gridThumbSize).
   const { width: windowWidth } = useWindowDimensions();
-  const tilePx = isGrid ? PixelRatio.getPixelSizeForLayoutSize(windowWidth / 3) : undefined;
+  const tilePx = isGrid ? PixelRatio.getPixelSizeForLayoutSize(windowWidth / columns) : undefined;
   const candidates = useMemo(
     () => (kind === "image" ? thumbCandidates(file, variant === "list" ? "list" : "grid", tilePx) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -80,7 +88,7 @@ export function FileThumb({ file, variant, live }: { file: FileItem; variant: "l
       // on a Galaxy A06, 11-27). The box's own tint is what shows until the
       // picture arrives; there used to be a pulsing layer over it, plus a
       // state change and a second render per tile to take it away again.
-      <View testID="file-thumb" style={[variant === "photo" ? BOX.photo : isGrid ? BOX.grid : BOX.list, { backgroundColor: tokens.muted }]}>
+      <View testID="file-thumb" style={[variant === "photo" ? BOX.photo : isGrid ? BOX.grid : BOX.list, aspectRatio ? { aspectRatio } : null, { backgroundColor: tokens.muted }]}>
         <ExpoImage
           testID={`thumb-img-${file.id}`}
           // Smart Invert must leave photos (and coloured icons) as they are.
@@ -96,6 +104,7 @@ export function FileThumb({ file, variant, live }: { file: FileItem; variant: "l
           // A view-only or locked file renders but is never written to disk.
           cachePolicy={imageCachePolicy(file)}
           recyclingKey={source.uri}
+          onLoad={onImageSize ? (e) => { if (e?.source?.width && e.source.height) onImageSize(e.source.width, e.source.height); } : undefined}
           onError={(e) => {
             const reason = e?.error ?? "unknown";
             // A cancelled request is not a broken URL. Scrolling past a row

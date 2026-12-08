@@ -5,14 +5,14 @@
 // first visit per workspace on this phone opens the intro (/album/onboarding);
 // later visits open its People step on its own, once per app launch, while
 // Personas still needs the Vault passphrase.
-// Mirrors web's pages/album/layout.tsx.
+// Where search inside Album is on, a search icon on the Photos tab opens
+// /album/search. Mirrors web's pages/album/layout.tsx.
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useRouter } from "expo-router";
 import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
-import { PromptDialog } from "@/ui/PromptDialog";
 import { Text } from "@/ui/Text";
 import { toast } from "@/ui/toast";
 import { fonts } from "@/theme/fonts";
@@ -23,14 +23,17 @@ import { PLACES_MAX_ITEMS } from "@/album/api";
 import { usePermissions } from "@/workspace/usePermissions";
 import { usePullRefresh } from "@/lib/usePullRefresh";
 import type { LibraryFilter, LibraryScope } from "@/library/api";
-import { useAlbumState, useAlbumWorkspace } from "@/album/useAlbumEnabled";
+import { useAlbumSearchEnabled, useAlbumState, useAlbumWorkspace } from "@/album/useAlbumEnabled";
 import { useAlbumMutations, useAlbums, usePlaceTrips } from "@/album/hooks";
 import { claimAlbumPeopleStep, hasSeenAlbumOnboarding } from "@/album/onboardingState";
 import { useAlbumPeopleStep } from "@/album/useAlbumPeopleStep";
 import { AlbumTabs, type AlbumTab, type AlbumTabKey } from "@/album/components/AlbumTabs";
 import { PhotoChips } from "@/album/components/PhotoChips";
+import { layoutOf, type AlbumLayout } from "@/album/layout";
+import type { MessageKey } from "@/i18n/keys";
 import { AlbumCard } from "@/album/components/AlbumCard";
 import { PlaceCard } from "@/album/components/PlaceCard";
+import { NewAlbumSheet } from "@/album/components/NewAlbumSheet";
 import { AddToAlbumSheet } from "@/album/components/AddToAlbumSheet";
 import { AlbumEmpty, SelectionBar, TimelineGrid, useSelection } from "@/album/components/TimelineGrid";
 
@@ -98,8 +101,28 @@ function SelectButton({ onPress }: { onPress: () => void }) {
   );
 }
 
+/** The Photos tab's search icon: opens /album/search. Only where search inside Album is on. */
+function SearchButton() {
+  const t = useT();
+  const router = useRouter();
+  const { tokens } = useColorTheme();
+  return (
+    <Pressable
+      testID="album-search-open"
+      accessibilityRole="button"
+      accessibilityLabel={t("album.search.label")}
+      onPress={() => router.push("/album/search")}
+      hitSlop={10}
+      className="min-h-[44px] justify-center ps-3"
+    >
+      <Icon name="search" size={20} color={tokens.foreground} />
+    </Pressable>
+  );
+}
+
 function PhotosTab({ wsId }: { wsId: string }) {
   const t = useT();
+  const searchOn = useAlbumSearchEnabled();
   const [filter, setFilter] = useState<LibraryFilter | null>(null);
   const scope = useMemo<LibraryScope>(() => (filter ? { archived: "exclude", filter } : { archived: "exclude" }), [filter]);
   const sel = useSelection();
@@ -121,6 +144,7 @@ function PhotosTab({ wsId }: { wsId: string }) {
     <View className="flex-1" testID="album-photos">
       <View className="flex-row items-center">
         <View className="min-w-0 flex-1"><PhotoChips value={filter} onChange={setFilter} /></View>
+        {sel.selecting || !searchOn ? null : <SearchButton />}
         {sel.selecting ? null : <SelectButton onPress={sel.start} />}
       </View>
       <TimelineGrid
@@ -152,26 +176,15 @@ function AlbumsTab({ wsId }: { wsId: string }) {
   const router = useRouter();
   const { tokens } = useColorTheme();
   const albums = useAlbums(wsId);
-  const m = useAlbumMutations(wsId);
   const pull = usePullRefresh(() => albums.refetch());
   const [naming, setNaming] = useState(false);
+  const [kind, setKind] = useState<AlbumLayout | null>(null);
+  const all = albums.data ?? [];
+  const shown = kind ? all.filter((a) => layoutOf(a) === kind) : all;
   // An album is a folder: a role that may not create folders gets no New album (the server would refuse).
   const canCreate = usePermissions().can("create_folders");
 
-  const create = (raw: string) => {
-    setNaming(false);
-    const title = raw.trim();
-    if (!title) return;
-    m.create.mutate(
-      { title },
-      {
-        onSuccess: (album) => router.push({ pathname: "/album/[id]", params: { id: album.id } }),
-        onError: (e) => toast(e instanceof Error ? e.message : t("common.error.somethingWentWrong"), "error"),
-      },
-    );
-  };
-
-  const newButton = <Button testID="album-new-button" title={t("album.label.newAlbum")} onPress={() => setNaming(true)} loading={m.create.isPending} />;
+  const newButton = <Button testID="album-new-button" title={t("album.label.newAlbum")} onPress={() => setNaming(true)} />;
 
   let body;
   if (albums.isLoading) {
@@ -187,7 +200,7 @@ function AlbumsTab({ wsId }: { wsId: string }) {
       <FlatList
         testID="album-list"
         // An odd count gets a blank partner, so the last card keeps its column's width.
-        data={padPairs(albums.data ?? [])}
+        data={padPairs(shown)}
         keyExtractor={(a, i) => a?.id ?? `pad-${i}`}
         numColumns={2}
         columnWrapperStyle={{ gap: 12 }}
@@ -200,7 +213,7 @@ function AlbumsTab({ wsId }: { wsId: string }) {
           )
         }
         ListHeaderComponent={
-          canCreate && (albums.data?.length ?? 0) > 0 ? (
+          canCreate && shown.length > 0 ? (
             <Pressable testID="album-new-empty" accessibilityRole="button" onPress={() => setNaming(true)} className="mb-1 min-h-[44px] flex-row items-center gap-2 self-start">
               <Icon name="add" size={20} color={tokens.primaryText} />
               <Text className="text-[15px]" style={{ color: tokens.primaryText, fontFamily: fonts.medium }}>{t("album.label.newAlbum")}</Text>
@@ -208,7 +221,7 @@ function AlbumsTab({ wsId }: { wsId: string }) {
           ) : null
         }
         ListEmptyComponent={
-          <AlbumEmpty testID="album-list-empty" icon="albums-outline" title={t("album.empty.noAlbumsYet")} description={t("album.description.gatherPhotosFromAnyFolderTheyStayWhereTheyAre")}>
+          <AlbumEmpty testID="album-list-empty" icon="albums-outline" title={kind ? t("album.empty.noAlbumsOfKind", { kind }) : t("album.empty.noAlbumsYet")} description={t("album.description.gatherPhotosFromAnyFolderTheyStayWhereTheyAre")}>
             {canCreate ? newButton : null}
           </AlbumEmpty>
         }
@@ -219,15 +232,56 @@ function AlbumsTab({ wsId }: { wsId: string }) {
 
   return (
     <View className="flex-1" testID="album-albums">
+      {all.length > 0 ? <KindChips albums={all} value={kind} onChange={setKind} /> : null}
       {body}
-      <PromptDialog
+      <NewAlbumSheet
         visible={naming && canCreate}
-        title={t("album.label.newAlbum")}
-        placeholder={t("album.placeholder.albumName")}
-        confirmLabel={t("common.action.create")}
-        onCancel={() => setNaming(false)}
-        onSubmit={create}
+        wsId={wsId}
+        onClose={() => setNaming(false)}
+        onCreated={(album) => router.push({ pathname: "/album/[id]", params: { id: album.id } })}
       />
+    </View>
+  );
+}
+
+const KIND_CHIPS: readonly { key: AlbumLayout; label: MessageKey }[] = [
+  { key: "gallery", label: "album.label.kindsGalleries" },
+  { key: "trip", label: "album.label.kindsTrips" },
+  { key: "story", label: "album.label.kindsStories" },
+  { key: "board", label: "album.label.kindsBoards" },
+];
+
+/** The Albums tab's kind chips: All plus one per kind, each with its count. A kind with none still shows. */
+function KindChips({ albums, value, onChange }: { albums: { layout?: string | null }[]; value: AlbumLayout | null; onChange: (v: AlbumLayout | null) => void }) {
+  const t = useT();
+  const counts: Record<AlbumLayout, number> = { gallery: 0, trip: 0, story: 0, board: 0 };
+  for (const a of albums) counts[layoutOf(a)] += 1;
+  const chips: { key: AlbumLayout | null; label: string; count: number }[] = [
+    { key: null, label: t("common.label.all"), count: albums.length },
+    ...KIND_CHIPS.map((c) => ({ key: c.key, label: t(c.label), count: counts[c.key] })),
+  ];
+  return (
+    <View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-4 pt-2.5">
+        {chips.map((c) => {
+          const on = c.key === value;
+          return (
+            <Pressable
+              key={c.key ?? "all"}
+              testID={`album-kind-chip-${c.key ?? "all"}`}
+              accessibilityRole="button"
+              accessibilityLabel={`${c.label} ${formatNumber(c.count)}`}
+              accessibilityState={{ selected: on }}
+              onPress={() => onChange(c.key)}
+              hitSlop={{ top: 6, bottom: 6 }}
+              className={"h-8 flex-row items-center gap-1.5 rounded-full border px-3.5 " + (on ? "border-foreground bg-foreground" : "border-border bg-card")}
+            >
+              <Text className={"text-[13px] " + (on ? "text-background" : "text-foreground")} style={{ fontFamily: fonts.medium }}>{c.label}</Text>
+              <Text className={"text-[13px] " + (on ? "text-background" : "text-muted-foreground")}>{formatNumber(c.count)}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 }

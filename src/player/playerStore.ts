@@ -17,6 +17,12 @@ interface PlayerState {
   shuffled: boolean;
   repeatMode: RepeatModeSetting;
   sourceName: string | null;
+  /**
+   * Bumped by every setQueue (a new queue was started), never by reorders.
+   * Lets listeners tell "the same song started again in a fresh queue" from
+   * an echo of the track already playing.
+   */
+  queueGeneration: number;
   setQueue: (queue: PlayerTrack[], index: number, sourceName: string) => void;
   setQueueOrder: (queue: PlayerTrack[], index: number) => void;
   setIndex: (index: number) => void;
@@ -41,7 +47,9 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   shuffled: false,
   repeatMode: "off",
   sourceName: null,
-  setQueue: (queue, index, sourceName) => set({ queue, index, sourceName, originalQueue: null, shuffled: false }),
+  queueGeneration: 0,
+  setQueue: (queue, index, sourceName) =>
+    set((s) => ({ queue, index, sourceName, originalQueue: null, shuffled: false, queueGeneration: s.queueGeneration + 1 })),
   setQueueOrder: (queue, index) => set({ queue, index }),
   setIndex: (index) => set({ index }),
   setPlaying: (playing) => set({ playing }),

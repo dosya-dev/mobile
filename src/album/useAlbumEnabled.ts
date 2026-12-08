@@ -21,6 +21,17 @@ export function albumEnabledFor(
   return permissions?.access_album === true;
 }
 
+/**
+ * Whether search inside Album Photos is open: Album is open (albumEnabledFor)
+ * and the admin switch `album_search_enabled` is on. Fails closed like Album.
+ */
+export function albumSearchEnabledFor(
+  ws: { album_enabled?: number; album_search_enabled?: number; e2ee_mode?: number } | null | undefined,
+  permissions: Record<string, boolean> | undefined,
+): boolean {
+  return albumEnabledFor(ws, permissions) && ws?.album_search_enabled === 1;
+}
+
 /** The active workspace id, with the same first-workspace fallback as the Files header. */
 export function useAlbumWorkspace() {
   const workspaces = useWorkspaces();
@@ -33,6 +44,12 @@ export function useAlbumEnabled(): boolean {
   const { workspace: active } = useAlbumWorkspace();
   const { permissions } = usePermissions();
   return albumEnabledFor(active, permissions);
+}
+
+export function useAlbumSearchEnabled(): boolean {
+  const { workspace: active } = useAlbumWorkspace();
+  const { permissions } = usePermissions();
+  return albumSearchEnabledFor(active, permissions);
 }
 
 /**

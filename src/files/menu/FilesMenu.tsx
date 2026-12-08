@@ -14,6 +14,7 @@ import { useT } from "@/lib/i18n";
 import { layoutIsRtl } from "@/lib/direction";
 import { usePersonasEntry } from "@/personas/hooks";
 import { useAlbumEnabled } from "@/album/useAlbumEnabled";
+import { useMusicEnabled } from "@/music/useMusicEnabled";
 import { useFilesMenu } from "./menuStore";
 import { CLOSE_MS, MENU_WIDTH, OPEN_SPRING, REDUCED_MS, SCRIM_MAX, shouldClose, useFilesMenuProgress } from "./menuMotion";
 import { FavouritesSection, GroupsSection, PLACE_COUNT, PlaceRows, ViewRows, WorkspaceCard, useMenuWorkspace } from "./MenuSections";
@@ -96,10 +97,11 @@ export function FilesMenu() {
   const { activeId } = useMenuWorkspace();
   const personas = usePersonasEntry(activeId).visible;
   const album = useAlbumEnabled();
+  const music = useMusicEnabled();
 
   if (!mounted) return null;
   const live = open || dragging;
-  const viewCount = 5 + (personas ? 1 : 0) + (album ? 1 : 0);
+  const viewCount = 5 + (personas ? 1 : 0) + (album ? 1 : 0) + (music ? 1 : 0);
   return (
     <View
       testID="files-menu"
@@ -129,7 +131,7 @@ export function FilesMenu() {
         >
           <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 16 }} showsVerticalScrollIndicator={false}>
             <WorkspaceCard index={0} />
-            <ViewRows index={1} personas={personas} album={album} />
+            <ViewRows index={1} personas={personas} album={album} music={music} />
             <View className="mx-5 my-2 h-px bg-border" />
             <PlaceRows index={1 + viewCount} />
             <FavouritesSection index={1 + viewCount + PLACE_COUNT} />

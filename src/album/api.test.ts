@@ -1,6 +1,6 @@
 import { ApiError } from "@/api/errors";
-import { addAlbumItems, archivePhotos, createAlbum, getPlaceTrip, InHomeFolderError, isAlbumNotEnabled, listAlbums, listPlaceTrips, removeAlbumItems, setAlbumMembers, unarchivePhotos } from "./api";
-import { albumEnabledFor } from "./useAlbumEnabled";
+import { addAlbumItems, archivePhotos, isAlbumSearchOff, mergeSearchItems, searchAlbum, searchAlbumPlace, createAlbum, getAlbumPlaces, getPlaceTrip, listAlbumCaptions, putAlbumCaption, updateAlbumLayout, InHomeFolderError, isAlbumNotEnabled, listAlbums, listPlaceTrips, removeAlbumItems, setAlbumMembers, unarchivePhotos } from "./api";
+import { albumEnabledFor, albumSearchEnabledFor } from "./useAlbumEnabled";
 import { albumOnboardedKey, hasSeenAlbumOnboarding } from "./onboardingState";
 
 const mockApiRequest = jest.fn();
@@ -100,5 +100,95 @@ describe("album intro flag", () => {
     expect(await hasSeenAlbumOnboarding("w1")).toBe(true);
     mockGetItem.mockResolvedValueOnce(null);
     expect(await hasSeenAlbumOnboarding("w1")).toBe(false);
+  });
+});
+
+describe("album kinds api", () => {
+  it("createAlbum sends layout only when given", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, album: { id: "a" } });
+    await createAlbum("w1", { title: "T", layout: "trip" });
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums", { method: "POST", body: { workspace_id: "w1", title: "T", layout: "trip" } });
+    await createAlbum("w1", { title: "T" });
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums", { method: "POST", body: { workspace_id: "w1", title: "T" } });
+  });
+  it("updateAlbumLayout PATCHes and returns the row", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, album: { id: "a", layout: "story" } });
+    const row = await updateAlbumLayout("w1", "a", "story");
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/a", { method: "PATCH", body: { workspace_id: "w1", layout: "story" } });
+    expect(row.layout).toBe("story");
+  });
+  it("captions list and put", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, captions: [{ day: "2025-06-14", caption: "Hi" }] });
+    expect(await listAlbumCaptions("w1", "a")).toEqual([{ day: "2025-06-14", caption: "Hi" }]);
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/a/captions?workspace_id=w1");
+    mockApiRequest.mockResolvedValue({ ok: true });
+    await putAlbumCaption("w1", "a", "2025-06-14", "Yo");
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/a/captions/2025-06-14", { method: "PUT", body: { workspace_id: "w1", caption: "Yo" } });
+    mockApiRequest.mockResolvedValue({ ok: true });
+    expect(await listAlbumCaptions("w1", "a")).toEqual([]);
+  });
+  it("getAlbumPlaces maps no_location and sends tz_offset", async () => {
+    const tz = String(-new Date().getTimezoneOffset());
+    mockApiRequest.mockResolvedValue({ ok: true, sections: [{ key: "k" }], no_location: [{ id: "f1" }], truncated: true });
+    const r = await getAlbumPlaces("w1", "a");
+    expect(mockApiRequest).toHaveBeenLastCalledWith(`/api/albums/a/places?workspace_id=w1&tz_offset=${encodeURIComponent(tz)}`);
+    expect(r.noLocation).toEqual([{ id: "f1" }]);
+    expect(r.sections).toHaveLength(1);
+    expect(r.truncated).toBe(true);
+    mockApiRequest.mockResolvedValue({ ok: true });
+    expect(await getAlbumPlaces("w1", "a")).toEqual({ sections: [], noLocation: [], truncated: false });
+  });
+});
+
+describe("album search api", () => {
+  const parsed = { text: "beach", range: { from: 100, to: 200 }, dateLabel: "2024", person: { id: "per_1", name: "Anna" }, countries: ["TR"] };
+
+  it("searchAlbum sends q, the range, tz_offset and cc only - never the person", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, items: [{ id: "f1", archived: true }], next_cursor: "c2" });
+    const r = await searchAlbum("w1", parsed, { cursor: "c1", idsOnly: true, tzOffset: 600 });
+    const url: string = mockApiRequest.mock.calls[0][0];
+    const params = new URLSearchParams(url.split("?")[1]);
+    expect([...params.keys()].sort()).toEqual(["cc", "cursor", "from", "ids_only", "q", "to", "tz_offset", "workspace_id"]);
+    expect(params.get("q")).toBe("beach");
+    expect(params.get("cc")).toBe("TR");
+    expect(params.get("tz_offset")).toBe("600");
+    expect(params.get("ids_only")).toBe("1");
+    expect(url).not.toMatch(/Anna|per_1|file_ids/);
+    expect(r).toEqual({ places: [], albums: [], items: [{ id: "f1", archived: true }], nextCursor: "c2", content: { available: false, reason: null, can_enable: false, indexing_pending: 0 } });
+  });
+
+  it("searchAlbum passes the abort signal", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true });
+    const c = new AbortController();
+    await searchAlbum("w1", { ...parsed, person: null }, { signal: c.signal });
+    expect(mockApiRequest.mock.calls[0][1]).toEqual({ signal: c.signal });
+  });
+
+  it("searchAlbumPlace names the key and the cursor", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, place: { key: "cc:TR", name: "Türkiye", country_code: "TR", country: "Türkiye" }, items: [], next_cursor: null, truncated: true });
+    const r = await searchAlbumPlace("w1", "cc:TR", "c9");
+    expect(mockApiRequest.mock.calls[0][0]).toMatch(/^\/api\/albums\/search\/place\?workspace_id=w1&key=cc%3ATR&tz_offset=-?\d+&cursor=c9$/);
+    expect(r.truncated).toBe(true);
+    expect(r.nextCursor).toBeNull();
+  });
+
+  it("mergeSearchItems drops ids already shown", () => {
+    expect(mergeSearchItems([{ id: "a" }, { id: "b" }], [{ id: "b" }, { id: "c" }, { id: "c" }])).toEqual([{ id: "a" }, { id: "b" }, { id: "c" }]);
+  });
+
+  it("isAlbumSearchOff covers album_not_enabled and album_search_not_enabled", () => {
+    expect(isAlbumSearchOff(new ApiError("album_not_enabled", 404))).toBe(true);
+    expect(isAlbumSearchOff(new ApiError("album_search_not_enabled", 404))).toBe(true);
+    expect(isAlbumSearchOff(new ApiError("album_search_not_enabled", 429))).toBe(false);
+    expect(isAlbumSearchOff(new ApiError("Not found", 404))).toBe(false);
+  });
+
+  it("albumSearchEnabledFor needs Album open and the search switch", () => {
+    const perms = { access_album: true };
+    expect(albumSearchEnabledFor({ album_enabled: 1, album_search_enabled: 1, e2ee_mode: 0 }, perms)).toBe(true);
+    expect(albumSearchEnabledFor({ album_enabled: 1, album_search_enabled: 0, e2ee_mode: 0 }, perms)).toBe(false);
+    expect(albumSearchEnabledFor({ album_enabled: 0, album_search_enabled: 1, e2ee_mode: 0 }, perms)).toBe(false);
+    expect(albumSearchEnabledFor({ album_enabled: 1, album_search_enabled: 1, e2ee_mode: 1 }, perms)).toBe(false);
+    expect(albumSearchEnabledFor({ album_enabled: 1, album_search_enabled: 1, e2ee_mode: 0 }, {})).toBe(false);
   });
 });

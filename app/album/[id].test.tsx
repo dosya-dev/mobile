@@ -3,20 +3,33 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AlbumDetailScreen from "./[id]";
 import { listLibrary } from "@/library/api";
-import { getAlbum } from "@/album/api";
+import { getAlbum, getAlbumPlaces } from "@/album/api";
 import { apiRequest, ApiError } from "@/api";
 import { batchDelete } from "@/files/mutations";
 import { toast } from "@/ui/toast";
+import { TOKENS_LIGHT } from "@/theme/tokens";
 
+// The map is hidden from screen readers (the numbered sections say the same), so its queries include hidden elements.
+const HIDDEN = { includeHiddenElements: true };
+// The app's header colours (the root Stack's: card background, primaryText tint), light theme in tests.
+const SOLID = { headerStyle: { backgroundColor: TOKENS_LIGHT.card }, headerTintColor: TOKENS_LIGHT.primaryText, headerShadowVisible: false };
+const OVER_COVER = { headerTransparent: true, headerStyle: { backgroundColor: "transparent" }, headerTintColor: "#ffffff", headerShadowVisible: false, title: "" };
+// No navigator in tests: the fallback, the status bar inset (0 under the test safe-area mock) plus 56.
+const UNDER_HEADER = 56;
 const mockPush = jest.fn();
+// `options` is what the native stack ends up with: Stack.Screen goes through
+// navigation.setOptions, which MERGES each object into the earlier ones, so a key
+// a later render leaves out keeps its old value.
+const mockHeader: { right?: () => unknown; options: Record<string, unknown> } = { options: {} };
 jest.mock("expo-router", () => ({
-  Stack: { Screen: () => null },
+  Stack: { Screen: (p: { options?: { headerRight?: () => unknown } }) => { mockHeader.right = p.options?.headerRight; Object.assign(mockHeader.options, p.options); return null; } },
   useRouter: () => ({ push: mockPush, back: jest.fn() }),
   useLocalSearchParams: () => ({ id: "alb_1" }),
 }));
 jest.mock("@/album/useAlbumEnabled", () => ({ useAlbumWorkspace: () => ({ wsId: "w1", workspace: { id: "w1", name: "Acme" } }) }));
 jest.mock("@/library/api", () => ({ ...jest.requireActual("@/library/api"), listLibrary: jest.fn() }));
-jest.mock("@/album/api", () => ({ ...jest.requireActual("@/album/api"), getAlbum: jest.fn() }));
+jest.mock("@/album/api", () => ({ ...jest.requireActual("@/album/api"), getAlbum: jest.fn(), getAlbumPlaces: jest.fn() }));
+jest.mock("@/map/api", () => ({ ...jest.requireActual("@/map/api"), hasBasemap: jest.fn(async () => false) }));
 jest.mock("@/api", () => ({ ...jest.requireActual("@/api"), apiRequest: jest.fn() }));
 jest.mock("@/files/mutations", () => ({ batchDelete: jest.fn(async () => ({ ok: true })) }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
@@ -26,6 +39,7 @@ jest.mock("@/viewer/viewerStore", () => ({ useViewerList: (sel: (s: { setViewerL
 
 const mockList = listLibrary as jest.Mock;
 const mockGet = getAlbum as jest.Mock;
+const mockPlaces = getAlbumPlaces as jest.Mock;
 const mockApi = apiRequest as jest.Mock;
 
 const photo = (id: string) => ({
@@ -37,8 +51,10 @@ const detail = (over: Record<string, unknown> = {}) => ({
   access: "owner", members: [], home_folder: { id: "d1", state: "ok", can_upload: true, reason: null }, ...over,
 });
 
+let lastClient: QueryClient;
 function renderScreen() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { gcTime: 0 } } });
+  lastClient = qc;
   return render(<QueryClientProvider client={qc}><AlbumDetailScreen /></QueryClientProvider>);
 }
 
@@ -49,6 +65,8 @@ afterEach(async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockHeader.options = {};
+  mockHeader.right = undefined;
   mockGet.mockResolvedValue(detail());
   mockList.mockResolvedValue({ months: [{ key: "2024-06", label: "June 2024", files: [photo("p1"), photo("p2")] }], next_cursor: null, total: 2, counts: { "2024-06": 2 } });
 });
@@ -72,6 +90,144 @@ describe("Album detail", () => {
     mockGet.mockResolvedValue(detail({ members: [{ principal_type: "workspace", principal_id: "w1", role: "viewer" }] }));
     renderScreen();
     expect(await screen.findByText("Shared")).toBeTruthy();
+  });
+
+  it("an editor's header offers Change kind, which opens the sheet on the album's kind", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    const view = renderScreen();
+    await view.findByText("Only you see this album");
+    const header = render(<>{mockHeader.right?.() as never}</>);
+    fireEvent.press(header.getByLabelText("Change kind"));
+    expect(await view.findByText("Change how this album looks")).toBeTruthy();
+    expect(view.getByTestId("kind-story").props.accessibilityState.checked).toBe(true);
+  });
+
+  it("a Story album's header is transparent over the cover, white, with no title text, and keeps Change kind and sharing", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    renderScreen();
+    await screen.findByTestId("story-cover");
+    expect(mockHeader.options).toEqual(expect.objectContaining(OVER_COVER));
+    const header = render(<>{mockHeader.right?.() as never}</>);
+    expect(header.getByLabelText("Change kind")).toBeTruthy();
+    expect(header.getByLabelText("Who can see it")).toBeTruthy();
+  });
+
+  it("a Story album's cover is the first thing in the list, the description and actions follow it", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story", description: "A day by the sea" } }));
+    renderScreen();
+    const cover = await screen.findByTestId("story-cover");
+    const body = screen.getByTestId("story-body");
+    const names = (n: { children?: unknown[] }): string[] => (n.children ?? []).flatMap((c) => (typeof c === "object" && c ? [(c as { props?: { testID?: string } }).props?.testID ?? "", ...names(c as { children?: unknown[] })] : []));
+    const order = names(body as never).filter((x) => ["story-cover", "album-privacy", "album-add-photos"].includes(x));
+    expect(order[0]).toBe("story-cover");
+    expect(order).toContain("album-add-photos");
+    expect(cover).toBeTruthy();
+    expect(screen.getByText("A day by the sea")).toBeTruthy();
+  });
+
+  it("a Story's header stays transparent-positioned but turns solid once the list scrolls past the cover, and clear again on the way back", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    renderScreen();
+    const list = await screen.findByTestId("story-body");
+    const scroll = (y: number) => act(() => { fireEvent.scroll(list, { nativeEvent: { contentOffset: { x: 0, y }, contentSize: { width: 400, height: 2000 }, layoutMeasurement: { width: 400, height: 800 } } }); });
+    scroll(100);
+    expect(mockHeader.options).toEqual(expect.objectContaining(OVER_COVER));
+    scroll(500);
+    // headerTransparent never flips (that would re-layout the list mid-scroll); the look changes through explicit keys.
+    expect(mockHeader.options).toEqual(expect.objectContaining({ ...SOLID, headerTransparent: true, title: "Kaş 2024" }));
+    scroll(0);
+    expect(mockHeader.options).toEqual(expect.objectContaining(OVER_COVER));
+  });
+
+  it("switching a Story to a Gallery past the cover leaves a normal opaque header", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    renderScreen();
+    const list = await screen.findByTestId("story-body");
+    act(() => { fireEvent.scroll(list, { nativeEvent: { contentOffset: { x: 0, y: 500 }, contentSize: { width: 400, height: 2000 }, layoutMeasurement: { width: 400, height: 800 } } }); });
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "gallery" } }));
+    await act(async () => { await lastClient.invalidateQueries(); });
+    expect(await screen.findByTestId("library-list")).toBeTruthy();
+    expect(screen.queryByTestId("story-cover")).toBeNull();
+    expect(mockHeader.options).toEqual(expect.objectContaining({ ...SOLID, headerTransparent: false, title: "Kaş 2024" }));
+  });
+
+  it("switching a Story to a Gallery over the cover leaves a normal opaque header", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    renderScreen();
+    await screen.findByTestId("story-cover");
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "gallery" } }));
+    await act(async () => { await lastClient.invalidateQueries(); });
+    expect(await screen.findByTestId("library-list")).toBeTruthy();
+    expect(screen.queryByTestId("story-cover")).toBeNull();
+    expect(mockHeader.options).toEqual(expect.objectContaining({ ...SOLID, headerTransparent: false, title: "Kaş 2024" }));
+  });
+
+  it("after an error and a retry the header is transparent again at the top of the cover", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    renderScreen();
+    const list = await screen.findByTestId("story-body");
+    act(() => { fireEvent.scroll(list, { nativeEvent: { contentOffset: { x: 0, y: 500 }, contentSize: { width: 400, height: 2000 }, layoutMeasurement: { width: 400, height: 800 } } }); });
+    expect(mockHeader.options).toEqual(expect.objectContaining(SOLID));
+    mockList.mockRejectedValue(new ApiError("boom", 500));
+    await act(async () => { await lastClient.invalidateQueries(); });
+    fireEvent.press(await screen.findByText("Try again"));
+    mockList.mockResolvedValue({ months: [{ key: "2024-06", label: "June 2024", files: [photo("p1")] }], next_cursor: null, total: 1, counts: { "2024-06": 1 } });
+    await act(async () => { await lastClient.invalidateQueries(); });
+    await screen.findByTestId("story-cover");
+    expect(mockHeader.options).toEqual(expect.objectContaining(OVER_COVER));
+  });
+
+  it("a Story still loading its photos shows the actions row", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    mockList.mockReturnValue(new Promise(() => {}));
+    renderScreen();
+    expect(await screen.findByTestId("story-loading")).toBeTruthy();
+    expect(screen.getByTestId("album-add-photos")).toBeTruthy();
+    // No cover yet: a solid header, and the content starts below it (the header still floats over the screen).
+    expect(mockHeader.options).toEqual(expect.objectContaining({ ...SOLID, headerTransparent: true, title: "Kaş 2024" }));
+    expect(screen.getByTestId("story-under-header").props.style).toEqual(expect.objectContaining({ paddingTop: UNDER_HEADER }));
+  });
+
+  it("a Story whose photos fail to load still shows the actions row", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    mockList.mockRejectedValue(new ApiError("boom", 500));
+    renderScreen();
+    expect(await screen.findByTestId("story-error")).toBeTruthy();
+    expect(screen.getByTestId("album-add-photos")).toBeTruthy();
+    expect(screen.getByTestId("album-privacy")).toBeTruthy();
+    expect(mockHeader.options).toEqual(expect.objectContaining({ ...SOLID, headerTransparent: true, title: "Kaş 2024" }));
+    expect(screen.getByTestId("story-under-header").props.style).toEqual(expect.objectContaining({ paddingTop: UNDER_HEADER }));
+  });
+
+  it("an empty Story has a solid header and starts below it", async () => {
+    mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
+    mockList.mockResolvedValue({ months: [], next_cursor: null, total: 0, counts: {} });
+    renderScreen();
+    expect(await screen.findByTestId("album-detail-empty")).toBeTruthy();
+    expect(mockHeader.options).toEqual(expect.objectContaining({ ...SOLID, headerTransparent: true, title: "Kaş 2024" }));
+    expect(screen.getByTestId("story-under-header").props.style).toEqual(expect.objectContaining({ paddingTop: UNDER_HEADER }));
+  });
+
+  it("while the album itself loads the header is the normal opaque one", async () => {
+    mockGet.mockReturnValue(new Promise(() => {}));
+    renderScreen();
+    expect(await screen.findByTestId("album-detail-loading")).toBeTruthy();
+    expect(mockHeader.options).toEqual(expect.objectContaining({ ...SOLID, headerTransparent: false }));
+  });
+
+  it("a Gallery album keeps the normal opaque header with its title", async () => {
+    renderScreen();
+    await screen.findByTestId("album-privacy");
+    expect(mockHeader.options).toEqual(expect.objectContaining({ ...SOLID, headerShown: true, headerTransparent: false, title: "Kaş 2024" }));
+  });
+
+  it("a viewer's header has no Change kind", async () => {
+    mockGet.mockResolvedValue(detail({ access: "viewer" }));
+    renderScreen();
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(mockHeader.right).toBeUndefined();
+    expect(screen.queryByText("Change how this album looks")).toBeNull();
   });
 
   it("a viewer gets neither Add photos nor Select", async () => {
@@ -189,5 +345,68 @@ describe("Album detail", () => {
     await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/api/albums/alb_1/items", expect.objectContaining({ method: "DELETE" })));
     expect(alert).not.toHaveBeenCalled();
     alert.mockRestore();
+  });
+  describe("by kind", () => {
+    const trip = () => detail({ album: { ...detail().album, layout: "trip" } });
+    const places = {
+      sections: [{ key: "kas", name: "Kaş", country_code: "TR", country: "Türkiye", latitude: 36.2, longitude: 29.64, from_day: "2024-06-15", to_day: "2024-06-15", count: 2, items: [photo("p1"), photo("p2")] }],
+      noLocation: [photo("p3")],
+      truncated: false,
+    };
+
+    it("a Trip album shows its places, not the timeline grid", async () => {
+      mockGet.mockResolvedValue(trip());
+      mockPlaces.mockResolvedValue(places);
+      renderScreen();
+      expect(await screen.findByTestId("trip-map", HIDDEN)).toBeTruthy();
+      expect(mockPlaces).toHaveBeenCalledWith("w1", "alb_1");
+      expect(screen.getByTestId("trip-section-place-0")).toBeTruthy();
+      expect(screen.getByTestId("trip-section-no-location")).toBeTruthy();
+      expect(mockList).not.toHaveBeenCalled();
+      // The album's own actions stay above the body.
+      expect(screen.getByTestId("album-add-photos")).toBeTruthy();
+    });
+
+    it("select and remove work on a Trip tile", async () => {
+      mockGet.mockResolvedValue(trip());
+      mockPlaces.mockResolvedValue(places);
+      mockApi.mockResolvedValue({ ok: true, removed: 1 });
+      renderScreen();
+      await screen.findByTestId("trip-map", HIDDEN);
+      await selectFirst();
+      await act(async () => { fireEvent.press(screen.getByTestId("album-selection-remove")); });
+      await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/api/albums/alb_1/items", { method: "DELETE", body: { workspace_id: "w1", file_ids: ["p1"] } }));
+    });
+
+    it("a Trip album's twin rides along on trash", async () => {
+      const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+      mockGet.mockResolvedValue(trip());
+      mockPlaces.mockResolvedValue({ ...places, sections: [{ ...places.sections[0], items: [{ ...photo("p1"), live_video_id: "v1" }] }] });
+      mockApi.mockRejectedValue(new ApiError("in_home_folder", 409, undefined, undefined, { error: "in_home_folder", file_ids: ["p1"] }));
+      renderScreen();
+      await screen.findByTestId("trip-map", HIDDEN);
+      await selectFirst();
+      await act(async () => { fireEvent.press(screen.getByTestId("album-selection-remove")); });
+      await waitFor(() => expect(alert).toHaveBeenCalled());
+      const buttons = (alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]])[2];
+      await act(async () => { buttons[1].onPress?.(); });
+      expect(batchDelete).toHaveBeenCalledWith(["p1", "v1"], "w1");
+      alert.mockRestore();
+    });
+
+    it("an album row without a kind (older server) opens as a Gallery", async () => {
+      renderScreen();
+      await waitFor(() => expect(mockList).toHaveBeenCalled());
+      expect(await screen.findByTestId("photo-p1")).toBeTruthy();
+      expect(mockPlaces).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("trip-map", HIDDEN)).toBeNull();
+    });
+
+    it.each(["story", "board", "mosaic"])("a %s album falls back to the Gallery grid for now", async (layout) => {
+      mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout } }));
+      renderScreen();
+      expect(await screen.findByTestId("photo-p1")).toBeTruthy();
+      expect(mockPlaces).not.toHaveBeenCalled();
+    });
   });
 });

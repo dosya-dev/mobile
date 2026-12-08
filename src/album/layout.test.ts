@@ -1,4 +1,4 @@
-import { layoutOf, LAYOUT_LABEL_KEY } from "./layout";
+import { layoutOf, storyDayKey, LAYOUT_LABEL_KEY } from "./layout";
 
 describe("layoutOf", () => {
   it("passes the four kinds through", () => {
@@ -12,5 +12,12 @@ describe("layoutOf", () => {
   });
   it("has a label key per kind", () => {
     expect(Object.keys(LAYOUT_LABEL_KEY).sort()).toEqual(["board", "gallery", "story", "trip"]);
+  });
+});
+
+describe("storyDayKey", () => {
+  it("is the UTC date of taken_at", () => {
+    expect(storyDayKey(Date.UTC(2025, 5, 14, 23, 30) / 1000)).toBe("2025-06-14");
+    expect(storyDayKey(Date.UTC(2025, 5, 15, 0, 0) / 1000)).toBe("2025-06-15");
   });
 });

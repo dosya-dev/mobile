@@ -16,6 +16,7 @@ import { useAuthStore, getLastSessionDropReason, takeAccountSwitch, onBeforeSign
 import { useColorTheme } from "@/theme/useColorTheme";
 import { fonts } from "@/theme/fonts";
 import { useAppearanceSync } from "@/profile/hooks";
+import { MusicOffWatcher } from "@/music/MusicOffWatcher";
 import { AppLockGate } from "@/auth/AppLockGate";
 import { OnboardingGate } from "@/onboarding/OnboardingGate";
 import { hasSeenWelcome } from "@/onboarding/onboardingState";
@@ -377,6 +378,7 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
     return (
       <AppLockGate>
         <AppearanceSync />
+        <MusicOffWatcher />
         <OnboardingGate>
           <WorkspaceGate>
           <View className="flex-1">

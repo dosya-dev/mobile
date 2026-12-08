@@ -1,4 +1,5 @@
 import TrackPlayer from "react-native-track-player";
+import { savedCopy } from "@/offline/read";
 import { getCachedUri, setOnTrackCached } from "../cache";
 import { usePlayerStore } from "../playerStore";
 import { extractMetadata } from "./extract";
@@ -44,7 +45,7 @@ export function resetNowPlayingPush(): void {
 
 /**
  * Runs when playback enters Playing (once per activation, no polling):
- * capture the authoritative duration, extract a cached active track whose
+ * capture the authoritative duration, extract a cached (or saved offline) active track whose
  * parse is missing or stale (a bare duration-only entry counts as unparsed,
  * and so does one produced by an older extractor version - see isStaleParse),
  * and push tags/artwork to the lock screen - once
@@ -59,7 +60,11 @@ export async function onPlaybackStarted(): Promise<void> {
   const store = useMetadataStore.getState();
   let meta = getForTrack(track);
   if (isStaleParse(meta)) {
-    const uri = await getCachedUri(track).catch(() => null);
+    // A song saved offline plays from its saved copy and never enters the
+    // audio cache, so that copy is the local file to read tags from.
+    const uri = (await getCachedUri(track).catch(() => null))
+      ?? (await savedCopy(track.fileId).catch(() => null))?.uri
+      ?? null;
     if (uri) meta = await extractMetadata(track, uri).catch(() => meta);
   }
   if ((meta?.title || meta?.artworkUri) && pushedForFileId !== track.fileId) {

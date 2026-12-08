@@ -1,6 +1,8 @@
 import * as FileSystem from "expo-file-system/legacy";
+import { Platform } from "react-native";
 import { makeUploadId, type UploadDraft } from "@/upload/pickers";
 import { isInboxUri } from "./incoming";
+import { isAllowedShareSource } from "./sourceGuard";
 import type { SharedFile } from "./types";
 
 /**
@@ -19,14 +21,23 @@ import type { SharedFile } from "./types";
  * sweepUploadCache() deletes `upload-` entries during app start-up (sparing the
  * ones the restored queue still points at), and a copy made at start-up would
  * race it.
+ *
+ * The copy runs with the app's own permissions, so every source is vetted first
+ * (sourceGuard.ts): a URI pointing back into our own sandbox or provider is
+ * reported as failed and never read.
  */
 export async function toUploadDrafts(
   files: SharedFile[],
+  platform: string = Platform.OS,
 ): Promise<{ drafts: UploadDraft[]; failed: string[] }> {
   const drafts: UploadDraft[] = [];
   const failed: string[] = [];
 
   for (const file of files) {
+    if (!isAllowedShareSource(file.uri, platform)) {
+      failed.push(file.name);
+      continue;
+    }
     const id = makeUploadId();
     // The id, not the display name, carries the uniqueness: two files shared
     // together are routinely both called "document.pdf", and the user's own

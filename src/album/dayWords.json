@@ -1,0 +1,162 @@
+{
+  "ar": {
+    "today": "اليوم",
+    "yesterday": "أمس"
+  },
+  "bg": {
+    "today": "днес",
+    "yesterday": "вчера"
+  },
+  "cs": {
+    "today": "dnes",
+    "yesterday": "včera"
+  },
+  "da": {
+    "today": "i dag",
+    "yesterday": "i går"
+  },
+  "de": {
+    "today": "heute",
+    "yesterday": "gestern"
+  },
+  "el": {
+    "today": "σήμερα",
+    "yesterday": "χθες"
+  },
+  "en": {
+    "today": "today",
+    "yesterday": "yesterday"
+  },
+  "es": {
+    "today": "hoy",
+    "yesterday": "ayer"
+  },
+  "es-419": {
+    "today": "hoy",
+    "yesterday": "ayer"
+  },
+  "et": {
+    "today": "täna",
+    "yesterday": "eile"
+  },
+  "fa": {
+    "today": "امروز",
+    "yesterday": "دیروز"
+  },
+  "fi": {
+    "today": "tänään",
+    "yesterday": "eilen"
+  },
+  "fr": {
+    "today": "aujourd’hui",
+    "yesterday": "hier"
+  },
+  "fr-CA": {
+    "today": "aujourd’hui",
+    "yesterday": "hier"
+  },
+  "he": {
+    "today": "היום",
+    "yesterday": "אתמול"
+  },
+  "hr": {
+    "today": "danas",
+    "yesterday": "jučer"
+  },
+  "hu": {
+    "today": "ma",
+    "yesterday": "tegnap"
+  },
+  "id": {
+    "today": "hari ini",
+    "yesterday": "kemarin"
+  },
+  "it": {
+    "today": "oggi",
+    "yesterday": "ieri"
+  },
+  "ja": {
+    "today": "今日",
+    "yesterday": "昨日"
+  },
+  "ko": {
+    "today": "오늘",
+    "yesterday": "어제"
+  },
+  "lt": {
+    "today": "šiandien",
+    "yesterday": "vakar"
+  },
+  "lv": {
+    "today": "šodien",
+    "yesterday": "vakar"
+  },
+  "nb": {
+    "today": "i dag",
+    "yesterday": "i går"
+  },
+  "nl": {
+    "today": "vandaag",
+    "yesterday": "gisteren"
+  },
+  "pl": {
+    "today": "dzisiaj",
+    "yesterday": "wczoraj"
+  },
+  "pt-BR": {
+    "today": "hoje",
+    "yesterday": "ontem"
+  },
+  "pt-PT": {
+    "today": "hoje",
+    "yesterday": "ontem"
+  },
+  "ro": {
+    "today": "azi",
+    "yesterday": "ieri"
+  },
+  "ru": {
+    "today": "сегодня",
+    "yesterday": "вчера"
+  },
+  "sk": {
+    "today": "dnes",
+    "yesterday": "včera"
+  },
+  "sl": {
+    "today": "danes",
+    "yesterday": "včeraj"
+  },
+  "sr": {
+    "today": "данас",
+    "yesterday": "јуче"
+  },
+  "sv": {
+    "today": "i dag",
+    "yesterday": "i går"
+  },
+  "th": {
+    "today": "วันนี้",
+    "yesterday": "เมื่อวาน"
+  },
+  "tr": {
+    "today": "bugün",
+    "yesterday": "dün"
+  },
+  "uk": {
+    "today": "сьогодні",
+    "yesterday": "учора"
+  },
+  "vi": {
+    "today": "Hôm nay",
+    "yesterday": "Hôm qua"
+  },
+  "zh-Hans": {
+    "today": "今天",
+    "yesterday": "昨天"
+  },
+  "zh-Hant": {
+    "today": "今天",
+    "yesterday": "昨天"
+  }
+}
