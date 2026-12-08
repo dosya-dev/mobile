@@ -959,6 +959,7 @@ describe("contacts backup in Turkish", () => {
 // ── editor ───────────────────────────────────────────────────────────────────
 const CONFIG = {
   documentServerUrl: "https://docs.dosya.dev",
+  documentServerApiIntegrity: "sha384-iEuHEpWJi20EXVTaJ44YEKcvOBRRBiehs9X0/34N9IorDiAawKDinMjEzqBfQMdq",
   config: {
     document: { title: "Budget.docx", url: "u", fileType: "docx", key: "k" },
     documentType: "word",

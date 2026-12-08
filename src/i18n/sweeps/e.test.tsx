@@ -745,8 +745,9 @@ describe("the orbit", () => {
 // ============================ CarPlay ============================
 
 describe("CarPlay", () => {
-  const mockedCarplay = carplay as unknown as { __connect: () => Promise<void>; __disconnect?: () => void; __reset: () => void; __currentRoot: () => { config: { sections: { items: { text: string; detailText?: string }[] }[] } } };
+  const mockedCarplay = carplay as unknown as { __connect: () => Promise<void>; __disconnect?: () => void; __reset: () => void; __currentRoot: () => { config: { sections: { header?: string; items: { text: string; detailText?: string }[] }[] } } };
   const rows = () => mockedCarplay.__currentRoot().config.sections.flatMap((s) => s.items);
+  const headers = () => mockedCarplay.__currentRoot().config.sections.map((s) => s.header);
 
   beforeEach(() => {
     mockedCarplay.__reset();
@@ -768,10 +769,10 @@ describe("CarPlay", () => {
     installCarPlayBrowseScreen();
     await mockedCarplay.__connect();
     await settle();
-    expect(rows()[0].detailText).toBe(moduleT("carplay.label.continueListening"));
+    expect(headers()[0]).toBe(moduleT("carplay.label.continueListening"));
     await act(async () => { await api.setPreference("de"); });
     await settle();
-    expect(rows()[0].detailText).toBe((await loadMessages("de"))["carplay.label.continueListening"]);
+    expect(headers()[0]).toBe((await loadMessages("de"))["carplay.label.continueListening"]);
   });
 
   it("signed-out and error rows are Turkish", async () => {

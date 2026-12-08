@@ -17,6 +17,8 @@ jest.mock("./pendingOAuth", () => ({
 
 const NONCE = "nonce1234567";
 
+import { createHash } from "node:crypto";
+
 import { Platform } from "react-native";
 import { useAuthStore } from "./authStore";
 import * as oauth from "./oauth";
@@ -77,7 +79,7 @@ describe("signInWithApple (native)", () => {
     await useAuthStore.getState().signInWithApple(fakeAppleModule);
     // The authorization code goes with it: the server exchanges it for the
     // refresh token Apple's revoke API needs at account deletion (5.1.1(v)).
-    expect(api.mobileAppleLogin).toHaveBeenCalledWith("apple.jwt.token", "Firat Kaya", "c0de");
+    expect(api.mobileAppleLogin).toHaveBeenCalledWith("apple.jwt.token", "Firat Kaya", "c0de", expect.any(String));
     expect(useAuthStore.getState().status).toBe("signedIn");
   });
 
@@ -95,7 +97,30 @@ describe("signInWithApple (native)", () => {
     await useAuthStore.getState().signInWithApple(fakeAppleModule);
     expect(useAuthStore.getState().pending2fa).toEqual({ method: "totp", challengeToken: "chal_1" });
     // A credential without a code (older module shape) still signs in, sending null.
-    expect(api.mobileAppleLogin).toHaveBeenCalledWith("apple.jwt.token", "", null);
+    expect(api.mobileAppleLogin).toHaveBeenCalledWith("apple.jwt.token", "", null, expect.any(String));
+  });
+
+  // Strix 2026-12-01 F54: the identity token must be bound to this sign-in.
+  // Apple copies the request's nonce into the token verbatim, so the sheet
+  // gets SHA-256(raw) in lowercase hex - the form appleNonceMatches checks on
+  // the server - and only the API ever sees the raw value.
+  it("binds the token with a fresh nonce: hash to Apple, raw to the API", async () => {
+    mockAppleSignIn.mockResolvedValue({ identityToken: "apple.jwt.token", fullName: null });
+    const login = jest.spyOn(api, "mobileAppleLogin").mockResolvedValue({
+      kind: "tokens", access: "acc", refresh: "ref", user: { id: "u1", email: "f@x.co", name: "F", created_at: 1 },
+    });
+    login.mockClear();
+    await useAuthStore.getState().signInWithApple(fakeAppleModule);
+    await useAuthStore.getState().signInWithApple(fakeAppleModule);
+
+    const raw1 = login.mock.calls[0][3] as string;
+    const raw2 = login.mock.calls[1][3] as string;
+    expect(raw1.length).toBeGreaterThanOrEqual(32);
+    expect(raw1.length).toBeLessThanOrEqual(128);
+    expect(raw1).not.toBe(raw2);
+    const sent = (mockAppleSignIn.mock.calls[0][0] as { nonce?: string }).nonce;
+    expect(sent).toBe(createHash("sha256").update(raw1).digest("hex"));
+    expect(sent).not.toBe(raw1);
   });
 });
 

@@ -226,6 +226,34 @@ describe("LibraryBrowser videos", () => {
   });
 });
 
+describe("LibraryBrowser media (photos and videos mixed)", () => {
+  const MIXED: LibraryPage = {
+    total: 2, counts: { "2024-07": 2 },
+    months: [{ key: "2024-07", label: "July 2024", files: [photo("p1"), video("v1")] }],
+    next_cursor: null,
+  };
+
+  it("draws a video row as a video tile and a photo row as a photo tile", () => {
+    mockQuery({ data: { pages: [MIXED], pageParams: [null] }, hasNextPage: false });
+    render(<LibraryBrowser workspaceId="ws_1" kind="media" layout="grid" />);
+    expect(screen.getByTestId("photo-p1")).toBeTruthy();
+    expect(screen.getByTestId("video-v1")).toBeTruthy();
+    expect(screen.queryByTestId("photo-v1")).toBeNull();
+    expect(screen.getByTestId("video-play-v1", HIDDEN)).toBeTruthy();
+  });
+
+  it("hands the viewer the archive mode it was given, and none otherwise", () => {
+    mockQuery({ data: { pages: [MIXED], pageParams: [null] }, hasNextPage: false });
+    const { unmount } = render(<LibraryBrowser workspaceId="ws_1" kind="media" layout="grid" viewerTitle="Archive" viewerArchiveMode="unarchive" />);
+    fireEvent.press(screen.getByTestId("photo-p1"));
+    expect(mockSetViewerList).toHaveBeenLastCalledWith(expect.any(Array), "Archive", "unarchive");
+    unmount();
+    render(<LibraryBrowser workspaceId="ws_1" kind="media" layout="grid" viewerTitle="Photos" />);
+    fireEvent.press(screen.getByTestId("photo-p1"));
+    expect(mockSetViewerList).toHaveBeenLastCalledWith(expect.any(Array), "Photos");
+  });
+});
+
 describe("LibraryBrowser documents", () => {
   it("renders one FileRow per document, not chunked into tiles", () => {
     mockQuery({ data: { pages: [DOC_PAGE], pageParams: [null] }, hasNextPage: false });

@@ -3,7 +3,7 @@ import { intlTag } from "@/i18n/locales";
 import { formatDateWith } from "@/lib/format-locale";
 import { normalizeExt } from "@/files/format";
 import {
-  dayKey, expandCalendar, parseIcal,
+  calendarWindow, dayKey, expandOccurrences, parseIcal,
   type IcalCalendar, type IcalEvent, type IcalOccurrence, type IcalRule,
 } from "@/lib/ical.generated";
 
@@ -37,11 +37,19 @@ export function isCalendarFile(mime: string, ext: string | null): boolean {
   return ICS_EXTS.has(normalizeExt(ext)) || (mime || "").toLowerCase() === "text/calendar";
 }
 
+/**
+ * Occurrences one calendar may expand into on the phone. Expansion runs on
+ * the JS thread, and each occurrence costs a few microseconds to build and
+ * sort; the shared default (250 000, sized for the web app's worker) would let
+ * a small file of repeating events hold the thread for seconds.
+ */
+export const MAX_CALENDAR_OCCURRENCES = 20_000;
+
 /** Parse and expand. Null when the text holds no events, so callers fall back to the text stage. */
 export function readCalendar(text: string, now = Date.now()): ParsedCalendar | null {
   try {
     const cal = parseIcal(text);
-    const occ = expandCalendar(cal, now);
+    const occ = expandOccurrences(cal, { ...calendarWindow(cal, now), maxTotal: MAX_CALENDAR_OCCURRENCES });
     return occ.length ? { cal, occ } : null;
   } catch {
     return null;

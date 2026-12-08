@@ -39,20 +39,33 @@ export function languageForExtension(ext: string | null): CodeLang {
 interface TokenRule {
   kind: TokenKind;
   re: RegExp;
+  /**
+   * Delimited rules (strings, block comments) list their openers. If such a
+   * rule fails at an opener, no closer follows anywhere on the line, so it
+   * would fail at every later copy of that opener too; the tokenizer
+   * remembers that instead of rescanning to the end of the line each time.
+   */
+  openers?: string[];
 }
 
 /** Every pattern is sticky (`y`): it is only allowed to match starting exactly at the cursor. */
-function rule(kind: TokenKind, source: string, flags = ""): TokenRule {
-  return { kind, re: new RegExp(source, flags + "y") };
+function rule(kind: TokenKind, source: string, flags = "", openers?: string[]): TokenRule {
+  return { kind, re: new RegExp(source, flags + "y"), openers };
 }
 
-const CURLY_STRING = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\`(?:[^\`\\]|\\.)*\``;
+/**
+ * Escapes take any character (`[\s\S]`, not `.`, which stops at U+2028):
+ * the "fails here, fails at every later opener" reasoning above needs a
+ * failed scan to have walked the whole rest of the line.
+ */
+const CURLY_STRING = String.raw`"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\`(?:[^\`\\]|\\[\s\S])*\``;
+const QUOTED = String.raw`"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'`;
 
 function curlyRules(keywords: string[]): TokenRule[] {
   return [
     rule("comment", String.raw`//.*`),
-    rule("comment", String.raw`/\*.*?\*/`),
-    rule("string", CURLY_STRING),
+    rule("comment", String.raw`/\*[\s\S]*?\*/`, "", ["/*"]),
+    rule("string", CURLY_STRING, "", ['"', "'", "`"]),
     rule("number", String.raw`\d+(\.\d+)?`),
     rule("keyword", String.raw`\b(?:${keywords.join("|")})\b`),
     rule("fn", String.raw`[a-zA-Z_$][\w$]*(?=\()`),
@@ -74,16 +87,16 @@ const GENERIC_CURLY_KEYWORDS = [
 const JSON_KEYWORDS = ["true", "false", "null"];
 
 const MARKUP_RULES: TokenRule[] = [
-  rule("comment", String.raw`<!--[\s\S]*?-->`),
+  rule("comment", String.raw`<!--[\s\S]*?-->`, "", ["<!--"]),
   rule("tag", String.raw`<\/?[a-zA-Z][\w:-]*`),
   rule("tag", String.raw`\/?>`),
-  rule("string", String.raw`"[^"]*"|'[^']*'`),
+  rule("string", String.raw`"[^"]*"|'[^']*'`, "", ['"', "'"]),
   rule("attr", String.raw`[a-zA-Z_:][\w:.-]*(?=\s*=)`),
 ];
 
 const SQL_RULES: TokenRule[] = [
   rule("comment", String.raw`--.*`),
-  rule("string", String.raw`'(?:[^'\\]|\\.)*'`),
+  rule("string", String.raw`'(?:[^'\\]|\\[\s\S])*'`, "", ["'"]),
   rule("number", String.raw`\?\d+|\d+(\.\d+)?`),
   rule(
     "keyword",
@@ -95,15 +108,16 @@ const SQL_RULES: TokenRule[] = [
 
 const YAML_RULES: TokenRule[] = [
   rule("comment", String.raw`#.*`),
-  rule("string", String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`),
+  rule("string", QUOTED, "", ['"', "'"]),
   rule("attr", String.raw`^[ \t]*[\w.-]+(?=[ \t]*[:=])`),
   rule("number", String.raw`\d+(\.\d+)?`),
 ];
 
 const SHELL_RULES: TokenRule[] = [
   rule("comment", String.raw`#.*`),
-  rule("string", String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`),
-  rule("fn", String.raw`\$\{[^}]*\}|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%`),
+  rule("string", QUOTED, "", ['"', "'"]),
+  rule("fn", String.raw`\$\{[^}]*\}`, "", ["${"]),
+  rule("fn", String.raw`\$[A-Za-z_]\w*|%[A-Za-z_]\w*%`),
   rule(
     "keyword",
     String.raw`\b(?:if|then|else|elif|fi|for|while|do|done|case|esac|function|return|export|local|echo|exit|break|continue|in|until|select)\b`,
@@ -112,7 +126,7 @@ const SHELL_RULES: TokenRule[] = [
 
 const SCRIPT_RULES: TokenRule[] = [
   rule("comment", String.raw`#.*`),
-  rule("string", String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`),
+  rule("string", QUOTED, "", ['"', "'"]),
   rule("number", String.raw`\d+(\.\d+)?`),
   rule(
     "keyword",
@@ -120,6 +134,47 @@ const SCRIPT_RULES: TokenRule[] = [
   ),
   rule("fn", String.raw`[a-zA-Z_]\w*(?=\()`),
 ];
+
+/**
+ * What an identifier looks like in each language. When no rule matches at
+ * the start of one, none can match inside it either (keywords need a word
+ * boundary, and the "name followed by ( or =" rules see the same end of the
+ * run from every position), so the whole run is taken as plain text at once.
+ * Without this a long run that is never followed by "(" was rescanned from
+ * every character: quadratic, 108 s for a 200 KiB minified line (Strix F33).
+ */
+const IDENT_BY_LANG: Record<Exclude<CodeLang, "plain">, RegExp> = {
+  markup: /[a-zA-Z_:][\w:.-]*/y,
+  curly: /[a-zA-Z_$][\w$]*/y,
+  json: /[a-zA-Z_$][\w$]*/y,
+  sql: /[a-zA-Z_]\w*/y,
+  yaml: /[a-zA-Z_]\w*/y,
+  shell: /[a-zA-Z_]\w*/y,
+  script: /[a-zA-Z_]\w*/y,
+};
+
+/**
+ * Lines longer than this are shown as plain text. Highlighting is linear now,
+ * but a minified file's one line would still become thousands of coloured
+ * runs, each a native text node.
+ */
+export const MAX_HIGHLIGHT_LINE_CHARS = 2_000;
+
+/**
+ * Highlighting stops after this many characters of a file; later lines are
+ * plain. Bounds the token views a large body (200 KiB of short lines) builds.
+ */
+export const MAX_HIGHLIGHT_FILE_CHARS = 64 * 1024;
+
+/** How many leading lines fit in MAX_HIGHLIGHT_FILE_CHARS; the rest render plain. */
+export function highlightedLineCount(lines: string[]): number {
+  let chars = 0;
+  for (let i = 0; i < lines.length; i++) {
+    chars += lines[i].length + 1;
+    if (chars > MAX_HIGHLIGHT_FILE_CHARS) return i;
+  }
+  return lines.length;
+}
 
 const RULES_BY_LANG: Record<Exclude<CodeLang, "plain">, TokenRule[]> = {
   markup: MARKUP_RULES,
@@ -136,11 +191,14 @@ const RULES_BY_LANG: Record<Exclude<CodeLang, "plain">, TokenRule[]> = {
  * input line - every character lands in some token, so a caller can trust
  * `tokens.map(t => t.text).join("")` round-trips.
  */
-export function tokenizeLine(line: string, lang: CodeLang): CodeToken[] {
-  if (lang === "plain" || line === "") return line ? [{ text: line, kind: "plain" }] : [];
+export function tokenizeLine(line: string, lang: CodeLang, maxChars = MAX_HIGHLIGHT_LINE_CHARS): CodeToken[] {
+  if (lang === "plain" || line === "" || line.length > maxChars) return line ? [{ text: line, kind: "plain" }] : [];
 
   const rules = RULES_BY_LANG[lang];
+  const ident = IDENT_BY_LANG[lang];
   const tokens: CodeToken[] = [];
+  /** "ruleIndex opener" pairs already known to fail for the rest of this line. */
+  const dead = new Set<string>();
   let plain = "";
   let i = 0;
 
@@ -153,7 +211,10 @@ export function tokenizeLine(line: string, lang: CodeLang): CodeToken[] {
 
   while (i < line.length) {
     let matchedLength = 0;
-    for (const r of rules) {
+    for (let ri = 0; ri < rules.length; ri++) {
+      const r = rules[ri];
+      const opener = r.openers?.find((o) => line.startsWith(o, i));
+      if (opener !== undefined && dead.has(`${ri} ${opener}`)) continue;
       r.re.lastIndex = i;
       const m = r.re.exec(line);
       if (m && m[0].length > 0) {
@@ -162,13 +223,17 @@ export function tokenizeLine(line: string, lang: CodeLang): CodeToken[] {
         matchedLength = m[0].length;
         break;
       }
+      if (opener !== undefined) dead.add(`${ri} ${opener}`);
     }
     if (matchedLength > 0) {
       i += matchedLength;
-    } else {
-      plain += line[i];
-      i += 1;
+      continue;
     }
+    ident.lastIndex = i;
+    const run = ident.exec(line);
+    const step = run ? run[0].length : 1;
+    plain += line.slice(i, i + step);
+    i += step;
   }
   flushPlain();
   return tokens;

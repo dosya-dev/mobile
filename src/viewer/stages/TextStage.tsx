@@ -9,7 +9,7 @@ import { useT } from "@/lib/i18n";
 import { toast } from "@/ui/toast";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { kindLabel, splitLines } from "@/files/format";
-import { codeTokenColors, languageForExtension, tokenizeLine, type TokenKind } from "../codeHighlight";
+import { codeTokenColors, highlightedLineCount, languageForExtension, tokenizeLine, type TokenKind } from "../codeHighlight";
 import { IconButton } from "@/ui/IconButton";
 
 /**
@@ -45,6 +45,7 @@ export function TextStage(props: {
   const renderLines = useMemo(() => (props.text == null ? [] : splitLines(props.text)), [props.text]);
   const lang = useMemo(() => languageForExtension(props.extension), [props.extension]);
   const tokenColors = useMemo(() => codeTokenColors(scheme), [scheme]);
+  const highlightLines = useMemo(() => highlightedLineCount(renderLines), [renderLines]);
   const gutterWidth = Math.max(20, String(renderLines.length).length * 7 + 10);
 
   const onCopy = async () => {
@@ -67,7 +68,7 @@ export function TextStage(props: {
         className={`text-[11px] leading-5 text-foreground ${wrap ? "flex-1" : ""}`}
         style={{ fontFamily: fonts.mono }}
       >
-        {renderTokens(line, lang, tokenColors)}
+        {renderTokens(line, i < highlightLines ? lang : "plain", tokenColors)}
       </Text>
     </View>
   ));

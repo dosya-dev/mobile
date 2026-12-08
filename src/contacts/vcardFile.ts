@@ -15,15 +15,13 @@
  * byte identical.
  */
 
-/** RFC 6350 §3.2: continuation lines begin with a space or tab. */
-const FOLD_AT = 75;
-
 /**
  * Files above this are not parsed. Parsing is synchronous and a vCard export
  * carrying contact photos grows fast - a 20MB address book would block the JS
  * thread for seconds. Callers fall back to a plain-text preview instead.
  */
 import { t } from "@/lib/i18n";
+import { escapeText, foldLine, safeToken } from "./vcardText";
 
 export const MAX_VCF_PARSE_BYTES = 5 * 1024 * 1024;
 
@@ -84,34 +82,12 @@ function unescapeText(v: string): string {
   return out;
 }
 
-function escapeText(v: string): string {
-  return v
-    .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
-    .replace(/,/g, "\\,")
-    .replace(/;/g, "\\;");
-}
-
 /** Strip fold continuations to get the logical content of a folded line. */
 function unfoldOne(raw: string): string {
   return raw
     .split(/\r\n|\n/)
     .map((part, i) => (i === 0 ? part : part.replace(/^[ \t]/, "")))
     .join("");
-}
-
-/**
- * Fold at 75 octets per RFC 6350 §3.2. Only ever applied to lines the user
- * edited - untouched lines keep whatever folding the source file used, even
- * if that folding was unusual.
- */
-function fold(line: string, eol: string): string {
-  if (line.length <= FOLD_AT) return line;
-  const parts: string[] = [line.slice(0, FOLD_AT)];
-  for (let i = FOLD_AT; i < line.length; i += FOLD_AT - 1) {
-    parts.push(" " + line.slice(i, i + FOLD_AT - 1));
-  }
-  return parts.join(eol);
 }
 
 function decodeLine(raw: string): RawLine {
@@ -130,8 +106,10 @@ function decodeLine(raw: string): RawLine {
 
 /** Re-encode a dirty line from its decoded parts, preserving name and params. */
 function encodeLine(line: RawLine, eol: string): string {
-  const prefix = [line.name, ...line.params].join(";");
-  return fold(`${prefix}:${escapeText(line.value)}`, eol);
+  // Only ever applied to lines the user edited - untouched lines keep whatever
+  // folding the source file used, even if that folding was unusual.
+  const prefix = [line.name, ...line.params].map(safeToken).join(";");
+  return foldLine(`${prefix}:${escapeText(line.value)}`, eol);
 }
 
 /**

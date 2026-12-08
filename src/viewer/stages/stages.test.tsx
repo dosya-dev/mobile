@@ -268,6 +268,23 @@ describe("CsvStage", () => {
     expect(screen.getByTestId("text-stage-body")).toBeTruthy();
   });
 
+  // Strix F30 (CWE-770): this body rendered 200 021 elements in 19 s.
+  it("renders the widest CSV under the inline cap as a bounded number of cells, quickly", () => {
+    const n = 100_000;
+    const text = ",".repeat(n) + "\n" + ",".repeat(n) + "\n";
+    const t0 = Date.now();
+    const r = render(<CsvStage text={text} mimeType="text/csv" extension=".csv" mutedColor="#888" />);
+    const ms = Date.now() - t0;
+    const count = (node: unknown): number =>
+      node == null || typeof node !== "object" ? 0
+        : Array.isArray(node) ? node.reduce((a: number, x: unknown) => a + count(x), 0)
+          : 1 + count((node as { children?: unknown }).children);
+    expect(count(r.toJSON())).toBeLessThan(500);
+    expect(screen.getByText(/1 row x 100,?001 cols/)).toBeTruthy();
+    expect(ms).toBeLessThan(2_000);
+    r.unmount();
+  });
+
   it("waits without claiming the file is empty", () => {
     render(<CsvStage text={null} mimeType="text/csv" extension=".csv" mutedColor="#888" />);
     expect(screen.queryByTestId("csv-stage-body")).toBeNull();

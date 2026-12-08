@@ -67,10 +67,12 @@ export async function mobileAppleLogin(
   identityToken: string,
   name: string,
   authorizationCode: string | null = null,
+  /** The RAW nonce whose SHA-256 went to Apple; the server checks the token's claim against it. */
+  nonce: string | null = null,
 ): Promise<LoginResult> {
   const res = await apiRequest<TokenBody | TwoFaBody>("/api/auth/mobile/apple", {
     method: "POST",
-    body: { identity_token: identityToken, name, authorization_code: authorizationCode ?? undefined },
+    body: { identity_token: identityToken, name, authorization_code: authorizationCode ?? undefined, nonce: nonce ?? undefined },
     skipRefresh: true,
   });
   if ("requires_2fa" in res && res.requires_2fa) {

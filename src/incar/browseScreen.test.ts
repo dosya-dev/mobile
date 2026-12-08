@@ -10,13 +10,19 @@ import * as recents from "./recents";
 import * as controller from "@/player/controller";
 import * as filesApi from "@/files/api";
 import { useWorkspaceStore } from "@/files/workspaceStore";
+import { usePlayerStore } from "@/player/playerStore";
 import { ApiError } from "@/api";
+import * as appLockSession from "@/auth/appLockSession";
 
 jest.mock("./bootstrap");
 jest.mock("./browse");
 jest.mock("./recents");
 jest.mock("@/player/controller");
 jest.mock("@/files/api");
+jest.mock("@/auth/appLockSession", () => ({
+  isAppLockEngaged: jest.fn(async () => false),
+  onAppLockSessionChange: jest.fn(),
+}));
 
 const mockedCarplay = carplay as unknown as {
   __connect: Function;
@@ -48,11 +54,13 @@ describe("installCarPlayBrowseScreen", () => {
     mockedCarplay.__reset();
     jest.clearAllMocks();
     (bootstrap.hydrateForCarPlay as jest.Mock).mockResolvedValue("signed-in");
+    (appLockSession.isAppLockEngaged as jest.Mock).mockResolvedValue(false);
     (recents.getCurrentPlayback as jest.Mock).mockResolvedValue(null);
     (recents.getRecent as jest.Mock).mockResolvedValue([]);
     (browse.listBrowseLevel as jest.Mock).mockResolvedValue({ folders: [], audioFiles: [] });
     (controller.playSingleFile as jest.Mock).mockResolvedValue(true);
     useWorkspaceStore.setState({ activeId: "ws1", hydrated: true } as any);
+    usePlayerStore.setState({ playing: false, index: -1, queue: [] });
   });
 
   it("shows a sign-in row instead of browsing when there is no session", async () => {
@@ -65,6 +73,74 @@ describe("installCarPlayBrowseScreen", () => {
     const rows = rowsOf(mockedCarplay.__currentRoot());
     expect(rows).toHaveLength(1);
     expect(rows[0].text).toMatch(/Open dosya on your iPhone/);
+  });
+
+  // Strix 2026-12-01 F51: App lock covers the car too. While it is engaged
+  // the head unit shows one inert row and no folder or file name.
+  describe("App lock", () => {
+    const names = () => rowsOf(mockedCarplay.__currentRoot()).map((r: any) => r.text).join("\n");
+    const lockListener = () =>
+      (appLockSession.onAppLockSessionChange as jest.Mock).mock.calls.at(-1)![0] as () => void;
+
+    beforeEach(() => {
+      (browse.listBrowseLevel as jest.Mock).mockResolvedValue({
+        folders: [folder("f1", "Tax 2025")],
+        audioFiles: [audio("a1", "Salary review recording.mp3")],
+      });
+    });
+
+    it("shows only an unlock row while locked, and lists nothing", async () => {
+      (bootstrap.hydrateForCarPlay as jest.Mock).mockResolvedValue("locked");
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+
+      const rows = rowsOf(mockedCarplay.__currentRoot());
+      expect(rows).toHaveLength(1);
+      expect(rows[0].text).toBe("Unlock dosya.dev");
+      expect(browse.listBrowseLevel).not.toHaveBeenCalled();
+      expect(recents.getRecent).not.toHaveBeenCalled();
+      await mockedCarplay.__selectItem(mockedCarplay.__currentRoot(), 0);
+      expect(controller.playFileQueue).not.toHaveBeenCalled();
+    });
+
+    it("a tap on a list built before the lock engaged plays nothing and takes the list down", async () => {
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const root = mockedCarplay.__currentRoot();
+      const fileIndex = rowsOf(root).findIndex((i: any) => i.text === "Salary review recording.mp3");
+
+      (appLockSession.isAppLockEngaged as jest.Mock).mockResolvedValue(true);
+      (bootstrap.hydrateForCarPlay as jest.Mock).mockResolvedValue("locked");
+      await mockedCarplay.__selectItem(root, fileIndex);
+      await settle();
+
+      expect(controller.playFileQueue).not.toHaveBeenCalled();
+      expect(names()).not.toContain("Salary review recording.mp3");
+      expect(names()).not.toContain("Tax 2025");
+    });
+
+    it("swaps the listing out when the lock engages, and back when it opens", async () => {
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      expect(names()).toContain("Tax 2025");
+
+      (appLockSession.isAppLockEngaged as jest.Mock).mockResolvedValue(true);
+      (bootstrap.hydrateForCarPlay as jest.Mock).mockResolvedValue("locked");
+      lockListener()();
+      await settle();
+      await settle();
+      expect(names()).toBe("Unlock dosya.dev");
+
+      (appLockSession.isAppLockEngaged as jest.Mock).mockResolvedValue(false);
+      (bootstrap.hydrateForCarPlay as jest.Mock).mockResolvedValue("signed-in");
+      lockListener()();
+      await settle();
+      await settle();
+      expect(names()).toContain("Tax 2025");
+    });
   });
 
   it("distinguishes a dead refresh token (401) from a network failure while browsing", async () => {
@@ -241,6 +317,13 @@ describe("installCarPlayBrowseScreen", () => {
         folders: [folder("f1", "Level")],
         audioFiles: [],
       });
+      (browse.listBrowseLevelDeep as jest.Mock).mockResolvedValue({
+        audioFiles: [
+          { file: audio("d1", "Top.mp3"), path: "" },
+          { file: audio("d2", "Deep.mp3"), path: "Season 1 / Bonus" },
+        ],
+        truncated: false,
+      });
     });
 
     async function connectAndDescend(levels: number) {
@@ -256,31 +339,144 @@ describe("installCarPlayBrowseScreen", () => {
       return template;
     }
 
-    it("browses three folder levels below the root without complaint", async () => {
-      const deepest = await connectAndDescend(3);
-      expect(mockedCarplay.__stack()).toHaveLength(4);
+    it("browses two folder levels below the root as plain folder lists", async () => {
+      const deepest = await connectAndDescend(2);
+      expect(mockedCarplay.__stack()).toHaveLength(3);
       expect(rowsOf(deepest)[0].text).toBe("Level");
+      expect(browse.listBrowseLevelDeep).not.toHaveBeenCalled();
     });
 
-    it("renders an explanatory row instead of pushing a fifth folder level", async () => {
-      const deepest = await connectAndDescend(4);
+    it("shows the third level flattened: every audio file below it, with the subfolder path, instead of unopenable folder rows", async () => {
+      const deepest = await connectAndDescend(3);
+      // Root + 3 pushed levels: the 5th slot stays free for Now Playing.
+      expect(mockedCarplay.__stack()).toHaveLength(4);
+      expect(browse.listBrowseLevelDeep).toHaveBeenCalledWith("ws1", "f1");
       const rows = rowsOf(deepest);
-      expect(rows).toHaveLength(1);
-      expect(rows[0].text).toMatch(/Too many nested folders/);
-      // Still inside Apple's 5-template limit, so the message itself is visible.
-      expect(mockedCarplay.__stack()).toHaveLength(5);
+      expect(rows.map((r: any) => r.text)).toEqual(["Top.mp3", "Deep.mp3"]);
+      expect(rows[0].detailText).toBeUndefined();
+      expect(rows[1].detailText).toBe("Season 1 / Bonus");
+      expect(rows.some((r: any) => /Too many nested folders/.test(r.text))).toBe(false);
+
+      await mockedCarplay.__selectItem(deepest, 1);
+      expect(controller.playFileQueue).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: "d1" }), expect.objectContaining({ id: "d2" })],
+        "d2",
+        "Level",
+      );
+    });
+
+    it("says when the flattened list was cut short", async () => {
+      (browse.listBrowseLevelDeep as jest.Mock).mockResolvedValue({
+        audioFiles: [{ file: audio("d1", "Top.mp3"), path: "" }],
+        truncated: true,
+      });
+      const deepest = await connectAndDescend(3);
+      const rows = rowsOf(deepest);
+      expect(rows).toHaveLength(2);
+      expect(rows[1].text).toMatch(/Too many nested folders/);
     });
 
     it("frees a slot again once the driver backs out of a folder", async () => {
-      const deepest = await connectAndDescend(3);
+      const deepest = await connectAndDescend(2);
       // react-native-carplay fires onBackButtonPressed before popping; without
       // that hook the counter would be a one-way ratchet and every folder would
-      // read "too deep" for the rest of the drive.
+      // read flattened for the rest of the drive.
       deepest.config.onBackButtonPressed();
       const stack = mockedCarplay.__stack();
       await mockedCarplay.__selectItem(stack[stack.length - 2], 0);
       const next = mockedCarplay.__stack();
       expect(rowsOf(next[next.length - 1])[0].text).toBe("Level");
+      expect(browse.listBrowseLevelDeep).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("matching the dosya.dev/carplay mock-up", () => {
+    beforeEach(() => {
+      (recents.getCurrentPlayback as jest.Mock).mockResolvedValue({
+        workspaceId: "ws1",
+        folderId: null,
+        fileId: "cur1",
+        title: "The Long Way Home.mp3",
+        sourceName: "Podcasts",
+        positionSeconds: 42,
+        durationSeconds: 100,
+        updatedAt: 0,
+      });
+      (recents.getRecent as jest.Mock).mockResolvedValue([
+        { fileId: "cur1", workspaceId: "ws1", folderId: null, title: "The Long Way Home.mp3", sourceName: "Podcasts", updatedAt: 0 },
+        { fileId: "r1", workspaceId: "ws1", folderId: null, title: "Episode 2.mp3", sourceName: "Podcasts", updatedAt: 0 },
+      ]);
+      (browse.listBrowseLevel as jest.Mock).mockResolvedValue({
+        folders: [folder("f1", "Podcasts")],
+        audioFiles: [audio("a1", "Loose.mp3")],
+      });
+    });
+
+    it("groups the root into Continue Listening, Recently Played and Your folders sections", async () => {
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const sections = mockedCarplay.__currentRoot().config.sections;
+      expect(sections.map((s: any) => s.header)).toEqual(["Continue Listening", "Recently Played", "Your folders"]);
+      expect(sections[0].items.map((i: any) => i.text)).toEqual(["The Long Way Home.mp3"]);
+      // The resumable track is not repeated under Recently Played.
+      expect(sections[1].items.map((i: any) => i.text)).toEqual(["Episode 2.mp3"]);
+      expect(sections[2].items.map((i: any) => i.text)).toEqual(["Podcasts", "Loose.mp3"]);
+    });
+
+    it("drops the history sections when there is nothing to resume", async () => {
+      (recents.getCurrentPlayback as jest.Mock).mockResolvedValue(null);
+      (recents.getRecent as jest.Mock).mockResolvedValue([]);
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const sections = mockedCarplay.__currentRoot().config.sections;
+      expect(sections.map((s: any) => s.header)).toEqual(["Your folders"]);
+    });
+
+    it("gives every row a thumbnail: folder icon for folders, audio icon for tracks", async () => {
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const sections = mockedCarplay.__currentRoot().config.sections;
+      const folderRow = sections[2].items[0];
+      const trackRow = sections[2].items[1];
+      expect(folderRow.image).toBeDefined();
+      expect(trackRow.image).toBeDefined();
+      expect(folderRow.image).not.toEqual(trackRow.image);
+      expect(sections[0].items[0].image).toEqual(trackRow.image);
+      expect(folderRow.showsDisclosureIndicator).toBe(true);
+    });
+
+    it("draws the saved position as a progress bar under Continue Listening", async () => {
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const root = mockedCarplay.__currentRoot();
+      expect(root.config.sections[0].items[0].playbackProgress).toBeCloseTo(0.42);
+      // CPListItem only takes progress through an update after creation.
+      expect(root.config.sections[1].items[0].playbackProgress).toBeUndefined();
+    });
+
+    it("marks the row of the track the phone is playing and follows the player", async () => {
+      usePlayerStore.setState({ playing: true, index: 0, queue: [{ fileId: "a1", title: "Loose", artist: "", extension: "mp3", sizeBytes: 1, modifiedAt: 0 }] });
+      installCarPlayBrowseScreen();
+      await mockedCarplay.__connect();
+      await settle();
+      const root = mockedCarplay.__currentRoot();
+      const items = () => root.config.sections.flatMap((s: any) => s.items);
+      expect(items().find((i: any) => i.text === "Loose.mp3").isPlaying).toBe(true);
+      expect(items().find((i: any) => i.text === "Podcasts").isPlaying).toBe(false);
+      expect(items().find((i: any) => i.text === "The Long Way Home.mp3").isPlaying).toBe(false);
+
+      usePlayerStore.setState({ playing: true, index: 0, queue: [{ fileId: "cur1", title: "Long", artist: "", extension: "mp3", sizeBytes: 1, modifiedAt: 0 }] });
+      expect(items().find((i: any) => i.text === "Loose.mp3").isPlaying).toBe(false);
+      expect(items().find((i: any) => i.text === "The Long Way Home.mp3").isPlaying).toBe(true);
+      // Redrawing the rows must not lose the progress bar.
+      expect(items().find((i: any) => i.text === "The Long Way Home.mp3").playbackProgress).toBeCloseTo(0.42);
+
+      usePlayerStore.setState({ playing: false });
+      expect(items().some((i: any) => i.isPlaying)).toBe(false);
     });
   });
 });

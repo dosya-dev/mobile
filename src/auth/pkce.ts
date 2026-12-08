@@ -79,3 +79,30 @@ export async function createPkcePair(): Promise<PkcePair> {
 
   return { verifier, challenge, nonce };
 }
+
+/** 32 random bytes: 43 base64url chars, inside the server's 32-128 nonce bound. */
+const APPLE_NONCE_BYTES = 32;
+
+export interface AppleNonce {
+  /** Stays on the device until it goes to POST /api/auth/mobile/apple. */
+  raw: string;
+  /** Lowercase hex SHA-256 of `raw`: what Apple writes into the token's nonce claim. */
+  hashed: string;
+}
+
+/**
+ * The nonce that binds a native Sign in with Apple identity token to this
+ * device (Strix 2026-12-01, F54). Apple copies whatever the request carries
+ * into the token's `nonce` claim verbatim, so the request gets the HASH and
+ * the server gets the raw value, which it checks with appleNonceMatches
+ * (apps/api/src/lib/oauth-providers.ts: SHA-256, lowercase hex). A token
+ * lifted off the wire is then useless without the raw value that never left
+ * the app.
+ */
+export async function createAppleNonce(): Promise<AppleNonce> {
+  const raw = toBase64Url(Crypto.getRandomBytes(APPLE_NONCE_BYTES));
+  const hashed = (
+    await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, raw, { encoding: Crypto.CryptoEncoding.HEX })
+  ).toLowerCase();
+  return { raw, hashed };
+}

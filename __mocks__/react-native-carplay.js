@@ -35,6 +35,11 @@ class ListTemplate {
   updateSections(sections) {
     this.config.sections = sections;
   }
+  updateListTemplateItem(update) {
+    const { sectionIndex, itemIndex, ...fields } = update;
+    const item = this.config.sections?.[sectionIndex]?.items?.[itemIndex];
+    if (item) Object.assign(item, fields);
+  }
 }
 
 class NowPlayingTemplate {

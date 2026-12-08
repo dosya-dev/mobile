@@ -9,6 +9,7 @@ import { setLastMethod } from "./lastMethod";
 import { runOAuthBrowserFlow, type BrowserOAuthProvider } from "./oauth";
 import { getPasskeyAssertion, isPasskeyCancelled, passkeyFailureMessage } from "./passkey";
 import { loadPendingOAuth, clearPendingOAuth } from "./pendingOAuth";
+import { createAppleNonce } from "./pkce";
 import { identifyBilling, resetBilling } from "@/billing/revenuecat";
 import { relinkFilesProvider, unlinkFilesProvider } from "@/filesProvider/link";
 
@@ -17,7 +18,8 @@ export type AuthStatus = "loading" | "signedOut" | "signedIn";
 /** The slice of expo-apple-authentication the store touches (also the test seam). */
 export interface AppleAuthModule {
   AppleAuthenticationScope: { FULL_NAME: number; EMAIL: number };
-  signInAsync(opts: { requestedScopes: number[] }): Promise<{
+  /** `nonce` is copied verbatim into the identity token's nonce claim. */
+  signInAsync(opts: { requestedScopes: number[]; nonce?: string }): Promise<{
     identityToken: string | null;
     /** Exchanged server-side for the refresh token Apple's revoke API needs at account deletion. */
     authorizationCode?: string | null;
@@ -423,12 +425,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     let identityToken: string | null = null;
     let authorizationCode: string | null = null;
     let name = "";
+    let rawNonce: string | null = null;
     try {
+      // Binds the identity token to this sign-in: Apple gets the hash, the
+      // server the raw value, so a captured token cannot be replayed (F54).
+      const nonce = await createAppleNonce();
+      rawNonce = nonce.raw;
       // Loaded lazily: the native module only exists in builds that include it
       // (and would crash an Android import at boot if loaded statically).
       const Apple = moduleOverride ?? (await import("expo-apple-authentication"));
       const cred = await Apple.signInAsync({
         requestedScopes: [Apple.AppleAuthenticationScope.FULL_NAME, Apple.AppleAuthenticationScope.EMAIL],
+        nonce: nonce.hashed,
       });
       identityToken = cred.identityToken;
       authorizationCode = cred.authorizationCode ?? null;
@@ -445,7 +453,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return;
     }
     try {
-      const res = await mobileAppleLogin(identityToken, name, authorizationCode);
+      const res = await mobileAppleLogin(identityToken, name, authorizationCode, rawNonce);
       await setLastMethod("apple");
       if (res.kind === "2fa") {
         set({ status: "signedOut", pending2fa: { method: res.method, challengeToken: res.challengeToken } });

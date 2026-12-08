@@ -86,6 +86,22 @@ export function formatDateWith(value: DateInput, opts: Intl.DateTimeFormatOption
   return latinDigits(dateFormatter(locale, opts, enTag).format(toDate(value)));
 }
 
+/**
+ * Two dates as one range ("12–15 Jul 2025"), in the current language. Uses
+ * Intl's formatRange where the engine has it, else "a – b".
+ */
+export function formatDateRange(from: DateInput, to: DateInput, opts: Intl.DateTimeFormatOptions): string {
+  const f = dateFormatter(currentLocale(), opts) as Intl.DateTimeFormat & { formatRange?: (a: Date, b: Date) => string };
+  if (typeof f.formatRange === 'function') {
+    try {
+      return latinDigits(f.formatRange(toDate(from), toDate(to)));
+    } catch {
+      // fall through to the plain join
+    }
+  }
+  return `${latinDigits(f.format(toDate(from)))} – ${latinDigits(f.format(toDate(to)))}`;
+}
+
 const TIME_FIELDS = ['hour', 'minute', 'second', 'dateStyle', 'timeStyle', 'dayPeriod', 'fractionalSecondDigits'];
 
 /**

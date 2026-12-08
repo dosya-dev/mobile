@@ -24,16 +24,22 @@ export interface ViewerContext {
   sourceName: string;
 }
 
+/** What the viewer's Album archive action does: Album's Archive tab hands over 'unarchive'. */
+export type ViewerArchiveMode = "archive" | "unarchive";
+
 interface ViewerListState extends ViewerContext {
-  setViewerList: (files: FileItem[], sourceName: string) => void;
+  archiveMode: ViewerArchiveMode;
+  /** `archiveMode` defaults to 'archive' on every hand-off, so it never leaks from the Archive tab to another list. */
+  setViewerList: (files: FileItem[], sourceName: string, archiveMode?: ViewerArchiveMode) => void;
   clearViewerList: () => void;
 }
 
 export const useViewerList = create<ViewerListState>((set) => ({
   files: [],
   sourceName: "dosya",
-  setViewerList: (files, sourceName) => set({ files, sourceName }),
-  clearViewerList: () => set({ files: [], sourceName: "dosya" }),
+  archiveMode: "archive",
+  setViewerList: (files, sourceName, archiveMode = "archive") => set({ files, sourceName, archiveMode }),
+  clearViewerList: () => set({ files: [], sourceName: "dosya", archiveMode: "archive" }),
 }));
 
 export interface ResolvedContext {

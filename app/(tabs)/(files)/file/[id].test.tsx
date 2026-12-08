@@ -15,6 +15,7 @@ import { finishSheetDismissal } from "@/ui/sheetTesting";
 import { useViewerList } from "@/viewer/viewerStore";
 import { resetScreenReaderForTests } from "@/lib/useScreenReader";
 import { useCastStore } from "@/cast/castStore";
+import { useWorkspaceStore } from "@/files/workspaceStore";
 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
@@ -79,6 +80,17 @@ jest.mock("@/player/useFavourite", () => ({
 
 const mockToast = jest.fn();
 jest.mock("@/ui/toast", () => ({ toast: (...a: unknown[]) => mockToast(...a) }));
+// Album: off unless a test switches it on; the sheet is a spy (no JSX in a hoisted factory).
+const mockAlbumOn = { value: false };
+jest.mock("@/album/useAlbumEnabled", () => ({ useAlbumEnabled: () => mockAlbumOn.value }));
+const mockArchive = jest.fn();
+const mockUnarchive = jest.fn();
+jest.mock("@/album/hooks", () => ({ useAlbumMutations: () => ({
+  archive: { mutate: (...a: unknown[]) => mockArchive(...a) },
+  unarchive: { mutate: (...a: unknown[]) => mockUnarchive(...a) },
+}) }));
+const mockAddToAlbumSheet = jest.fn((_p: { visible: boolean; fileIds: string[] }) => null);
+jest.mock("@/album/components/AddToAlbumSheet", () => ({ AddToAlbumSheet: (p: { visible: boolean; fileIds: string[] }) => mockAddToAlbumSheet(p) }));
 
 // A fake Cast SDK, switched on only by the casting tests: everywhere else
 // googleCast() is null, as it is in a binary without the SDK.
@@ -299,6 +311,76 @@ describe("file viewer", () => {
     fireEvent.press(screen.getByTestId("viewer-action-more"));
     await waitFor(() => expect(screen.getByTestId("more-rename")).toBeTruthy());
     expect(screen.queryByTestId("more-restore-to-phone")).toBeNull();
+  });
+
+  it("offers Add to album and Archive on a photo only where Album is open", async () => {
+    mockFile = { ...BASE, name: "beach.jpg", mime_type: "image/jpeg", extension: ".jpg", workspace_id: "w1" };
+    const { unmount } = renderViewer();
+    await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("viewer-action-more"));
+    await waitFor(() => expect(screen.getByTestId("more-rename")).toBeTruthy());
+    expect(screen.queryByTestId("more-add-to-album")).toBeNull();
+    expect(screen.queryByTestId("more-archive")).toBeNull();
+    unmount();
+
+    mockAlbumOn.value = true;
+    useWorkspaceStore.setState({ activeId: "w1" });
+    try {
+      renderViewer();
+      await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("viewer-action-more"));
+      await waitFor(() => expect(screen.getByTestId("more-add-to-album")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("more-add-to-album"));
+      finishSheetDismissal();
+      await waitFor(() => expect(mockAddToAlbumSheet).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true, fileIds: ["f1"] })));
+
+      fireEvent.press(screen.getByTestId("viewer-action-more"));
+      await waitFor(() => expect(screen.getByTestId("more-archive")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("more-archive"));
+      finishSheetDismissal();
+      expect(mockArchive).toHaveBeenCalledWith(["f1"], expect.any(Object));
+    } finally {
+      mockAlbumOn.value = false;
+      useWorkspaceStore.setState({ activeId: null });
+    }
+  });
+
+  it("opened from Album's Archive tab, the row is Unarchive", async () => {
+    mockFile = { ...BASE, name: "beach.jpg", mime_type: "image/jpeg", extension: ".jpg", workspace_id: "w1" };
+    mockAlbumOn.value = true;
+    useWorkspaceStore.setState({ activeId: "w1" });
+    useViewerList.getState().setViewerList([mockFile as never], "Archive", "unarchive");
+    try {
+      renderViewer();
+      await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("viewer-action-more"));
+      await waitFor(() => expect(screen.getByTestId("more-unarchive")).toBeTruthy());
+      expect(screen.queryByTestId("more-archive")).toBeNull();
+      fireEvent.press(screen.getByTestId("more-unarchive"));
+      finishSheetDismissal();
+      expect(mockUnarchive).toHaveBeenCalledWith(["f1"], expect.any(Object));
+      expect(mockArchive).not.toHaveBeenCalled();
+    } finally {
+      mockAlbumOn.value = false;
+      useWorkspaceStore.setState({ activeId: null });
+      useViewerList.getState().clearViewerList();
+    }
+  });
+
+  it("no album rows for a document, even where Album is open", async () => {
+    mockAlbumOn.value = true;
+    useWorkspaceStore.setState({ activeId: "w1" });
+    try {
+      mockFile = { ...BASE, workspace_id: "w1" };
+      renderViewer();
+      await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
+      fireEvent.press(screen.getByTestId("viewer-action-more"));
+      await waitFor(() => expect(screen.getByTestId("more-rename")).toBeTruthy());
+      expect(screen.queryByTestId("more-add-to-album")).toBeNull();
+    } finally {
+      mockAlbumOn.value = false;
+      useWorkspaceStore.setState({ activeId: null });
+    }
   });
 
   it("opens the conversation on this file from the More menu", async () => {

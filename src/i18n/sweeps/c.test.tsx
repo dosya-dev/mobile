@@ -461,7 +461,7 @@ describe("library", () => {
     await renderInLocale(<></>, "pl");
     for (const kind of kinds) {
       expectPolishForms((n) => plural(kind, n));
-      const key = { photos: "Photo", videos: "Video", documents: "Document" }[kind];
+      const key = { photos: "Photo", media: "Photo", videos: "Video", documents: "Document" }[kind];
       expectPolishForms((n) => moduleT(`files.description.thatSAllCountPluralOne${key}Other${key}s` as never, { count: n }));
     }
   });

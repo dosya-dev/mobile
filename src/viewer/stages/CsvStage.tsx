@@ -42,7 +42,7 @@ export function CsvStage(props: {
     // The header plus the first slice of rows is enough signal; measuring
     // all 300 renderable rows would cost layout time for identical answers.
     const sample = [table.header, ...table.rows.slice(0, 20)];
-    return Array.from({ length: table.columns }, (_, c) => {
+    return Array.from({ length: table.renderedColumns }, (_, c) => {
       const longest = Math.max(...sample.map((r) => (r[c] ?? "").length));
       return Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, longest * PX_PER_CHAR));
     });

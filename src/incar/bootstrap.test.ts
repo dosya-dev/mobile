@@ -2,6 +2,7 @@ import { hydrateForCarPlay } from "./bootstrap";
 import { useAuthStore } from "@/auth/authStore";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import * as i18n from "@/lib/i18n";
+import { isAppLockEngaged } from "@/auth/appLockSession";
 
 jest.mock("@/auth/authStore", () => ({
   useAuthStore: { getState: jest.fn() },
@@ -9,6 +10,7 @@ jest.mock("@/auth/authStore", () => ({
 jest.mock("@/files/workspaceStore", () => ({
   useWorkspaceStore: { getState: jest.fn() },
 }));
+jest.mock("@/auth/appLockSession", () => ({ isAppLockEngaged: jest.fn(async () => false) }));
 
 describe("hydrateForCarPlay", () => {
   it("hydrates auth and workspace stores and reports signed-in", async () => {
@@ -26,6 +28,17 @@ describe("hydrateForCarPlay", () => {
     (useAuthStore.getState as jest.Mock).mockReturnValue({ hydrate: jest.fn(async () => {}), status: "signedIn" });
     (useWorkspaceStore.getState as jest.Mock).mockReturnValue({ hydrate: wsHydrate, hydrated: true });
     await hydrateForCarPlay();
+    expect(wsHydrate).not.toHaveBeenCalled();
+  });
+
+  // Strix 2026-12-01 F51: the in-car surfaces sat outside AppLockGate and
+  // restored the session from the keychain while the PIN was never entered.
+  it("reports locked, without hydrating the workspace, while App lock is engaged", async () => {
+    (isAppLockEngaged as jest.Mock).mockResolvedValueOnce(true);
+    const wsHydrate = jest.fn(async () => {});
+    (useAuthStore.getState as jest.Mock).mockReturnValue({ hydrate: jest.fn(async () => {}), status: "signedIn" });
+    (useWorkspaceStore.getState as jest.Mock).mockReturnValue({ hydrate: wsHydrate, hydrated: false });
+    expect(await hydrateForCarPlay()).toBe("locked");
     expect(wsHydrate).not.toHaveBeenCalled();
   });
 

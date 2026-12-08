@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n";
 import { authenticateBiometric, biometricKind, getBiometricEnabled, isBiometricAvailable } from "./biometric";
 import { clearAppLock, getLockAfter, hasPin, onAppLockChange, resetFailedTries, DEFAULT_LOCK_AFTER } from "./appLock";
 import { PinCheck, PinSetup } from "./PinScreens";
+import { reportAppBackgrounded, reportAppLockGateOpen } from "./appLockSession";
 
 /**
  * - checking: reading the config at launch
@@ -41,6 +42,8 @@ export function AppLockGate({ children }: { children: ReactNode }) {
   const setPhase = useCallback((p: Phase) => {
     phaseRef.current = p;
     setPhaseState(p);
+    // CarPlay and Siri live outside this tree and ask appLockSession (F51).
+    reportAppLockGateOpen(p === "open");
   }, []);
 
   const promptBiometric = useCallback(async () => {
@@ -99,6 +102,7 @@ export function AppLockGate({ children }: { children: ReactNode }) {
           promptOnReturn.current = true;
         } else {
           backgroundedAt.current = Date.now();
+          reportAppBackgrounded(backgroundedAt.current);
         }
         return;
       }
@@ -107,6 +111,7 @@ export function AppLockGate({ children }: { children: ReactNode }) {
       // as it opens and closes; locking on that would re-prompt the instant a
       // scan succeeds, a loop with no way out.
       if (state === "active" && previous === "background") {
+        reportAppBackgrounded(null);
         if (promptOnReturn.current) {
           promptOnReturn.current = false;
           if (phaseRef.current === "locked" && configRef.current.bio) void promptBiometric();
@@ -125,6 +130,9 @@ export function AppLockGate({ children }: { children: ReactNode }) {
       alive = false;
       offChange();
       sub.remove();
+      // Unmounted (signed out): nothing is unlocked any more.
+      reportAppLockGateOpen(false);
+      reportAppBackgrounded(null);
     };
   }, [lock, setPhase, promptBiometric]);
 

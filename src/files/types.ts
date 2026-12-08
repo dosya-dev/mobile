@@ -21,6 +21,10 @@ export interface Workspace {
    * omits it reads as "unknown location" rather than as an empty one.
    */
   default_region?: string;
+  /** Album switched on for this workspace (admin switch); absent on older servers. */
+  album_enabled?: number;
+  /** End-to-end encrypted workspace (non-zero): Album never runs there. */
+  e2ee_mode?: number;
 }
 
 export interface FileItem {

@@ -109,3 +109,15 @@ describe("positionLabel", () => {
     expect(positionLabel(resolveContext(ctx([file("a")]), "a", file("a")))).toBeNull();
   });
 });
+
+describe("useViewerList archive mode", () => {
+  it("is 'archive' unless the hand-off says otherwise, and never leaks to the next list", () => {
+    useViewerList.getState().setViewerList([], "Archive", "unarchive");
+    expect(useViewerList.getState().archiveMode).toBe("unarchive");
+    useViewerList.getState().setViewerList([], "Photos");
+    expect(useViewerList.getState().archiveMode).toBe("archive");
+    useViewerList.getState().setViewerList([], "Archive", "unarchive");
+    useViewerList.getState().clearViewerList();
+    expect(useViewerList.getState().archiveMode).toBe("archive");
+  });
+});

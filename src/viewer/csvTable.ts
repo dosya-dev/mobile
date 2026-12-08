@@ -13,7 +13,10 @@ export interface CsvTable {
   rows: string[][];
   /** Rows beyond the render cap, dropped from `rows` but counted honestly. */
   truncatedRows: number;
+  /** The widest record's width, counted honestly even past the render cap. */
   columns: number;
+  /** How many columns `header` and every row carry: `columns`, capped at MAX_CSV_RENDER_COLUMNS. */
+  renderedColumns: number;
   delimiter: "," | ";" | "\t";
 }
 
@@ -23,6 +26,14 @@ export interface CsvTable {
  * first paint into seconds of layout for rows nobody will scroll to.
  */
 export const MAX_CSV_RENDER_ROWS = 300;
+
+/**
+ * Columns get the same treatment as rows. Each rendered cell is a native
+ * view, so a 200KB line of commas (100 000 empty columns) would otherwise
+ * build hundreds of thousands of views for a table nobody can scroll across.
+ * The header still reports the real column count.
+ */
+export const MAX_CSV_RENDER_COLUMNS = 50;
 
 /**
  * The delimiter is whichever candidate appears most in the first line,
@@ -44,15 +55,45 @@ function sniffDelimiter(firstLine: string): "," | ";" | "\t" | null {
   return null;
 }
 
-/** RFC 4180-ish field splitter: quotes, "" escapes, newlines inside quotes. */
-function splitRecords(text: string, delimiter: string): string[][] {
+/**
+ * RFC 4180-ish field splitter: quotes, "" escapes, newlines inside quotes.
+ *
+ * One pass, and it keeps only what can be rendered: the first `maxRecords`
+ * non-empty records, each cut to `maxFields` fields. The rest are counted
+ * (records, and each record's full width) but not stored.
+ */
+function splitRecords(
+  text: string,
+  delimiter: string,
+  maxRecords: number,
+  maxFields: number,
+): { records: string[][]; total: number; widest: number } {
   const records: string[][] = [];
+  let total = 0;
+  let widest = 0;
   let row: string[] = [];
+  let width = 0;
+  let firstEmpty = true;
   let field = "";
   let inQuotes = false;
 
-  const pushField = () => { row.push(field); field = ""; };
-  const pushRow = () => { pushField(); records.push(row); row = []; };
+  const pushField = () => {
+    if (width < maxFields && total < maxRecords) row.push(field);
+    if (width === 0) firstEmpty = field === "";
+    width++;
+    field = "";
+  };
+  const pushRow = () => {
+    pushField();
+    // A trailing newline produces one phantom empty record; drop empties.
+    if (width > 1 || !firstEmpty) {
+      if (total < maxRecords) records.push(row);
+      total++;
+      if (width > widest) widest = width;
+    }
+    row = [];
+    width = 0;
+  };
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -71,8 +112,8 @@ function splitRecords(text: string, delimiter: string): string[][] {
       field += ch;
     }
   }
-  if (field !== "" || row.length > 0) pushRow();
-  return records;
+  if (field !== "" || width > 0) pushRow();
+  return { records, total, widest };
 }
 
 /**
@@ -86,24 +127,21 @@ export function parseCsvTable(text: string): CsvTable | null {
   const delimiter = sniffDelimiter(firstLine);
   if (!delimiter) return null;
 
-  const records = splitRecords(body, delimiter).filter(
-    // A trailing newline produces one phantom empty record; drop empties.
-    (r) => r.length > 1 || r[0] !== "",
-  );
-  if (records.length < 2) return null;
-
-  const columns = Math.max(...records.map((r) => r.length));
+  const { records, total, widest: columns } = splitRecords(body, delimiter, MAX_CSV_RENDER_ROWS + 1, MAX_CSV_RENDER_COLUMNS);
+  if (total < 2) return null;
   if (columns < 2) return null;
 
+  const renderedColumns = Math.min(columns, MAX_CSV_RENDER_COLUMNS);
   const padded = records.map((r) =>
-    r.length === columns ? r : [...r, ...Array<string>(columns - r.length).fill("")],
+    r.length === renderedColumns ? r : [...r, ...Array<string>(renderedColumns - r.length).fill("")],
   );
-  const [header, ...rest] = padded;
+  const [header, ...rows] = padded;
   return {
     header,
-    rows: rest.slice(0, MAX_CSV_RENDER_ROWS),
-    truncatedRows: Math.max(0, rest.length - MAX_CSV_RENDER_ROWS),
+    rows,
+    truncatedRows: total - 1 - rows.length,
     columns,
+    renderedColumns,
     delimiter,
   };
 }

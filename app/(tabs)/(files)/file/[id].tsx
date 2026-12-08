@@ -68,6 +68,9 @@ import { ViewerActions } from "@/viewer/ViewerActions";
 import { ViewerDetails } from "@/viewer/ViewerDetails";
 import { PeopleChips } from "@/personas/PeopleChips";
 import { ViewerMoreSheet, type MoreAction } from "@/viewer/ViewerMoreSheet";
+import { useAlbumEnabled } from "@/album/useAlbumEnabled";
+import { useAlbumMutations } from "@/album/hooks";
+import { AddToAlbumSheet } from "@/album/components/AddToAlbumSheet";
 import { openReport } from "@/moderation/openReport";
 import { ImageStage } from "@/viewer/stages/ImageStage";
 import { LivePhotoStage } from "@/viewer/stages/LivePhotoStage";
@@ -191,6 +194,7 @@ export default function FileViewerRoute() {
   const [zoomed, setZoomed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [addingToAlbum, setAddingToAlbum] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   // Held against the file it unlocked. Cleared in an effect it would still be
@@ -653,6 +657,19 @@ export default function FileViewerRoute() {
   // (the Vault has its own), and canPin refuses a restricted file.
   const offlineRow = useOfflineRow(file ? { kind: "file", item: file } : null, file?.workspace_id ?? activeWsId ?? null);
 
+  // Album: add this photo or video to an album, or archive it (hidden from
+  // the caller's own Photos timeline only). Only where Album is open, and only
+  // for a file of the active workspace - the album routes are per workspace.
+  const albumOn = useAlbumEnabled();
+  const albumMut = useAlbumMutations(activeWsId);
+  const albumFile = !!file && albumOn && !!activeWsId && (file.workspace_id ?? activeWsId) === activeWsId
+    && (fileKind(file.mime_type, file.extension) === "image" || fileKind(file.mime_type, file.extension) === "video");
+  const archiveMutate = albumMut.archive.mutate;
+  const unarchiveMutate = albumMut.unarchive.mutate;
+  // Opened from Album's Archive tab the action is Unarchive - but only while
+  // the handed-over list is the one this file came from (resolveContext's rule).
+  const unarchiveHere = listCtx.archiveMode === "unarchive" && !!file && listCtx.files.some((f) => f.id === file.id);
+
   const moreActions: MoreAction[] = useMemo(() => {
     if (!file) return [];
     const actions: MoreAction[] = [
@@ -704,6 +721,27 @@ export default function FileViewerRoute() {
       onPress: () => router.push({ pathname: "/comments", params: { fileId: file.id, name: file.name } }),
     });
     if (offlineRow) actions.push(offlineRow);
+    if (albumFile) {
+      actions.push({ id: "add-to-album", label: t("album.action.addToAlbum"), icon: "albums-outline", onPress: () => setAddingToAlbum(true) });
+      const onArchiveError = (e: unknown) => toast(e instanceof Error ? e.message : t("common.error.somethingWentWrong"), "error");
+      actions.push(unarchiveHere ? {
+        id: "unarchive",
+        label: t("album.action.unarchive"),
+        icon: "arrow-undo-outline",
+        onPress: () => unarchiveMutate([file.id], {
+          onSuccess: () => toast(t("album.status.backInYourPhotos")),
+          onError: onArchiveError,
+        }),
+      } : {
+        id: "archive",
+        label: t("album.action.archive"),
+        icon: "archive-outline",
+        onPress: () => archiveMutate([file.id], {
+          onSuccess: () => toast(t("album.status.movedToArchive")),
+          onError: onArchiveError,
+        }),
+      });
+    }
     // Guideline 1.2: anything in a shared workspace can be reported. Offered
     // on every file here (the viewer has no permissions query to tell your own
     // uploads apart; the list's sheet hides it on those).
@@ -741,7 +779,7 @@ export default function FileViewerRoute() {
       },
     });
     return actions;
-  }, [file, twinId, isVcf, expanded, restoring, router, mutations.remove, mutations.removeWithTwin, onRestoreContacts, onShareVia, offlineRow, castable, airPlay, castStatus, castDevice, activeWsId, t]);
+  }, [file, twinId, isVcf, expanded, restoring, router, mutations.remove, mutations.removeWithTwin, onRestoreContacts, onShareVia, offlineRow, castable, airPlay, castStatus, castDevice, activeWsId, albumFile, archiveMutate, unarchiveMutate, unarchiveHere, t]);
 
   // ── loading and hard failure ──────────────────────────────────────────────
   if (isLoading && !file) {
@@ -1232,6 +1270,10 @@ export default function FileViewerRoute() {
         actions={moreActions}
         onClose={() => setMoreOpen(false)}
       />
+
+      {albumFile ? (
+        <AddToAlbumSheet visible={addingToAlbum} wsId={activeWsId} fileIds={[file.id]} onClose={() => setAddingToAlbum(false)} />
+      ) : null}
 
       <CastSheet
         visible={castOpen}

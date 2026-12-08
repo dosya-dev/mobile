@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import * as SecureStore from "expo-secure-store";
-import type { LibraryKind } from "@/library/api";
+import type { ViewKind as LibraryKind } from "@/library/api";
 
 export type FileViewMode = "list" | "grid";
 const KEY = "dosya.files.viewMode";

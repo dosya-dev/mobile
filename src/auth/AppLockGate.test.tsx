@@ -24,6 +24,7 @@ import { AppLockGate } from "./AppLockGate";
 import { finishSheetDismissal } from "@/ui/sheetTesting";
 import { authenticateBiometric } from "./biometric";
 import { hasPin, setLockAfter, setPin, PIN_KDF } from "./appLock";
+import { isAppLockEngaged } from "./appLockSession";
 
 const auth = authenticateBiometric as jest.Mock;
 
@@ -165,6 +166,29 @@ describe("AppLockGate", () => {
 
     background(61_000);
     await screen.findByTestId("pin-check");
+  });
+
+  // Strix 2026-12-01 F51: CarPlay and Siri sit outside this tree and ask
+  // appLockSession, so the gate's state must reach it - including a phone
+  // left in the background past Lock after, where the gate itself only
+  // re-locks on the way back.
+  it("tells the in-car surfaces whether the lock is open", async () => {
+    await setPin("482913");
+    render(<AppLockGate><Text>secret</Text></AppLockGate>);
+    await screen.findByTestId("pin-check");
+    expect(await isAppLockEngaged()).toBe(true);
+    await typePin("482913");
+    await screen.findByText("secret");
+    expect(await isAppLockEngaged()).toBe(false);
+
+    act(() => fireAppState("inactive"));
+    act(() => fireAppState("background"));
+    expect(await isAppLockEngaged()).toBe(false);
+    jest.setSystemTime(Date.now() + 61_000);
+    expect(await isAppLockEngaged()).toBe(true);
+    act(() => fireAppState("active"));
+    await screen.findByTestId("pin-check");
+    expect(await isAppLockEngaged()).toBe(true);
   });
 
   it("Immediately locks on every return from the background", async () => {

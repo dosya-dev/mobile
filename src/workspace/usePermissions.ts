@@ -19,7 +19,7 @@ import { useWorkspaceStore } from "@/files/workspaceStore";
 export function usePermissions() {
   const activeId = useWorkspaceStore((s) => s.activeId);
 
-  const { data } = useQuery<MyPermissions>({
+  const { data, isError } = useQuery<MyPermissions>({
     queryKey: ["me-permissions", activeId],
     queryFn: () => getMyPermissions(activeId!),
     enabled: !!activeId,
@@ -36,6 +36,8 @@ export function usePermissions() {
   return {
     can,
     permissions,
+    /** The permission map could not be fetched (a fail-closed caller reads this as "no"). */
+    isError,
     userId: data?.user_id ?? null,
     roleId: data?.role_id ?? null,
     roleName: data?.role_name ?? null,

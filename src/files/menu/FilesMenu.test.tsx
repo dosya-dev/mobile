@@ -33,10 +33,13 @@ jest.mock("../hooks", () => ({
 jest.mock("../api", () => ({ ...jest.requireActual("../api"), getFavourites: jest.fn() }));
 jest.mock("@/groups/api", () => ({ getGroups: jest.fn() }));
 jest.mock("@/personas/hooks", () => ({ usePersonasEntry: jest.fn() }));
+jest.mock("@/album/useAlbumEnabled", () => ({ useAlbumEnabled: jest.fn(() => false) }));
 
 const mockFavourites = getFavourites as jest.Mock;
 const mockGroups = getGroups as jest.Mock;
 const mockPersonas = usePersonasEntry as jest.Mock;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const mockAlbumEnabled = (require("@/album/useAlbumEnabled") as { useAlbumEnabled: jest.Mock }).useAlbumEnabled;
 
 function Harness() {
   const progress = useSharedValue(0);
@@ -62,6 +65,7 @@ beforeEach(() => {
   mockFavourites.mockReset().mockResolvedValue({ files: [], folders: [] });
   mockGroups.mockReset().mockResolvedValue([]);
   mockPersonas.mockReset().mockReturnValue({ visible: true });
+  mockAlbumEnabled.mockReset().mockReturnValue(false);
   useFilesMenu.setState({ open: false, dragging: false });
   useFilesView.setState({ view: "all" });
   useWorkspaceStore.setState({ activeId: "w1" });
@@ -144,6 +148,24 @@ describe("FilesMenu", () => {
     openMenu();
     fireEvent.press(screen.getByTestId("files-menu-personas"));
     expect(mockPush).toHaveBeenCalledWith("/personas");
+    expect(useFilesMenu.getState().open).toBe(false);
+  });
+
+  it("shows Album only when it is enabled, right after Personas, and pushes /album", () => {
+    const { unmount } = renderMenu();
+    openMenu();
+    expect(screen.queryByTestId("files-menu-album")).toBeNull();
+    unmount();
+
+    mockAlbumEnabled.mockReturnValue(true);
+    useFilesMenu.setState({ open: false });
+    renderMenu();
+    openMenu();
+    const ids = screen.getAllByTestId(/^files-menu-(personas|album|view-hidden)$/).map((n) => n.props.testID as string);
+    expect(ids).toEqual(["files-menu-personas", "files-menu-album", "files-menu-view-hidden"]);
+    expect(screen.getByText("Album")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("files-menu-album"));
+    expect(mockPush).toHaveBeenCalledWith("/album");
     expect(useFilesMenu.getState().open).toBe(false);
   });
 

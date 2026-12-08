@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type ReactElement } from "react";
 import { usePullRefresh } from "@/lib/usePullRefresh";
 import { ActivityIndicator, Pressable, RefreshControl, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
@@ -12,13 +12,13 @@ import { FileThumb } from "@/files/FileThumb";
 import { FileRow } from "@/files/FileRow";
 import { FileCard } from "@/files/FileCard";
 import type { FileViewMode } from "@/files/viewPrefs";
-import { formatBytes, normalizeExt } from "@/files/format";
+import { fileKind, formatBytes, normalizeExt } from "@/files/format";
 import { fileOpenPath } from "@/files/file-open";
 import { isFullLock, isKnownLocked } from "@/files/lock";
-import { useViewerList } from "@/viewer/viewerStore";
+import { useViewerList, type ViewerArchiveMode } from "@/viewer/viewerStore";
 import { useLibrary } from "./hooks";
 import { mergeLibraryPages, type Library } from "./grouping";
-import { LIBRARY_PAGE_SIZE, KIND_KEYS, plural, type LibraryItem, type LibraryKind, type LibrarySort } from "./api";
+import { LIBRARY_PAGE_SIZE, KIND_KEYS, plural, type LibraryItem, type LibraryKind, type LibraryScope, type LibrarySort } from "./api";
 import { useT } from "@/lib/i18n";
 import { byteCount } from "@/lib/format-locale";
 import { isLiveStill } from "@/files/livePhotos";
@@ -35,6 +35,7 @@ const GUTTER = 2;
 
 const EMPTY_ICON: Record<LibraryKind, IconName> = {
   photos: "images-outline",
+  media: "images-outline",
   videos: "videocam-outline",
   documents: "document-outline",
 };
@@ -75,7 +76,7 @@ const TILE_CELL = { flexDirection: "row", padding: GUTTER / 2 } as const;
 /** A plain style on the hottest tile in the app; see FileThumb. */
 const PHOTO_CLIP = { overflow: "hidden" } as const;
 
-type TileProps = {
+export type TileProps = {
   file: LibraryItem;
   /** Selection mode: a tap toggles instead of opening, and a hold does nothing. */
   selectable: boolean;
@@ -94,7 +95,7 @@ type TileProps = {
  * so a tap in selection mode re-renders this tile only. Square at rest; a
  * selected tile shrinks and rounds (useSelectedScale).
  */
-const PhotoTile = memo(function PhotoTile({ file, selectable, selected, checks, row, col, onOpen, onToggle, onMore }: TileProps) {
+export const PhotoTile = memo(function PhotoTile({ file, selectable, selected, checks, row, col, onOpen, onToggle, onMore }: TileProps) {
   const scaleStyle = useSelectedScale(selected, 0, file.id);
   return (
     <Pressable
@@ -119,8 +120,12 @@ const PhotoTile = memo(function PhotoTile({ file, selectable, selected, checks, 
   );
 });
 
-/** One video in the 2-up grid: a 16:9 plate with its poster, play mark, format pill and name. Memoised like PhotoTile. */
-const VideoTile = memo(function VideoTile({ file, selectable, selected, checks, row, col, onOpen, onToggle, onMore }: TileProps) {
+/**
+ * One video in the 2-up grid: a 16:9 plate with its poster, play mark, format
+ * pill and name. Memoised like PhotoTile. `square` draws it in a photo cell
+ * (the mixed photos-and-videos grid), so rows stay even.
+ */
+export const VideoTile = memo(function VideoTile({ file, selectable, selected, checks, row, col, onOpen, onToggle, onMore, square }: TileProps & { square?: boolean }) {
   const scaleStyle = useSelectedScale(selected);
   // Only a full lock hides the play mark - a view-only video streams fine, so its card keeps the affordance.
   const locked = isFullLock(file);
@@ -132,7 +137,7 @@ const VideoTile = memo(function VideoTile({ file, selectable, selected, checks, 
       accessibilityState={selectable ? { selected } : undefined}
       onPress={selectable ? onToggle : onOpen}
       onLongPress={selectable ? undefined : onMore}
-      style={{ flex: 1, aspectRatio: 16 / 9 }}
+      style={{ flex: 1, aspectRatio: square ? 1 : 16 / 9 }}
     >
       <Animated.View style={[{ flex: 1 }, scaleStyle]} className="relative overflow-hidden bg-muted">
         <VideoPoster file={file} />
@@ -189,9 +194,19 @@ export function libraryCellKey(cell: LibraryCell): string {
  * fade). `onLoadedFiles` hands the caller the merged loaded list so it can
  * carry Live Photo twins along on a move. The visible rows, counted across
  * months, go to the selection motion for the circles' entrance wave.
+ *
+ * Album passes a `scope` (archived only/excluded, a photo chip, or one
+ * album's items), its own `empty` state and the viewer's `viewerTitle`.
  */
-export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout, onMore, selectable = false, checks, selected = NO_SELECTION, onToggleSelect, onLoadedFiles }: {
+export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout, onMore, selectable = false, checks, selected = NO_SELECTION, onToggleSelect, onLoadedFiles, scope, empty, viewerTitle, viewerArchiveMode }: {
   workspaceId: string | null; kind: LibraryKind; sort?: LibrarySort; layout: FileViewMode; onMore?: (file: LibraryItem) => void;
+  scope?: LibraryScope;
+  /** Replaces the kind's empty state. */
+  empty?: ReactElement;
+  /** The viewer's context name; defaults to the kind's title. */
+  viewerTitle?: string;
+  /** What the viewer's Album archive action does for files opened here (Album's Archive tab: 'unarchive'). */
+  viewerArchiveMode?: ViewerArchiveMode;
   selectable?: boolean;
   /** Check circles mounted (defaults to `selectable`). */
   checks?: boolean;
@@ -203,20 +218,22 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
   const { tokens } = useColorTheme();
   const router = useRouter();
   const setViewerList = useViewerList((s) => s.setViewerList);
-  const q = useLibrary(workspaceId, kind, sort);
+  const q = useLibrary(workspaceId, kind, sort, "", scope);
   // The spinner is for a pull only, not for the app's own refetches (usePullRefresh).
   const pull = usePullRefresh(() => q.refetch());
   const lib = useMemo(() => mergeLibraryPages(q.data?.pages ?? []), [q.data]);
   const t = useT();
   const keys = KIND_KEYS[kind];
 
-  const columns = layout === "list" ? 1 : kind === "videos" ? VIDEO_COLUMNS : kind === "photos" ? PHOTO_COLUMNS : DOC_COLUMNS;
+  const isMediaVideo = (f: LibraryItem) => kind === "media" && fileKind(f.mime_type, f.extension) === "video";
+  const columns = layout === "list" ? 1 : kind === "videos" ? VIDEO_COLUMNS : kind === "photos" || kind === "media" ? PHOTO_COLUMNS : DOC_COLUMNS;
   // Memoised: a render of this component (a fetch flag flipping, the parent
   // re-rendering) must not hand the list new data when nothing in it changed.
   const { cells, headers } = useMemo(() => libraryCells(lib.months, columns), [lib, columns]);
 
   const openFile = (f: LibraryItem) => {
-    setViewerList(lib.files, t(keys.title));
+    if (viewerArchiveMode) setViewerList(lib.files, viewerTitle ?? t(keys.title), viewerArchiveMode);
+    else setViewerList(lib.files, viewerTitle ?? t(keys.title));
     router.push(fileOpenPath(f) as never);
   };
 
@@ -277,7 +294,7 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
       numColumns={columns}
       // Tiles are only swapped with tiles: a header or a blank is never
       // re-pointed at a photo, nor one kind of tile at another.
-      getItemType={(cell) => (cell.t === "file" ? `${layout}:${kind}` : cell.t)}
+      getItemType={(cell) => (cell.t === "file" ? `${layout}:${kind}${isMediaVideo(cell.file) ? ":video" : ""}` : cell.t)}
       overrideItemLayout={(l, cell) => { if (cell.t === "header") l.span = columns; }}
       stickyHeaderIndices={headers}
       // The next page loads by itself a screen and a half before the end, so
@@ -329,10 +346,12 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
           );
         }
         if (kind === "videos") return <View style={TILE_CELL}><VideoTile key={p.file.id} {...p} /></View>;
+        // The mixed grid draws a video as a video, square so the rows stay even.
+        if (isMediaVideo(p.file)) return <View style={TILE_CELL}><VideoTile key={p.file.id} {...p} square /></View>;
         // No key: this is the tile the pool re-points at the next photo.
         return <View style={TILE_CELL}><PhotoTile {...p} /></View>;
       }}
-      ListEmptyComponent={
+      ListEmptyComponent={empty ??
         <View testID={`${kind}-empty`} className="items-center justify-center px-8 pt-32">
           <Icon name={EMPTY_ICON[kind]} size={40} color={tokens.mutedForeground} />
           <Text className="mt-3 text-sm font-semibold text-foreground">{t(keys.emptyTitle)}</Text>

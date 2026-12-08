@@ -23,6 +23,7 @@ import {
   MAX_VCF_PARSE_BYTES, type ContactView, type VCardDoc,
 } from "@/contacts/vcardFile";
 import { inputStartAlign } from "@/lib/direction";
+import { mailtoUrl } from "@/contacts/vcardText";
 import { IconButton } from "@/ui/IconButton";
 
 type Phase = "loading" | "error" | "ready";
@@ -35,7 +36,8 @@ function FieldRow(props: {
   editing: boolean;
   onChange: (v: string) => void;
   onRemove: () => void;
-  onOpen: () => void;
+  /** Absent when the value cannot be opened safely; the row then does nothing on tap. */
+  onOpen?: () => void;
   testID: string;
 }) {
   const t = useT();
@@ -60,7 +62,7 @@ function FieldRow(props: {
     );
   }
   return (
-    <Pressable testID={props.testID} onPress={props.onOpen} className="mb-2 flex-row items-center gap-2" accessibilityRole="button">
+    <Pressable testID={props.testID} onPress={props.onOpen} disabled={!props.onOpen} className="mb-2 flex-row items-center gap-2" accessibilityRole="button">
       <Icon name={props.icon} size={16} color={tokens.mutedForeground} />
       <View className="flex-1">
         <Text className="text-foreground" numberOfLines={1}>{props.value}</Text>
@@ -146,7 +148,9 @@ function ContactCard(props: {
           testID={`contact-${cardIndex}-email-${i}`}
           onChange={(v) => props.onEdit((d) => setLineValue(d, cardIndex, e.lineIndex, v))}
           onRemove={() => props.onEdit((d) => removeLine(d, cardIndex, e.lineIndex))}
-          onOpen={() => void Linking.openURL(`mailto:${e.value}`).catch(() => toast(t("contacts.error.noMailAppAvailable"), "error"))}
+          // The value comes from a shared file: only one valid, percent-encoded
+          // address may reach the composer, never a ?bcc= or &body= riding along.
+          onOpen={mailtoUrl(e.value) ? () => void Linking.openURL(mailtoUrl(e.value) as string).catch(() => toast(t("contacts.error.noMailAppAvailable"), "error")) : undefined}
         />
       ))}
 

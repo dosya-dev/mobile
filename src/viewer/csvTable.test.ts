@@ -1,4 +1,4 @@
-import { MAX_CSV_RENDER_ROWS, parseCsvTable } from "./csvTable";
+import { MAX_CSV_RENDER_COLUMNS, MAX_CSV_RENDER_ROWS, parseCsvTable } from "./csvTable";
 
 describe("parseCsvTable", () => {
   it("parses a plain comma file with a header", () => {
@@ -47,6 +47,39 @@ describe("parseCsvTable", () => {
     const t = parseCsvTable(body)!;
     expect(t.rows).toHaveLength(MAX_CSV_RENDER_ROWS);
     expect(t.truncatedRows).toBe(40);
+  });
+
+  it("does not count blank lines past the row cap as rows", () => {
+    const body = "a,b\n" + Array.from({ length: MAX_CSV_RENDER_ROWS + 5 }, (_, i) => `${i},x`).join("\n") + "\n\n\n";
+    expect(parseCsvTable(body)!.truncatedRows).toBe(5);
+  });
+
+  /** Fastest of three runs, so a paused CI worker does not fail a linear parse. */
+  const fastest = (fn: () => unknown) => {
+    let best = Infinity;
+    for (let r = 0; r < 3; r++) { const t0 = Date.now(); fn(); best = Math.min(best, Date.now() - t0); }
+    return best;
+  };
+
+  // Strix F30 (CWE-770): two lines of 100 000 commas made a 100 001-column table.
+  it("caps rendered columns but still reports the real width", () => {
+    const n = 100_000;
+    const text = ",".repeat(n) + "\n" + ",".repeat(n) + "\n"; // 200 002 bytes
+    expect(fastest(() => parseCsvTable(text))).toBeLessThan(500);
+    const t = parseCsvTable(text)!;
+    expect(t.columns).toBe(n + 1);
+    expect(t.renderedColumns).toBe(MAX_CSV_RENDER_COLUMNS);
+    expect(t.header).toHaveLength(MAX_CSV_RENDER_COLUMNS);
+    expect(t.rows).toHaveLength(1);
+    expect(t.rows[0]).toHaveLength(MAX_CSV_RENDER_COLUMNS);
+  });
+
+  it("parses a 200 KiB body of tiny rows linearly and keeps only what it renders", () => {
+    const text = "a,b\n" + "1,2\n".repeat(50_000);
+    expect(fastest(() => parseCsvTable(text))).toBeLessThan(500);
+    const t = parseCsvTable(text)!;
+    expect(t.rows).toHaveLength(MAX_CSV_RENDER_ROWS);
+    expect(t.truncatedRows).toBe(50_000 - MAX_CSV_RENDER_ROWS);
   });
 
   it("refuses shapes that are not usefully tables", () => {

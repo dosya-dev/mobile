@@ -6,17 +6,22 @@ import type { ExpoConfig } from "expo/config";
 // `eas build` / `expo prebuild` adds the two plugins below. Both add
 // entitlements (com.apple.developer.carplay-audio, com.apple.developer.siri)
 // that the App Store provisioning profile must carry, or Xcode refuses to sign
-// before compiling anything - EAS build 15 (2026-09-04) died exactly there.
-// CarPlay is a restricted entitlement Apple grants per app on request and EAS
-// cannot enable it on the App ID (it is not in eas-cli's capability list), so
-// until Apple approves it a store build with these plugins can never succeed.
-// Siri rides on the same flag: the voice search exists for CarPlay, and even
-// alone it needs an interactive Apple login for the capability sync that a
-// --non-interactive build never runs.
+// before compiling anything - EAS builds 15, 34 and 35 died exactly there.
 //
-// To ship CarPlay: get the entitlement approved at developer.apple.com/contact/carplay,
-// enable CarPlay Audio + SiriKit on the dev.dosya.app App ID, regenerate the
-// profile (`eas credentials`), then build with DOSYA_CARPLAY=1 (eas.json env).
+// History, so nobody repeats it: the dev.dosya.app App ID offers TWO CarPlay
+// audio capabilities. "CarPlay Audio App" is the legacy MPPlayableContent one
+// and puts com.apple.developer.playable-content in the profile; "CarPlay Audio
+// App (CarPlay framework)" is the one the CarPlay framework (CPTemplateApplicationScene,
+// what plugins/withCarPlay.js builds) needs and puts com.apple.developer.carplay-audio
+// in it. The legacy box was ticked from 2026-09-23 to 2026-12-05, which is why
+// every regenerated profile lacked carplay-audio. Since 2026-12-05 the framework
+// box and Siri are ticked and the legacy one is off; a fresh profile decodes to
+// carplay-audio + siri. Neither capability is in eas-cli's sync list, so keep
+// them ticked by hand in the portal.
+//
+// After any App ID capability change Apple invalidates the App Store profile:
+// run `npx eas-cli credentials` interactively once (a --non-interactive build
+// performs no profile regeneration) before the next production build.
 const carPlayEnabled = process.env.DOSYA_CARPLAY === "1";
 
 // How this binary reached the user, baked in at build time.
@@ -113,7 +118,7 @@ const config: ExpoConfig = {
   // eas.json sets appVersionSource "remote", so EAS assigns them server-side
   // per build and injects them into the native project. See the notes where
   // they would otherwise sit, under ios and android below.
-  version: "1.2.1",
+  version: "1.2.2",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",

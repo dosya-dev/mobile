@@ -1,3 +1,5 @@
+import { escapeText, foldLine } from "./vcardText";
+
 export interface ContactPhone { label: string; number: string }
 export interface ContactEmail { label: string; address: string }
 
@@ -10,15 +12,6 @@ export interface NormalizedContact {
 }
 
 const CRLF = "\r\n";
-
-/** Escape a vCard 3.0 text value (RFC 2426 §5). Backslash MUST be escaped first. */
-function escapeText(v: string): string {
-  return v
-    .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
-    .replace(/,/g, "\\,")
-    .replace(/;/g, "\\;");
-}
 
 function unescapeText(v: string): string {
   let out = "";
@@ -50,7 +43,7 @@ function serializeOne(c: NormalizedContact): string {
   for (const p of c.phones) lines.push(`TEL;TYPE=${typeToken(p.label)}:${escapeText(p.number)}`);
   for (const e of c.emails) lines.push(`EMAIL;TYPE=${typeToken(e.label)}:${escapeText(e.address)}`);
   lines.push("END:VCARD");
-  return lines.join(CRLF);
+  return lines.map((l) => foldLine(l, CRLF)).join(CRLF);
 }
 
 export function serializeVCards(contacts: NormalizedContact[]): string {

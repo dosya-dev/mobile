@@ -37,6 +37,7 @@ export const EXTERNAL_KEYS: readonly MessageKey[] = [
   "common.error.nameMustBeLimitsapiKeyNameMaxCharactersOrLess",
   "common.error.nameTooLongMaxMax",
   "common.error.networkRequestFailed",
+  "common.error.passwordCannotBeYourEmailAddress",
   "common.error.passwordMustBeAtLeastMinCharacters",
   "common.error.passwordMustBeAtMostMaxCharacters",
   "common.error.pathTooLongMaxMaxChars",

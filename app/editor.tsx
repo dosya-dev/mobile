@@ -10,6 +10,7 @@ import { fonts } from "@/theme/fonts";
 import { useT } from "@/lib/i18n";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { getEditorConfig, editorHtml } from "@/editor/api";
+import { editorConfigProblem, documentServerOrigin } from "@/editor/guard";
 
 /**
  * The ONLYOFFICE editor on a phone.
@@ -42,7 +43,11 @@ export default function EditorScreen() {
     staleTime: 0,
   });
 
-  const html = useMemo(() => (q.data ? editorHtml(q.data) : null), [q.data]);
+  // A document server off the allowlist, or a config without the api.js
+  // integrity pin, never reaches a WebView: fail closed, like web and desktop.
+  const configProblem = q.data ? editorConfigProblem(q.data) : null;
+  const html = useMemo(() => (q.data && !editorConfigProblem(q.data) ? editorHtml(q.data) : null), [q.data]);
+  const baseUrl = q.data ? documentServerOrigin(q.data.documentServerUrl) ?? undefined : undefined;
   const mode = q.data?.config.editorConfig.mode ?? null;
 
   const onMessage = useCallback((e: WebViewMessageEvent) => {
@@ -53,10 +58,10 @@ export default function EditorScreen() {
       return;
     }
     if (msg.type === "ready") { setReady(true); setPageError(null); }
-    if (msg.type === "error") { setPageError(msg.code === "unreachable" ? t("editor.error.documentServerUnreachable") : msg.message ?? t("editor.error.theEditorCouldNotBeOpened")); }
+    if (msg.type === "error") { setPageError(msg.code === "unreachable" ? t("editor.error.documentServerUnreachable") : msg.code === "integrity" || msg.code === "server" ? t("editor.error.theEditorCouldNotBeOpened") : msg.message ?? t("editor.error.theEditorCouldNotBeOpened")); }
   }, [t]);
 
-  const failed = q.isError || !fileId || pageError;
+  const failed = q.isError || !fileId || pageError || configProblem;
 
   return (
     <SafeAreaView className="flex-1 bg-background" edges={["bottom"]}>
@@ -82,7 +87,7 @@ export default function EditorScreen() {
             {t("editor.error.thisDocumentCouldNotBeOpened")}
           </Text>
           <Text className="mt-1 text-center text-xs text-muted-foreground">
-            {pageError ?? (q.error instanceof Error ? q.error.message : t("editor.description.theEditorIsUnavailable"))}
+            {pageError ?? (configProblem ? t("editor.error.theEditorCouldNotBeOpened") : null) ?? (q.error instanceof Error ? q.error.message : t("editor.description.theEditorIsUnavailable"))}
           </Text>
           <Pressable
             testID="editor-retry"
@@ -98,7 +103,7 @@ export default function EditorScreen() {
           {html ? (
             <WebView
               testID="editor-webview"
-              source={{ html, baseUrl: q.data?.documentServerUrl }}
+              source={{ html, baseUrl }}
               originWhitelist={["*"]}
               onMessage={onMessage}
               javaScriptEnabled

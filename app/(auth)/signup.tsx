@@ -53,7 +53,7 @@ export default function SignUpScreen() {
     if (!trimmedName) { setLocalError(t("common.error.nameIsRequired")); return; }
     const emailError = validateEmail(email.trim());
     if (emailError) { setLocalError(translateExternal(emailError)); return; }
-    const passwordError = validatePassword(password);
+    const passwordError = validatePassword(password, email.trim());
     if (passwordError) { setLocalError(translateExternal(passwordError)); return; }
     setLocalError(null);
     setSubmitting(true);

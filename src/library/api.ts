@@ -7,10 +7,14 @@ import type { T } from "@/i18n/translator";
 export type LibrarySort = "taken_desc" | "taken_asc" | "uploaded_desc";
 export const LIBRARY_PAGE_SIZE = 60;
 
-export type LibraryKind = "photos" | "videos" | "documents";
+/** `media` is photos and videos together (no live-photo twins); only the API query differs from `photos`. */
+export type LibraryKind = "photos" | "media" | "videos" | "documents";
+
+/** The kinds that are a view of their own (saved layout, filter chip): everything but `media`. */
+export type ViewKind = Exclude<LibraryKind, "media">;
 
 /** The filter chips that open the library; every other filter is the folder listing. */
-export function kindForFilter(filter: FileFilter): LibraryKind | null {
+export function kindForFilter(filter: FileFilter): ViewKind | null {
   if (filter === "images") return "photos";
   if (filter === "videos") return "videos";
   if (filter === "documents") return "documents";
@@ -26,6 +30,12 @@ export const KIND_KEYS = {
     title: "files.heading.photos", emptyTitle: "files.empty.noPhotosYet", emptyDescription: "files.label.photosYouUploadOrSyncToAnyFolderWill",
     date: "files.label.dateTaken",
     count: "files.label.countPluralOnePhotoOtherPhotos", allLoaded: "files.description.thatSAllCountPluralOnePhotoOtherPhotos",
+    showing: "files.label.showingLoadedOfTotalPhotos", loadError: "files.error.couldnTLoadPhotos",
+  },
+  media: {
+    title: "files.heading.photos", emptyTitle: "files.empty.noPhotosYet", emptyDescription: "files.label.photosYouUploadOrSyncToAnyFolderWill",
+    date: "files.label.dateTaken",
+    count: "common.label.countItems", allLoaded: "files.description.thatSAllCountPluralOnePhotoOtherPhotos",
     showing: "files.label.showingLoadedOfTotalPhotos", loadError: "files.error.couldnTLoadPhotos",
   },
   videos: {
@@ -52,6 +62,7 @@ export const KIND_COPY: Record<LibraryKind, {
   readonly title: string; noun: string; nounPlural: string; searchPlaceholder: string; readonly emptyTitle: string; readonly emptyDescription: string; primaryDateLabel: string;
 }> = {
   photos: { get title() { return t(KIND_KEYS.photos.title); }, noun: "photo", nounPlural: "photos", searchPlaceholder: "Search photos...", get emptyTitle() { return t(KIND_KEYS.photos.emptyTitle); }, get emptyDescription() { return t(KIND_KEYS.photos.emptyDescription); }, primaryDateLabel: "Date taken" },
+  media: { get title() { return t(KIND_KEYS.media.title); }, noun: "item", nounPlural: "items", searchPlaceholder: "Search photos...", get emptyTitle() { return t(KIND_KEYS.media.emptyTitle); }, get emptyDescription() { return t(KIND_KEYS.media.emptyDescription); }, primaryDateLabel: "Date taken" },
   videos: { get title() { return t(KIND_KEYS.videos.title); }, noun: "video", nounPlural: "videos", searchPlaceholder: "Search videos...", get emptyTitle() { return t(KIND_KEYS.videos.emptyTitle); }, get emptyDescription() { return t(KIND_KEYS.videos.emptyDescription); }, primaryDateLabel: "Date created" },
   documents: { get title() { return t(KIND_KEYS.documents.title); }, noun: "document", nounPlural: "documents", searchPlaceholder: "Search documents...", get emptyTitle() { return t(KIND_KEYS.documents.emptyTitle); }, get emptyDescription() { return t(KIND_KEYS.documents.emptyDescription); }, primaryDateLabel: "Date created" },
 };
@@ -92,17 +103,35 @@ export interface LibraryPage {
   can_hide?: boolean;
 }
 
-export async function listLibrary(p: { workspaceId: string; kind: LibraryKind; cursor?: string | null; sort?: LibrarySort; q?: string }): Promise<LibraryPage> {
+/**
+ * Album's narrowing of a library listing. `archived` and `filter` are sent
+ * only when set (GET /api/library answers 400 to an empty value); `albumId`
+ * reads that album's items from /api/albums/:id/items, which takes no kind or
+ * search and answers in the same page shape. Mirrors web's LibraryView options.
+ */
+export type LibraryArchived = "include" | "exclude" | "only";
+export type LibraryFilter = "favourites" | "live" | "screenshots";
+export interface LibraryScope {
+  archived?: LibraryArchived;
+  filter?: LibraryFilter;
+  albumId?: string;
+}
+
+export async function listLibrary(p: { workspaceId: string; kind: LibraryKind; cursor?: string | null; sort?: LibrarySort; q?: string; scope?: LibraryScope }): Promise<LibraryPage> {
   const qs = new URLSearchParams();
+  const albumId = p.scope?.albumId;
   qs.set("workspace_id", p.workspaceId);
-  qs.set("kind", p.kind);
+  if (!albumId) qs.set("kind", p.kind);
   qs.set("limit", String(LIBRARY_PAGE_SIZE));
   qs.set("sort", p.sort ?? "taken_desc");
   // Minutes EAST of UTC (getTimezoneOffset is west, hence the sign flip), so
   // the server buckets months in the device's local time. Without it a photo
   // taken at 01:00 on the 1st in Istanbul listed under the previous month.
   qs.set("tz_offset", String(-new Date().getTimezoneOffset()));
-  if (p.q) qs.set("q", p.q);
+  if (p.q && !albumId) qs.set("q", p.q);
+  if (p.scope?.archived) qs.set("archived", p.scope.archived);
+  if (p.scope?.filter && !albumId) qs.set("filter", p.scope.filter);
   if (p.cursor) qs.set("cursor", p.cursor);
-  return apiRequest<{ ok: true } & LibraryPage>(`/api/library?${qs.toString()}`);
+  const path = albumId ? `/api/albums/${encodeURIComponent(albumId)}/items` : "/api/library";
+  return apiRequest<{ ok: true } & LibraryPage>(`${path}?${qs.toString()}`);
 }

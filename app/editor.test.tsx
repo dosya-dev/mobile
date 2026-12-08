@@ -30,6 +30,7 @@ const mockConfig = getEditorConfig as jest.MockedFunction<typeof getEditorConfig
 
 const CONFIG = {
   documentServerUrl: "https://docs.dosya.dev",
+  documentServerApiIntegrity: "sha384-iEuHEpWJi20EXVTaJ44YEKcvOBRRBiehs9X0/34N9IorDiAawKDinMjEzqBfQMdq",
   config: {
     document: { title: "Budget.docx", url: "u", fileType: "docx", key: "k" },
     documentType: "word",
@@ -110,5 +111,19 @@ describe("editor screen", () => {
     await waitFor(() => expect(mockWebviewProps.source?.html).toBeTruthy());
     mockWebviewProps.onMessage?.({ nativeEvent: { data: "not json" } });
     expect(screen.queryByTestId("editor-error")).toBeNull();
+  });
+
+  it("never opens a WebView for a config without the api.js pin (Strix #37)", async () => {
+    mockConfig.mockResolvedValue({ ...CONFIG, documentServerApiIntegrity: "" } as never);
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("editor-error")).toBeTruthy());
+    expect(mockWebviewProps.source).toBeUndefined();
+  });
+
+  it("never opens a WebView for a document server off the allowlist (Strix #49)", async () => {
+    mockConfig.mockResolvedValue({ ...CONFIG, documentServerUrl: "https://evil.example" } as never);
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("editor-error")).toBeTruthy());
+    expect(mockWebviewProps.source).toBeUndefined();
   });
 });

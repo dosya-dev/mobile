@@ -104,6 +104,19 @@ describe("installVoiceSearch", () => {
     expect(search.searchAudio).not.toHaveBeenCalled();
   });
 
+  // Strix 2026-12-01 F51: a Siri query while App lock is engaged must not
+  // search or play anything.
+  it("does nothing while App lock is engaged", async () => {
+    (bootstrap.hydrateForCarPlay as jest.Mock).mockResolvedValue("locked");
+    installVoiceSearch();
+    const listener = mockSiriSearch.addQueryListener.mock.calls[0][0] as unknown as (q: string) => void;
+    listener("salary");
+    await new Promise(process.nextTick);
+
+    expect(search.searchAudio).not.toHaveBeenCalled();
+    expect(controller.playFileQueue).not.toHaveBeenCalled();
+  });
+
   it("ignores an empty pending query without hydrating", async () => {
     mockSiriSearch.takePendingQuery.mockReturnValue("");
 

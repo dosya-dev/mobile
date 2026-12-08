@@ -47,7 +47,8 @@ export async function resolveVoiceQuery(workspaceId: string, query: string): Pro
 export function installVoiceSearch(): void {
   const handle = async (query: string): Promise<void> => {
     if (!query) return;
-    if ((await hydrateForCarPlay()) === "signed-out") return;
+    // Signed out or App-locked: no search, no playback (F51).
+    if ((await hydrateForCarPlay()) !== "signed-in") return;
     const workspaceId = useWorkspaceStore.getState().activeId;
     if (!workspaceId) return;
     await resolveVoiceQuery(workspaceId, query);
