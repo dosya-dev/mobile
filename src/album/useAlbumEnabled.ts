@@ -32,6 +32,18 @@ export function albumSearchEnabledFor(
   return albumEnabledFor(ws, permissions) && ws?.album_search_enabled === 1;
 }
 
+/**
+ * Whether Memories show on Album > Photos: Album is open (albumEnabledFor) and
+ * the admin switch `album_memories_enabled` is on. Fails closed like Album; the
+ * Memories routes answer 404 `album_memories_not_enabled` otherwise.
+ */
+export function albumMemoriesEnabledFor(
+  ws: { album_enabled?: number; album_memories_enabled?: number; e2ee_mode?: number } | null | undefined,
+  permissions: Record<string, boolean> | undefined,
+): boolean {
+  return albumEnabledFor(ws, permissions) && ws?.album_memories_enabled === 1;
+}
+
 /** The active workspace id, with the same first-workspace fallback as the Files header. */
 export function useAlbumWorkspace() {
   const workspaces = useWorkspaces();
@@ -50,6 +62,12 @@ export function useAlbumSearchEnabled(): boolean {
   const { workspace: active } = useAlbumWorkspace();
   const { permissions } = usePermissions();
   return albumSearchEnabledFor(active, permissions);
+}
+
+export function useAlbumMemoriesEnabled(): boolean {
+  const { workspace: active } = useAlbumWorkspace();
+  const { permissions } = usePermissions();
+  return albumMemoriesEnabledFor(active, permissions);
 }
 
 /**

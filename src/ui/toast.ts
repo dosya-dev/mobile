@@ -1,6 +1,8 @@
 import { Alert, Platform } from "react-native";
 import { t } from "@/lib/i18n";
-import { useToastStore } from "./toastStore";
+import { useToastStore, type ToastAction } from "./toastStore";
+
+export type { ToastAction };
 
 export type ToastKind = "success" | "error" | "notice" | "copied";
 
@@ -26,15 +28,21 @@ let nextId = 1;
  * "copied" is a success said after writing to the clipboard. Android 13 and
  * later already confirm that themselves, so there we say nothing: two
  * messages stacked on each other saying the same thing is worse than one.
+ *
+ * A success may carry one `action` (Undo, Open): a button on the message,
+ * which stays up longer so there is time to reach it. With no host on screen
+ * the dialog carries it as a button instead.
  */
-export function toast(message: string, kind: ToastKind = "success"): void {
+export function toast(message: string, kind: ToastKind = "success", action?: ToastAction): void {
   if (kind === "copied") {
     if (Platform.OS === "android" && Number(Platform.Version) >= ANDROID_OWN_COPY_NOTICE) return;
     kind = "success";
   }
   if (kind !== "success" || useToastStore.getState().hosts === 0) {
-    Alert.alert(kind === "error" ? t("report-problem.label.diagnosticError") : t("common.done"), message);
+    const title = kind === "error" ? t("report-problem.label.diagnosticError") : t("common.done");
+    if (action) Alert.alert(title, message, [{ text: action.label, onPress: action.onPress }, { text: t("common.close"), style: "cancel" }]);
+    else Alert.alert(title, message);
     return;
   }
-  useToastStore.setState({ current: { id: nextId++, message } });
+  useToastStore.setState({ current: action ? { id: nextId++, message, action } : { id: nextId++, message } });
 }

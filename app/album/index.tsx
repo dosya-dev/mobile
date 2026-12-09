@@ -6,7 +6,10 @@
 // later visits open its People step on its own, once per app launch, while
 // Personas still needs the Vault passphrase.
 // Where search inside Album is on, a search icon on the Photos tab opens
-// /album/search. Mirrors web's pages/album/layout.tsx.
+// /album/search. Where Memories are on, the Memories strip sits above the
+// chips (only when there is a card) and a settings icon beside search opens
+// /album/memories-settings (always, so a person who turned Memories off can
+// turn them back on). Mirrors web's pages/album/layout.tsx and photos.tsx.
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -23,7 +26,8 @@ import { PLACES_MAX_ITEMS } from "@/album/api";
 import { usePermissions } from "@/workspace/usePermissions";
 import { usePullRefresh } from "@/lib/usePullRefresh";
 import type { LibraryFilter, LibraryScope } from "@/library/api";
-import { useAlbumSearchEnabled, useAlbumState, useAlbumWorkspace } from "@/album/useAlbumEnabled";
+import { useAlbumMemoriesEnabled, useAlbumSearchEnabled, useAlbumState, useAlbumWorkspace } from "@/album/useAlbumEnabled";
+import { MemoriesStrip } from "@/album/memories/MemoriesStrip";
 import { useAlbumMutations, useAlbums, usePlaceTrips } from "@/album/hooks";
 import { claimAlbumPeopleStep, hasSeenAlbumOnboarding } from "@/album/onboardingState";
 import { useAlbumPeopleStep } from "@/album/useAlbumPeopleStep";
@@ -120,9 +124,29 @@ function SearchButton() {
   );
 }
 
+/** The Photos tab's Memories settings icon: opens /album/memories-settings. Only where Memories are on. */
+function MemoriesSettingsButton() {
+  const t = useT();
+  const router = useRouter();
+  const { tokens } = useColorTheme();
+  return (
+    <Pressable
+      testID="album-memories-settings"
+      accessibilityRole="button"
+      accessibilityLabel={t("album.memories.settings")}
+      onPress={() => router.push("/album/memories-settings")}
+      hitSlop={10}
+      className="min-h-[44px] justify-center ps-3"
+    >
+      <Icon name="options-outline" size={21} color={tokens.foreground} />
+    </Pressable>
+  );
+}
+
 function PhotosTab({ wsId }: { wsId: string }) {
   const t = useT();
   const searchOn = useAlbumSearchEnabled();
+  const memoriesOn = useAlbumMemoriesEnabled();
   const [filter, setFilter] = useState<LibraryFilter | null>(null);
   const scope = useMemo<LibraryScope>(() => (filter ? { archived: "exclude", filter } : { archived: "exclude" }), [filter]);
   const sel = useSelection();
@@ -142,8 +166,10 @@ function PhotosTab({ wsId }: { wsId: string }) {
 
   return (
     <View className="flex-1" testID="album-photos">
+      {memoriesOn && !sel.selecting ? <MemoriesStrip wsId={wsId} /> : null}
       <View className="flex-row items-center">
         <View className="min-w-0 flex-1"><PhotoChips value={filter} onChange={setFilter} /></View>
+        {sel.selecting || !memoriesOn ? null : <MemoriesSettingsButton />}
         {sel.selecting || !searchOn ? null : <SearchButton />}
         {sel.selecting ? null : <SelectButton onPress={sel.start} />}
       </View>

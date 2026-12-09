@@ -4,6 +4,13 @@ export interface ToastMessage {
   /** Changes with every toast, so two identical messages in a row still animate. */
   id: number;
   message: string;
+  /** One button on the message (Undo, Open): it runs, then takes the message down. */
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  onPress: () => void;
 }
 
 /**

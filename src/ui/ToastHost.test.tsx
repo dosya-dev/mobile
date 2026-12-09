@@ -1,7 +1,7 @@
 import { Alert } from "react-native";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { TOAST_MAX_MS, TOAST_MS, ToastHost, toastDuration } from "./ToastHost";
+import { TOAST_ACTION_MIN_MS, TOAST_MAX_MS, TOAST_MS, ToastHost, toastDuration } from "./ToastHost";
 import { toast } from "./toast";
 import { useToastStore } from "./toastStore";
 
@@ -178,5 +178,33 @@ describe("toast and screen readers", () => {
       plain.mockRestore();
       queued.mockRestore();
     }
+  });
+});
+
+describe("toast with an action", () => {
+  it("draws the button, which runs once and takes the message down", () => {
+    const undo = jest.fn();
+    mountHost();
+    act(() => toast("We won't show this memory again.", "success", { label: "Undo", onPress: undo }));
+    expect(screen.getByTestId("toast")).toHaveTextContent(/We won't show this memory again\./);
+    fireEvent.press(screen.getByTestId("toast-action"));
+    expect(undo).toHaveBeenCalledTimes(1);
+    act(() => { jest.advanceTimersByTime(500); });
+    expect(screen.queryByTestId("toast")).toBeNull();
+  });
+
+  it("stays up long enough to reach the button", () => {
+    mountHost();
+    act(() => toast("Saved", "success", { label: "Open", onPress: () => {} }));
+    act(() => { jest.advanceTimersByTime(TOAST_MS + 500); });
+    expect(screen.getByTestId("toast-action")).toBeTruthy();
+    act(() => { jest.advanceTimersByTime(TOAST_ACTION_MIN_MS); });
+    expect(screen.queryByTestId("toast")).toBeNull();
+  });
+
+  it("with no host, the dialog carries the button", () => {
+    const onPress = jest.fn();
+    toast("Saved", "success", { label: "Open", onPress });
+    expect(alert).toHaveBeenCalledWith(expect.any(String), "Saved", [expect.objectContaining({ text: "Open", onPress }), expect.objectContaining({ style: "cancel" })]);
   });
 });

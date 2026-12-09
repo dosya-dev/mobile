@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  dismissMemory, getMemories, getMemoryItems, getMemoryPrefs, hideFromMemories, localDateParam, setMemoriesOff, undismissMemory, unhideFromMemories,
   addAlbumItems, archivePhotos, createAlbum, getAlbum, getAlbumPlaces, getPlaceTrip, listAlbumCaptions, listAlbums, listPlaceTrips, putAlbumCaption, removeAlbumItems, setAlbumMembers, unarchivePhotos, updateAlbumLayout,
   type AlbumMember,
 } from "./api";
@@ -86,5 +87,79 @@ export function useAlbumMutations(ws: string | null) {
     setMembers: useMutation({ mutationFn: (v: { albumId: string; members: AlbumMember[] }) => setAlbumMembers(w(), v.albumId, v.members), onSuccess: invalidate }),
     archive: useMutation({ mutationFn: (fileIds: string[]) => inChunks(fileIds, (c) => archivePhotos(w(), c)), onSuccess: invalidate }),
     unarchive: useMutation({ mutationFn: (fileIds: string[]) => inChunks(fileIds, (c) => unarchivePhotos(w(), c)), onSuccess: invalidate }),
+  };
+}
+
+// ── Memories ─────────────────────────────────────────────────────────────
+// Same keys as web (apps/web/src/hooks/use-memories.ts): ['album-memories',
+// ws, date] is the day's cards and a card's items sit under it
+// (['album-memories', ws, date, 'items', key]); ['album-memory-prefs', ws] is
+// the settings screen. Apart from ["albums", ws] on purpose: an album write
+// does not change Memories.
+
+export const MEMORIES_QUERY_ROOT = "album-memories";
+export const MEMORY_PREFS_QUERY_ROOT = "album-memory-prefs";
+export const memoriesKey = (ws: string | null, date: string) => [MEMORIES_QUERY_ROOT, ws, date] as const;
+export const memoryItemsKey = (ws: string | null, date: string, key: string) => [MEMORIES_QUERY_ROOT, ws, date, "items", key] as const;
+export const memoryPrefsKey = (ws: string | null) => [MEMORY_PREFS_QUERY_ROOT, ws] as const;
+
+/** The day's cards, read for this phone's calendar day. */
+export function useMemories(ws: string | null, enabled = true) {
+  const date = localDateParam();
+  return useQuery({
+    queryKey: memoriesKey(ws, date),
+    queryFn: () => getMemories(ws as string, { date }),
+    enabled: !!ws && enabled,
+    // The cards change once a day: no refetch on every focus.
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+}
+
+/**
+ * One card's photos, in story order, for the day `date` (YYYY-MM-DD). The
+ * story fixes `date` when it opens, so a story left open past midnight does
+ * not re-read a card the new day no longer has (404).
+ */
+export function useMemoryItems(ws: string | null, key: string, date: string) {
+  return useQuery({
+    queryKey: memoryItemsKey(ws, date, key),
+    queryFn: () => getMemoryItems(ws as string, key, { date }),
+    enabled: !!ws && !!key,
+    // An open story keeps its list: a re-read on reconnect (or app focus)
+    // could 404 for a card a hide just pushed under its minimum.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+}
+
+export function useMemoryPrefs(ws: string | null, enabled = true) {
+  return useQuery({ queryKey: memoryPrefsKey(ws), queryFn: () => getMemoryPrefs(ws as string), enabled: !!ws && enabled, retry: false });
+}
+
+/**
+ * The Memories writes. Each one marks the cards and the settings stale, but
+ * never an open story's items: re-reading them after a hide can drop the card
+ * under its minimum (items 404) and flip the story to its error. The story
+ * drops what was hidden itself.
+ */
+export function useMemoryWrites(ws: string | null) {
+  const qc = useQueryClient();
+  const w = () => {
+    if (!ws) throw new Error("no workspace");
+    return ws;
+  };
+  const onSettled = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: [MEMORIES_QUERY_ROOT, ws], predicate: (q) => q.queryKey[3] !== "items" }),
+      qc.invalidateQueries({ queryKey: memoryPrefsKey(ws) }),
+    ]);
+  return {
+    dismiss: useMutation({ mutationFn: (key: string) => dismissMemory(w(), key), onSettled }),
+    undismiss: useMutation({ mutationFn: (key: string) => undismissMemory(w(), key), onSettled }),
+    hideFiles: useMutation({ mutationFn: (ids: string[]) => hideFromMemories(w(), ids), onSettled }),
+    unhideFiles: useMutation({ mutationFn: (ids: string[]) => unhideFromMemories(w(), ids), onSettled }),
+    setOff: useMutation({ mutationFn: (off: boolean) => setMemoriesOff(w(), off), onSettled }),
   };
 }

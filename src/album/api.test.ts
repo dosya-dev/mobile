@@ -1,6 +1,6 @@
 import { ApiError } from "@/api/errors";
 import { addAlbumItems, archivePhotos, isAlbumSearchOff, mergeSearchItems, searchAlbum, searchAlbumPlace, createAlbum, getAlbumPlaces, getPlaceTrip, listAlbumCaptions, putAlbumCaption, updateAlbumLayout, InHomeFolderError, isAlbumNotEnabled, listAlbums, listPlaceTrips, removeAlbumItems, setAlbumMembers, unarchivePhotos } from "./api";
-import { albumEnabledFor, albumSearchEnabledFor } from "./useAlbumEnabled";
+import { albumEnabledFor, albumMemoriesEnabledFor, albumSearchEnabledFor } from "./useAlbumEnabled";
 import { albumOnboardedKey, hasSeenAlbumOnboarding } from "./onboardingState";
 
 const mockApiRequest = jest.fn();
@@ -190,5 +190,81 @@ describe("album search api", () => {
     expect(albumSearchEnabledFor({ album_enabled: 0, album_search_enabled: 1, e2ee_mode: 0 }, perms)).toBe(false);
     expect(albumSearchEnabledFor({ album_enabled: 1, album_search_enabled: 1, e2ee_mode: 1 }, perms)).toBe(false);
     expect(albumSearchEnabledFor({ album_enabled: 1, album_search_enabled: 1, e2ee_mode: 0 }, {})).toBe(false);
+  });
+});
+
+describe("album api Memories", () => {
+  const M = jest.requireActual("./api") as typeof import("./api");
+  const path = (i = 0) => mockApiRequest.mock.calls[i][0] as string;
+
+  it("getMemories sends the zone and the local date, and passes memories_off and cards through", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, memories_off: false, cards: [{ key: "otd:2023-12-09" }] });
+    expect(await M.getMemories("w1", { tzOffset: 180, date: "2026-12-09" })).toEqual({ memories_off: false, cards: [{ key: "otd:2023-12-09" }] });
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/memories?workspace_id=w1&tz_offset=180&date=2026-12-09");
+  });
+
+  it("getMemories defaults to this phone's zone (minutes east) and local date", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, memories_off: true });
+    expect(await M.getMemories("w1")).toEqual({ memories_off: true, cards: [] });
+    const p = new URLSearchParams(path().split("?")[1]);
+    expect(p.get("tz_offset")).toBe(String(-new Date().getTimezoneOffset()));
+    expect(p.get("date")).toBe(M.localDateParam());
+  });
+
+  it("localDateParam is the local calendar day, zero padded", () => {
+    expect(M.localDateParam(new Date(2027, 0, 2, 23, 30))).toBe("2027-01-02");
+    expect(M.localDateParam(new Date(2026, 11, 9, 0, 5))).toBe("2026-12-09");
+  });
+
+  it("getMemoryItems names the key, zone and date", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, card: { key: "trip:1-2" }, items: [{ id: "f1" }] });
+    expect(await M.getMemoryItems("w1", "trip:1-2", { tzOffset: -300, date: "2026-12-08" })).toEqual({ card: { key: "trip:1-2" }, items: [{ id: "f1" }] });
+    expect(path()).toBe("/api/albums/memories/items?workspace_id=w1&key=trip%3A1-2&tz_offset=-300&date=2026-12-08");
+  });
+
+  it("dismissMemory posts and undismissMemory deletes the key", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true });
+    await M.dismissMemory("w1", "day:12-09");
+    await M.undismissMemory("w1", "otd:2023-12-09");
+    expect(mockApiRequest.mock.calls[0]).toEqual(["/api/albums/memories/dismiss", { method: "POST", body: { workspace_id: "w1", key: "day:12-09" } }]);
+    expect(mockApiRequest.mock.calls[1]).toEqual(["/api/albums/memories/dismiss", { method: "DELETE", body: { workspace_id: "w1", key: "otd:2023-12-09" } }]);
+  });
+
+  it("hideFromMemories and unhideFromMemories send the ids, 500 per request", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true });
+    await M.hideFromMemories("w1", Array.from({ length: 501 }, (_, i) => `f${i}`));
+    expect(mockApiRequest).toHaveBeenCalledTimes(2);
+    expect(mockApiRequest.mock.calls[0][0]).toBe("/api/albums/memories/hidden-files");
+    expect(mockApiRequest.mock.calls[0][1].method).toBe("POST");
+    expect(mockApiRequest.mock.calls[0][1].body.file_ids).toHaveLength(500);
+    expect(mockApiRequest.mock.calls[1][1].body).toEqual({ workspace_id: "w1", file_ids: ["f500"] });
+    await M.unhideFromMemories("w1", ["f1"]);
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/memories/hidden-files", { method: "DELETE", body: { workspace_id: "w1", file_ids: ["f1"] } });
+  });
+
+  it("getMemoryPrefs reads the lists (empty when left out) and setMemoriesOff puts the switch", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, memories_off: true, hidden_days: ["12-09"], dismissed: [{ key: "month:2026-11", created_at: 1 }], hidden_files: [{ id: "f1" }] });
+    expect(await M.getMemoryPrefs("w1")).toEqual({ memories_off: true, hidden_days: ["12-09"], dismissed: [{ key: "month:2026-11", created_at: 1 }], hidden_files: [{ id: "f1" }] });
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/memories/prefs?workspace_id=w1");
+    mockApiRequest.mockResolvedValue({ ok: true, memories_off: false });
+    expect(await M.getMemoryPrefs("w1")).toEqual({ memories_off: false, hidden_days: [], dismissed: [], hidden_files: [] });
+    await M.setMemoriesOff("w1", false);
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/memories/prefs", { method: "PUT", body: { workspace_id: "w1", memories_off: false } });
+  });
+
+  it("isForbidden is a 403 only", () => {
+    expect(M.isForbidden(new ApiError("Forbidden", 403))).toBe(true);
+    expect(M.isForbidden(new ApiError("album_memories_not_enabled", 404))).toBe(false);
+    expect(M.isForbidden(new Error("x"))).toBe(false);
+  });
+
+  it("albumMemoriesEnabledFor needs Album on and album_memories_enabled", () => {
+    const yes = { access_album: true };
+    expect(albumMemoriesEnabledFor({ album_enabled: 1, album_memories_enabled: 1 }, yes)).toBe(true);
+    expect(albumMemoriesEnabledFor({ album_enabled: 1, album_memories_enabled: 0 }, yes)).toBe(false);
+    expect(albumMemoriesEnabledFor({ album_enabled: 0, album_memories_enabled: 1 }, yes)).toBe(false);
+    expect(albumMemoriesEnabledFor({ album_enabled: 1, album_memories_enabled: 1, e2ee_mode: 1 }, yes)).toBe(false);
+    expect(albumMemoriesEnabledFor({ album_enabled: 1, album_memories_enabled: 1 }, { access_album: false })).toBe(false);
+    expect(albumMemoriesEnabledFor({ album_enabled: 1, album_memories_enabled: 1 }, undefined)).toBe(false);
   });
 });

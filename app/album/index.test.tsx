@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AlbumScreen from "./index";
 import { listLibrary } from "@/library/api";
-import { createAlbum, listAlbums, listPlaceTrips } from "@/album/api";
+import { createAlbum, getMemories, listAlbums, listPlaceTrips } from "@/album/api";
 import { albumOnboardedKey, resetAlbumPeopleStepLaunch } from "@/album/onboardingState";
 import type { AlbumPeopleStep } from "@/album/useAlbumPeopleStep";
 
@@ -22,14 +22,17 @@ jest.mock("expo-secure-store", () => ({
 
 let mockState: "loading" | "on" | "off" = "on";
 let mockSearchOn = false;
+let mockMemoriesOn = false;
 jest.mock("@/album/useAlbumEnabled", () => ({
   useAlbumState: () => mockState,
   useAlbumSearchEnabled: () => mockSearchOn,
+  useAlbumMemoriesEnabled: () => mockMemoriesOn,
   useAlbumWorkspace: () => ({ wsId: "w1", workspace: { id: "w1", name: "Acme" } }),
   useAlbumEnabled: () => mockState === "on",
 }));
 jest.mock("@/library/api", () => ({ ...jest.requireActual("@/library/api"), listLibrary: jest.fn() }));
-jest.mock("@/album/api", () => ({ ...jest.requireActual("@/album/api"), listAlbums: jest.fn(), listPlaceTrips: jest.fn(), createAlbum: jest.fn() }));
+jest.mock("@/album/api", () => ({ ...jest.requireActual("@/album/api"), listAlbums: jest.fn(), listPlaceTrips: jest.fn(), createAlbum: jest.fn(), getMemories: jest.fn() }));
+jest.mock("@/auth/authStore", () => ({ ...jest.requireActual("@/auth/authStore"), getAccessToken: () => "tok" }));
 const mockCan = { create_folders: true };
 jest.mock("@/workspace/usePermissions", () => ({
   usePermissions: () => ({ can: (p: string) => (mockCan as Record<string, boolean>)[p] ?? false }),
@@ -44,6 +47,7 @@ const mockList = listLibrary as jest.Mock;
 const mockAlbums = listAlbums as jest.Mock;
 const mockTrips = listPlaceTrips as jest.Mock;
 const mockCreateAlbum = createAlbum as jest.Mock;
+const mockGetMemories = getMemories as jest.Mock;
 
 function renderScreen() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { gcTime: 0 } } });
@@ -59,6 +63,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockState = "on";
   mockSearchOn = false;
+  mockMemoriesOn = false;
+  mockGetMemories.mockResolvedValue({ memories_off: false, cards: [] });
   mockCan.create_folders = true;
   mockStore.clear();
   mockStore.set(albumOnboardedKey("w1"), "1");
@@ -90,6 +96,55 @@ describe("Album screen", () => {
     await waitFor(() => expect(mockList).toHaveBeenCalled());
     fireEvent.press(screen.getByTestId("album-search-open"));
     expect(mockPush).toHaveBeenCalledWith("/album/search");
+  });
+
+  const CARD = { key: "otd:2023-12-09", kind: "on_this_day", title_parts: { years_ago: 3, window: "day" }, from: 1, to: 2, count: 4, cover_file_id: "f1" };
+
+  it("Memories off: no strip, no settings icon, no Memories request", async () => {
+    mockGetMemories.mockResolvedValue({ memories_off: false, cards: [CARD] });
+    renderScreen();
+    await waitFor(() => expect(mockList).toHaveBeenCalled());
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.queryByTestId("memories-strip")).toBeNull();
+    expect(screen.queryByTestId("album-memories-settings")).toBeNull();
+    expect(mockGetMemories).not.toHaveBeenCalled();
+  });
+
+  it("Memories on: the strip shows the cards and a card opens its story", async () => {
+    mockMemoriesOn = true;
+    mockGetMemories.mockResolvedValue({ memories_off: false, cards: [CARD] });
+    renderScreen();
+    expect(await screen.findByTestId("memories-strip")).toBeTruthy();
+    expect(screen.getByText("3 years ago")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("memory-card-otd:2023-12-09"));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: "/album/memory/[key]", params: { key: "otd:2023-12-09" } });
+  });
+
+  it("Memories on with no cards: no strip, but the settings icon stays and opens the settings", async () => {
+    mockMemoriesOn = true;
+    renderScreen();
+    await waitFor(() => expect(mockGetMemories).toHaveBeenCalled());
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.queryByTestId("memories-strip")).toBeNull();
+    fireEvent.press(screen.getByTestId("album-memories-settings"));
+    expect(mockPush).toHaveBeenCalledWith("/album/memories-settings");
+  });
+
+  it("Memories turned off by the person or a failed read: no strip, the icon stays", async () => {
+    mockMemoriesOn = true;
+    mockGetMemories.mockResolvedValue({ memories_off: true, cards: [CARD] });
+    const { unmount } = renderScreen();
+    await waitFor(() => expect(mockGetMemories).toHaveBeenCalled());
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.queryByTestId("memories-strip")).toBeNull();
+    expect(screen.getByTestId("album-memories-settings")).toBeTruthy();
+    unmount();
+    mockGetMemories.mockRejectedValue(new Error("429"));
+    renderScreen();
+    await waitFor(() => expect(mockGetMemories).toHaveBeenCalledTimes(2));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.queryByTestId("memories-strip")).toBeNull();
+    expect(screen.getByTestId("album-memories-settings")).toBeTruthy();
   });
 
   it("a chip adds its filter to the Photos request", async () => {
