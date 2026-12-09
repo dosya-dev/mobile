@@ -1,6 +1,6 @@
 import { translateExternal } from "@/lib/external-text";
 import { useCallback, useState } from "react";
-import { FlatList, View } from "react-native";
+import { FlatList, Pressable, View } from "react-native";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { File } from "expo-file-system";
 import { Text } from "@/ui/Text";
@@ -21,6 +21,35 @@ import { TransferBar } from "@/vault/ui/TransferBar";
 import { mimeFromName, extOf } from "@/vault/ui/mime";
 import { useT } from "@/lib/i18n";
 import { IconButton } from "@/ui/IconButton";
+import { Icon, type IconName } from "@/ui/Icon";
+import { fonts } from "@/theme/fonts";
+import { useAlbumVaultEnabled } from "@/vault/album/enabled";
+import { useVaultAlbumUploads } from "@/vault/album/hooks";
+
+/**
+ * The Album in Vault background work for an open Space folder: index what the
+ * person uploads. The backfill is not started here (Photos and Albums start
+ * it), so browsing Files costs no tree walk. Mounted only while the flag is
+ * on, so a Space without it never touches the album code (or its query client).
+ */
+function VaultAlbumWork({ spaceId }: { spaceId: string }) {
+  useVaultAlbumUploads(spaceId, true);
+  return null;
+}
+
+/** A row above the root's entries that opens Photos or Albums (Album in Vault, B3). */
+function AlbumEntryRow({ testID, icon, label, onPress }: { testID: string; icon: IconName; label: string; onPress: () => void }) {
+  const { tokens } = useColorTheme();
+  return (
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} className="min-h-[56px] flex-row items-center gap-3 px-5">
+      <View className="h-9 w-9 items-center justify-center rounded-xl bg-muted">
+        <Icon name={icon} size={20} color={tokens.foreground} />
+      </View>
+      <Text className="flex-1 text-[15px] text-foreground" style={{ fontFamily: fonts.medium }}>{label}</Text>
+      <Icon name="chevron-forward" size={18} color={tokens.mutedForeground} />
+    </Pressable>
+  );
+}
 
 /** One folder inside one Space. The root arrives as folderId="root". */
 export default function VaultSpaceFolderScreen() {
@@ -44,6 +73,9 @@ export default function VaultSpaceFolderScreen() {
   const [canScan] = useState(scannerAvailable);
   const [actionsFor, setActionsFor] = useState<VaultEntry | null>(null);
   const [deleting, setDeleting] = useState<VaultEntry | null>(null);
+  // Album in Vault (B3): Photos and Albums rows on the Space root.
+  const albumOn = useAlbumVaultEnabled(id);
+  const showAlbumRows = albumOn && folderId === "root";
 
   /**
    * On every focus, not just on mount - and again the moment the Vault is
@@ -184,6 +216,8 @@ export default function VaultSpaceFolderScreen() {
         }}
       />
 
+      {albumOn ? <VaultAlbumWork spaceId={id} /> : null}
+
       <TransferBar
         transfers={Object.values(transfers)}
         onRetry={(transfer) => void retry(transfer)}
@@ -196,6 +230,15 @@ export default function VaultSpaceFolderScreen() {
         data={entries}
         keyExtractor={(entry) => entry.id}
         contentContainerStyle={{ flexGrow: 1 }}
+        ListHeaderComponent={
+          showAlbumRows ? (
+            <View className="pt-1">
+              <AlbumEntryRow testID="vault-photos-row" icon="images-outline" label={t("vault.album.photos")} onPress={() => router.push({ pathname: "/vault/space/[id]/photos", params: { id } })} />
+              <AlbumEntryRow testID="vault-albums-row" icon="albums-outline" label={t("vault.album.albums")} onPress={() => router.push({ pathname: "/vault/space/[id]/albums", params: { id } })} />
+              <Text accessibilityRole="header" className="px-5 pb-1 pt-4 text-[13px] text-muted-foreground" style={{ fontFamily: fonts.medium }}>{t("vault.album.files")}</Text>
+            </View>
+          ) : null
+        }
         renderItem={({ item }) => (
           <VaultEntryRow
             entry={item}

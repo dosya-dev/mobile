@@ -13,7 +13,8 @@ jest.mock("./cache", () => {
 jest.mock("./engine", () => ({ createVaultEngine: () => ({}) }));
 
 import type { AppState } from "react-native";
-import { useVault, startVaultBackgroundLock, BACKGROUND_LOCK_MS, lockVaultForPurge, type Transfer } from "./store";
+import { useVault, startVaultBackgroundLock, BACKGROUND_LOCK_MS, lockVaultForPurge, vaultAlbumOps, downloadForAlbum, type Transfer } from "./store";
+import { setVaultAlbumUploadHandler } from "./album/uploadHook";
 import type { VaultEngine, VaultEntry } from "./engine";
 import { wipeVaultCache } from "./cache";
 
@@ -184,6 +185,71 @@ describe("Vault store", () => {
     expect(t.error).toBe("Couldn't upload x.bin.");
     expect(t.retry).toEqual({ folderId: "root", fileUri: "file:///tmp/x.bin" });
     expect(useVault.getState().error).toBe("Couldn't upload x.bin.");
+  });
+
+  describe("Vault album upload hand-off (B3)", () => {
+    let off: (() => void) | null = null;
+    afterEach(() => { off?.(); off = null; });
+
+    it("hands { fileId, folderId, name, fileUri } to the handler registered for the open Space, before the upload resolves", async () => {
+      await useVault.getState().unlock("right");
+      const id = (await useVault.getState().createSpace("S"))!;
+      const seen: unknown[] = [];
+      let resolvedFirst = false;
+      off = setVaultAlbumUploadHandler(id, (u) => { seen.push({ ...u, resolvedFirst }); });
+      const p = useVault.getState().uploadFromUri("d1", "pic.jpg", "file:///tmp/pic.jpg").then((ok) => { resolvedFirst = true; return ok; });
+      expect(await p).toBe(true);
+      expect(seen).toEqual([{ spaceId: id, fileId: "f-new", folderId: "d1", name: "pic.jpg", fileUri: "file:///tmp/pic.jpg", resolvedFirst: false }]);
+    });
+
+    it("does nothing when no handler is registered (flag off) or the handler is for another Space", async () => {
+      await useVault.getState().unlock("right");
+      await useVault.getState().createSpace("S");
+      const handler = jest.fn();
+      off = setVaultAlbumUploadHandler("ws-other", handler);
+      expect(await useVault.getState().uploadFromUri("root", "pic.jpg", "file:///tmp/pic.jpg")).toBe(true);
+      off(); off = null;
+      expect(await useVault.getState().uploadFromUri("root", "pic2.jpg", "file:///tmp/pic2.jpg")).toBe(true);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("a handler that throws never fails the upload", async () => {
+      await useVault.getState().unlock("right");
+      const id = (await useVault.getState().createSpace("S"))!;
+      off = setVaultAlbumUploadHandler(id, () => { throw new Error("index broke"); });
+      expect(await useVault.getState().uploadFromUri("root", "pic.jpg", "file:///tmp/pic.jpg")).toBe(true);
+      expect(useVault.getState().error).toBeNull();
+      expect(Object.values(useVault.getState().transfers)).toEqual([]);
+    });
+
+    it("a failed upload is never handed off", async () => {
+      await useVault.getState().unlock("right");
+      const id = (await useVault.getState().createSpace("S"))!;
+      const handler = jest.fn();
+      off = setVaultAlbumUploadHandler(id, handler);
+      engine.uploadFile = async () => { throw new Error("Network request failed"); };
+      expect(await useVault.getState().uploadFromUri("root", "x.jpg", "file:///tmp/x.jpg")).toBe(false);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("vaultAlbumOps is null while locked or without albumOps; downloadForAlbum writes into the Vault cache with no transfer row", async () => {
+      expect(vaultAlbumOps("u1")).toBeNull();
+      await useVault.getState().unlock("right");
+      const id = (await useVault.getState().createSpace("S"))!;
+      expect(vaultAlbumOps("u1")).toBeNull();
+      const ops = { me: () => "u1" } as never;
+      engine.albumOps = jest.fn(() => ops);
+      expect(vaultAlbumOps("u1")).toBe(ops);
+      const uri = await downloadForAlbum(id, "root", "f1", "a.jpg");
+      expect(uri).toBe(`/c/${id}/album-src-f1-v1/a.jpg`);
+      expect(Object.values(useVault.getState().transfers)).toEqual([]);
+      expect(await downloadForAlbum("ws-other", "root", "f1", "a.jpg")).toBeNull();
+      // An edited photo (same file id, new ref) is a new cache entry, never the old copy.
+      const v1 = await downloadForAlbum(id, "root", "f2", "b.jpg", "0123456789abcdef");
+      const v2 = await downloadForAlbum(id, "root", "f2", "b.jpg", "fedcba9876543210");
+      expect(v1).toBe(`/c/${id}/album-src-f2-0123456789abcdef-v1/b.jpg`);
+      expect(v2).toBe(`/c/${id}/album-src-f2-fedcba9876543210-v1/b.jpg`);
+    });
   });
 
   it("downloadToCache returns the cached uri on a second call without touching the engine", async () => {

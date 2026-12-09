@@ -7,8 +7,12 @@ import {
   listFolder as engineListFolder,
   readWorkspaceName as engineReadWorkspaceName,
   renameWorkspace as engineRenameWorkspace,
+  listFolderAt as engineListFolderAt,
+  openHeadSnapshot as engineOpenHeadSnapshot,
   commitFolderOps,
   uploadFileStreaming,
+  uploadFile as engineUploadFile,
+  updateFile as engineUpdateFile,
   downloadFileTo as engineDownloadFileTo,
   deleteEntry as engineDeleteEntry,
   createHighWaterPersistence,
@@ -19,10 +23,13 @@ import {
   type Session,
   type Workspace,
 } from "@dosya-dev/e2ee-client";
+import type { HeadSnapshot } from "@dosya-dev/e2ee-client";
 import { toHex, type PlainChunkSink, type PlainChunkSource } from "@dosya-dev/e2ee-core";
 import { getItem, setItem } from "@/lib/keychain";
 import { buildVaultClient } from "./client";
 import { ensureVaultRuntime } from "./runtime";
+import { isAlbumSystemEntry } from "./album/format.generated";
+import { StaleWriteError, type VaultFileOps } from "./album/store.generated";
 
 /**
  * Crypto boundary: everything that touches keys, the Session or the open
@@ -70,6 +77,15 @@ export interface VaultEngine {
   uploadFile(folderId: string, name: string, source: PlainChunkSource): Promise<{ fileId: string }>;
   downloadFileTo(folderId: string, entryId: string, sink: PlainChunkSink): Promise<{ totalSize: number }>;
   deleteEntry(folderId: string, entryId: string): Promise<void>;
+  /**
+   * The open Space's files as the Vault album store sees them (B3): whole
+   * buffers, unfiltered listings (the hidden `.album` folder included), and
+   * writes that refuse a moved `contentRef`. Bound to the Space that is open
+   * NOW: once the Space is switched or the Vault locks, every call rejects, so
+   * a backfill still running can never write one Space's index into another.
+   * Optional so test engines need not implement it.
+   */
+  albumOps?(me: string): VaultFileOps;
 }
 
 /** The key as the engine wants it: people paste it with spaces, dashes or line breaks. */
@@ -78,6 +94,8 @@ export function normalizeRecoveryKey(raw: string): string {
 }
 
 const WRITER_ID = "self";
+/** How long album reads may share one verified head (writes drop it at once). */
+export const ALBUM_HEAD_REUSE_MS = 2000;
 
 function byKindThenName(a: VaultEntry, b: VaultEntry): number {
   if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
@@ -109,6 +127,8 @@ export function createVaultEngine(deps: {
   let built: { api: ApiClient; transport: ChunkTransport } | null = null;
   let session: Session | null = null;
   let ws: Workspace | null = null;
+  /** Bumped by every upload through the main engine; album head snapshots older than it are not reused. */
+  let uploadEpoch = 0;
   // Bumped by every lock(). A ceremony captures it before its awaits and, if
   // it no longer matches afterwards, discards what it built instead of
   // assigning it - and rejects, so the caller learns nothing was established.
@@ -237,7 +257,9 @@ export function createVaultEngine(deps: {
     async listFolder(folderId) {
       const d = fileDeps();
       const state = await engineListFolder(d.api, d.session, d.ws, folderId);
-      const entries: VaultEntry[] = [...state.values()].map((e) => ({
+      // The album's hidden system folder is matched by ID, never by name: a
+      // person's own folder called ".album" stays visible.
+      const entries: VaultEntry[] = [...state.values()].filter((e) => !isAlbumSystemEntry(folderId, e.id)).map((e) => ({
         id: e.id,
         name: e.name,
         kind: e.kind,
@@ -255,13 +277,106 @@ export function createVaultEngine(deps: {
       return { folderId };
     },
     async uploadFile(folderId, name, source) {
-      return uploadFileStreaming(fileDeps(), folderId, name, source);
+      try {
+        return await uploadFileStreaming(fileDeps(), folderId, name, source);
+      } finally {
+        uploadEpoch += 1;
+      }
     },
     async downloadFileTo(folderId, entryId, sink) {
       return engineDownloadFileTo(fileDeps(), folderId, entryId, sink);
     },
     async deleteEntry(folderId, entryId) {
       await engineDeleteEntry(fileDeps(), folderId, entryId);
+    },
+    albumOps(me) {
+      const bound = ws;
+      const boundEpoch = epoch;
+      /** The deps of the Space these ops were made for, or a rejection once it is gone. */
+      function boundDeps(): FileDeps {
+        const d = fileDeps();
+        if (d.ws !== bound || staleSince(boundEpoch)) throw new Error("vault: Space changed");
+        return d;
+      }
+      // Reads share one verified head for a moment (see openHeadSnapshot):
+      // opening a grid lists the thumbs folder and downloads a few shards,
+      // and each of those would otherwise fetch and verify the whole head.
+      // Any write drops it, so the next read sees what was just written.
+      let snap: { at: number; ws: unknown; epoch: number; p: Promise<HeadSnapshot> } | null = null;
+      function snapshot(): Promise<HeadSnapshot> {
+        const d = boundDeps();
+        if (!snap || snap.ws !== d.ws || snap.epoch !== uploadEpoch || Date.now() - snap.at > ALBUM_HEAD_REUSE_MS) {
+          const p = engineOpenHeadSnapshot(d.api, d.session, d.ws);
+          const mine = { at: Date.now(), ws: d.ws, epoch: uploadEpoch, p };
+          snap = mine;
+          p.catch(() => {
+            if (snap === mine) snap = null;
+          });
+        }
+        return snap.p;
+      }
+      async function wrote<T>(p: Promise<T>): Promise<T> {
+        try {
+          return await p;
+        } finally {
+          snap = null;
+        }
+      }
+      async function list(folderId: string, opts?: { fresh?: boolean }) {
+        if (opts?.fresh) snap = null;
+        // A folder that does not exist yet (the "" root, .album before its
+        // first write) is an empty listing here, never a rejection.
+        const state = await (await snapshot()).folder(folderId);
+        return [...state.values()].map((e) => ({ id: e.id, name: e.name, kind: e.kind, contentRef: e.contentRef, timestamp: e.timestamp }));
+      }
+      return {
+        list,
+        async ensureFolder(parentId, folderId, name) {
+          if ((await list(parentId)).some((e) => e.id === folderId)) return;
+          const d = boundDeps();
+          await wrote(commitFolderOps(d.api, d.session, d.ws, parentId, [
+            { type: "put", entry: { id: folderId, name, kind: "folder", contentRef: "", meta: {}, writerId: WRITER_ID, timestamp: Date.now() } },
+          ]));
+        },
+        async upload(folderId, name, bytes) {
+          return (await wrote(engineUploadFile(boundDeps(), folderId, name, bytes))).fileId;
+        },
+        async update(folderId, entryId, bytes, expectRef) {
+          const d = boundDeps();
+          const { state } = await engineListFolderAt(d.api, d.session, d.ws, folderId);
+          const cur = state.get(entryId);
+          // The store names the full ref it read; a 16-hex prefix is accepted too.
+          const same = cur !== undefined && cur.kind === "file"
+            && (cur.contentRef === expectRef || (expectRef.length === 16 && cur.contentRef.slice(0, 16) === expectRef));
+          if (!same) {
+            snap = null;
+            throw new StaleWriteError();
+          }
+          await wrote(engineUpdateFile(boundDeps(), folderId, entryId, bytes));
+        },
+        async download(folderId, entryId) {
+          const parts: Uint8Array[] = [];
+          const snapshotNow = await snapshot();
+          await engineDownloadFileTo(boundDeps(), folderId, entryId, async (plain) => { parts.push(plain.slice()); }, { snapshot: snapshotNow });
+          let size = 0;
+          for (const p of parts) size += p.length;
+          const out = new Uint8Array(size);
+          let at = 0;
+          for (const p of parts) { out.set(p, at); at += p.length; }
+          return out;
+        },
+        async remove(folderId, entryId) {
+          await wrote(engineDeleteEntry(boundDeps(), folderId, entryId));
+        },
+        canWrite() {
+          // A legacy, unconfirmed key may read but never write (e2ee-client
+          // refuses every write under it). Read live: a later read can confirm it.
+          return bound !== null && ws === bound && !staleSince(boundEpoch) && !bound.unconfirmedKey;
+        },
+        me() {
+          return me;
+        },
+      };
     },
   };
 }

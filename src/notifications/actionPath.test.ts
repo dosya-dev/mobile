@@ -50,6 +50,13 @@ describe("mapActionPath", () => {
     expect(mapActionPath("/activity")).toBeNull();
   });
 
+  it("opens Link activity on the link an album link notice names", () => {
+    expect(mapActionPath("/album/alb_1?activity=sh_2")).toBe("/album/links/alb_1?link=sh_2");
+    expect(mapActionPath("/album/alb_1")).toBe("/album/alb_1");
+    expect(mapActionPath("/album/alb_1?activity=")).toBeNull();
+    expect(mapActionPath("/album/alb_1/x")).toBeNull();
+  });
+
   it("does not mistake a nested path for a file id", () => {
     expect(mapActionPath("/files/a/b")).toBeNull();
   });

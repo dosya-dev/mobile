@@ -468,3 +468,120 @@ export async function setMemoriesOff(ws: string, off: boolean): Promise<void> {
 export function isForbidden(err: unknown): boolean {
   return err instanceof ApiError && err.status === 403;
 }
+
+// ── Share links (B4) ─────────────────────────────────────────────────────
+// apps/api/src/pages/api/albums/[id]/links/*. Same functions as web's
+// album-api.ts. `token` and `url` are null for a caller who may not hand the
+// link out (no create_share_links, or not the creator without
+// view_all_shares): such a caller sees the link and its counts, never the URL.
+
+export interface AlbumLink {
+  id: string;
+  token: string | null;
+  url: string | null;
+  created_by: string;
+  created_at: number;
+  /** Not revoked, not expired, and the album's folder is not in Trash. */
+  live: boolean;
+  revoked: boolean;
+  expires_at: number | null;
+  password_protected: boolean;
+  max_downloads: number | null;
+  lock_mode: "none" | "view_only";
+  strip_metadata: boolean;
+  title: string | null;
+  message: string | null;
+  comments_on: boolean;
+  reactions_on: boolean;
+  show_places: boolean;
+  notify_owner: boolean;
+  counts: { views: number; downloads: number; comments: number; hearts: number };
+  /** What this caller may do, from the server; the UI reads only these. edit/revoke/moderate are false on a revoked link. */
+  can: AlbumLinkCaps;
+}
+
+/** see_token: copy and share; edit: options; revoke: Revoke; moderate: reply, delete a comment, block a visitor. */
+export interface AlbumLinkCaps { edit: boolean; revoke: boolean; moderate: boolean; see_token: boolean }
+
+export interface AlbumLinkOptions {
+  password?: string | null;
+  /** Unix seconds; null for never. */
+  expires_at?: number | null;
+  max_downloads?: number | null;
+  lock_mode?: "none" | "view_only";
+  strip_metadata?: boolean;
+  title?: string | null;
+  message?: string | null;
+  comments_on?: boolean;
+  reactions_on?: boolean;
+  show_places?: boolean;
+  notify_owner?: boolean;
+}
+
+export type LinkCommentAuthor =
+  | {
+    kind: "visitor"; visitor_id: string; name: string; /** Owner and editor only. */ email: string | null; blocked: boolean;
+    /** "link": this link's block (Unblock lifts it); "account": only the album owner's account block. */
+    blocked_via?: "link" | "account" | null;
+    dosya_user: boolean;
+  }
+  | { kind: "member"; user_id: string; name: string };
+
+export interface LinkComment {
+  id: string;
+  file_id: string | null;
+  body: string;
+  created_at: number;
+  author: LinkCommentAuthor;
+}
+
+export async function listAlbumLinks(ws: string, albumId: string): Promise<AlbumLink[]> {
+  const data = await apiRequest<{ ok: true; links?: AlbumLink[] }>(`/api/albums/${id(albumId)}/links?${q(ws)}`);
+  return data.links ?? [];
+}
+
+export async function createAlbumLink(ws: string, albumId: string, opts: AlbumLinkOptions): Promise<AlbumLink> {
+  const data = await apiRequest<{ ok: true; link: AlbumLink }>(`/api/albums/${id(albumId)}/links`, { method: "POST", body: { workspace_id: ws, ...opts } });
+  return data.link;
+}
+
+export async function updateAlbumLink(ws: string, albumId: string, linkId: string, patch: Partial<AlbumLinkOptions>): Promise<AlbumLink> {
+  const data = await apiRequest<{ ok: true; link: AlbumLink }>(`/api/albums/${id(albumId)}/links/${id(linkId)}`, { method: "PATCH", body: { workspace_id: ws, ...patch } });
+  return data.link;
+}
+
+/** Revoking stays on the share route, as for any folder link. */
+export async function revokeAlbumLink(linkId: string): Promise<void> {
+  await apiRequest(`/api/shares/${id(linkId)}/revoke`, { method: "POST" });
+}
+
+/** One page of a link's thread, NEWEST first; `before` (a page's `older_cursor`) loads the page before it. */
+export async function listLinkComments(
+  ws: string,
+  albumId: string,
+  linkId: string,
+  opts: { fileId?: string | "any"; before?: string } = {},
+): Promise<{ comments: LinkComment[]; older_cursor: string | null }> {
+  const extra: Record<string, string> = { file_id: opts.fileId ?? "any" };
+  if (opts.before) extra.before = opts.before;
+  const data = await apiRequest<{ ok: true; comments?: LinkComment[]; older_cursor?: string | null }>(
+    `/api/albums/${id(albumId)}/links/${id(linkId)}/comments?${q(ws, extra)}`,
+  );
+  return { comments: data.comments ?? [], older_cursor: data.older_cursor ?? null };
+}
+
+export async function replyLinkComment(ws: string, albumId: string, linkId: string, body: { file_id?: string; body: string }): Promise<void> {
+  await apiRequest(`/api/albums/${id(albumId)}/links/${id(linkId)}/comments`, { method: "POST", body: { workspace_id: ws, ...body } });
+}
+
+/**
+ * The DELETE routes take the workspace from the query or a JSON body
+ * (member-door.ts deleteWorkspaceId); it is sent in both.
+ */
+export async function deleteLinkComment(ws: string, albumId: string, linkId: string, commentId: string): Promise<void> {
+  await apiRequest(`/api/albums/${id(albumId)}/links/${id(linkId)}/comments/${id(commentId)}?${q(ws)}`, { method: "DELETE", body: { workspace_id: ws } });
+}
+
+export async function setVisitorBlocked(ws: string, albumId: string, linkId: string, visitorId: string, blocked: boolean): Promise<void> {
+  await apiRequest(`/api/albums/${id(albumId)}/links/${id(linkId)}/visitors/${id(visitorId)}/block?${q(ws)}`, { method: blocked ? "POST" : "DELETE", body: { workspace_id: ws } });
+}

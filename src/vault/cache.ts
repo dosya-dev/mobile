@@ -113,6 +113,17 @@ export async function cachedFile(target: { dir: string; fileName: string }, fs: 
   return info.exists && info.size > 0 ? p : null;
 }
 
+/**
+ * expo-image-manipulator writes every rendered image (the Vault album's
+ * thumbnails and probes included) to `<cache>/ImageManipulator/`, outside
+ * the Vault directory: decrypted pixels that must not outlive the session.
+ */
+export function imageManipulatorCacheDir(): string {
+  return `${Paths.cache.uri.replace(/\/$/, "")}/ImageManipulator`;
+}
+
+/** Everything decrypted on disk: the Vault directory and the image manipulator's output. */
 export async function wipeVaultCache(fs: CacheFs = expoCacheFs): Promise<void> {
   await fs.removeTree(vaultCacheDir());
+  await fs.removeTree(imageManipulatorCacheDir()).catch(() => {});
 }

@@ -69,6 +69,14 @@ describe("createCacheSink", () => {
     expect(files.size).toBe(0);
   });
 
+  it("wipeVaultCache also removes the image manipulator's output (thumbnails made from decrypted photos)", async () => {
+    const { fs, files } = memFs();
+    files.set("file:///cache/ImageManipulator/abc.webp", [new Uint8Array([1])]);
+    files.set("file:///cache/places/cities-x.bin", [new Uint8Array([1])]);
+    await wipeVaultCache(fs);
+    expect([...files.keys()]).toEqual(["file:///cache/places/cities-x.bin"]);
+  });
+
   it("abort after finish is a no-op and leaves the final file intact", async () => {
     const { fs, files } = memFs();
     const target = cachePathFor("ws-1", "f-1", 1, "a.jpg");

@@ -9,6 +9,8 @@ import { cachePathFor, cachedFile, createCacheSink, wipeVaultCache } from "./cac
 // this store, which would put the e2ee bundle on the boot path.
 import { t as translate } from "@/lib/i18n";
 import { setVaultLocked, setVaultActivity, VAULT_SPACES_KEY_PREFIX, type VaultActivity } from "./status";
+import { vaultAlbumUploaded } from "./album/uploadHook";
+import type { VaultFileOps } from "./album/store.generated";
 
 /**
  * The Vault's UI state. Mirrors apps/web's `useE2ee` store: the engine holds
@@ -456,8 +458,9 @@ export const useVault = create<VaultState>((set, get) => ({
           return bytes;
         },
       };
+      let uploaded: { fileId: string };
       try {
-        await engine.uploadFile(folderId, name, tracked);
+        uploaded = await engine.uploadFile(folderId, name, tracked);
       } catch (e) {
         // A Space with no storage workspace cannot take bytes (412); attach it
         // to the active workspace, as the web store does, and retry once.
@@ -469,9 +472,14 @@ export const useVault = create<VaultState>((set, get) => ({
         if (!stale(gen)) set({ spaces });
         await persistSpaces(spaces);
         done = 0;
-        await engine.uploadFile(folderId, name, tracked);
+        uploaded = await engine.uploadFile(folderId, name, tracked);
       }
       if (stale(gen)) return true;
+      // Vault album (B3): synchronous hand-off, never awaited, a no-op unless
+      // Album in Vault is on for this Space. It runs before this call resolves
+      // because the screen deletes the picker's copy as soon as it does.
+      const spaceId = get().activeSpaceId;
+      if (spaceId) vaultAlbumUploaded({ spaceId, fileId: uploaded.fileId, folderId, name, fileUri });
       await get().refreshFolder(folderId);
       set((s) => { const t = { ...s.transfers }; delete t[id]; return { transfers: t }; });
       return true;
@@ -593,6 +601,49 @@ useVault.subscribe((state, prev) => {
   if (state.transfers === prev.transfers) return;
   setVaultActivity(summariseTransfers(state.transfers));
 });
+
+/**
+ * The open Space's files for the Vault album store (B3), or null while the
+ * Vault is locked or no Space is open. The ops are bound to the Space open
+ * now and reject once it changes (engine.ts).
+ */
+export function vaultAlbumOps(me: string): VaultFileOps | null {
+  const { status, activeSpaceId } = useVault.getState();
+  if (status !== "unlocked" || !activeSpaceId || !engine.albumOps) return null;
+  try {
+    return engine.albumOps(me);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Decrypt one Space file into the Vault cache for the album backfill, without
+ * a transfer row (the backfill has its own progress bar). The copy lives in
+ * the directory lock() wipes, and lock() aborts this write first, like every
+ * other download. Returns the file uri, or null on a failure or a lock.
+ */
+export async function downloadForAlbum(spaceId: string, folderId: string, fileId: string, name: string, ref = ""): Promise<string | null> {
+  const gen = lockGen;
+  if (useVault.getState().activeSpaceId !== spaceId || useVault.getState().status !== "unlocked") return null;
+  // The content ref is part of the key: an edited photo (same fileId, new
+  // bytes) must never be thumbnailed from the old copy still in the cache.
+  const target = cachePathFor(spaceId, `album-src-${fileId}${ref ? `-${ref.replace(/[^0-9a-f]/gi, "").slice(0, 16)}` : ""}`, 1, name);
+  const hit = await cachedFile(target);
+  if (hit) return hit;
+  const { sink, finish, abort } = createCacheSink(target);
+  inFlightDownloadAborts.add(abort);
+  try {
+    await engine.downloadFileTo(folderId, fileId, sink);
+    if (stale(gen)) { await abort().catch(() => {}); return null; }
+    return await finish();
+  } catch {
+    await abort().catch(() => {});
+    return null;
+  } finally {
+    inFlightDownloadAborts.delete(abort);
+  }
+}
 
 export async function lockVaultForPurge(accountId: string): Promise<void> {
   await useVault.getState().lock();

@@ -33,6 +33,10 @@ const RULES: Rule[] = [
   // up. Only the surface itself: a link into a single Space has no mobile
   // equivalent, and sending it to the Vault root would open the wrong thing.
   { re: /^\/vault\/?$/, to: () => "/vault" },
+  // Album link notices (album_link_comment / album_link_hearts) open Link
+  // activity on the link they name; a bare album link opens the album.
+  { re: /^\/album\/([^/?#]+)\?activity=([A-Za-z0-9_-]+)$/, to: (m) => `/album/links/${m[1]}?link=${m[2]}` },
+  { re: /^\/album\/([^/?#]+)\/?$/, to: (m) => `/album/${m[1]}` },
   // A support reply (support_chat_reply) opens the live chat screen.
   { re: /^\/support\/chat\/?$/, to: () => "/support-chat" },
   // Deliberately no /activity rule. Mobile has no activity feed, and routing it

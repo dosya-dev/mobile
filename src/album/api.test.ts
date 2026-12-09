@@ -1,6 +1,6 @@
 import { ApiError } from "@/api/errors";
 import { addAlbumItems, archivePhotos, isAlbumSearchOff, mergeSearchItems, searchAlbum, searchAlbumPlace, createAlbum, getAlbumPlaces, getPlaceTrip, listAlbumCaptions, putAlbumCaption, updateAlbumLayout, InHomeFolderError, isAlbumNotEnabled, listAlbums, listPlaceTrips, removeAlbumItems, setAlbumMembers, unarchivePhotos } from "./api";
-import { albumEnabledFor, albumMemoriesEnabledFor, albumSearchEnabledFor } from "./useAlbumEnabled";
+import { albumEnabledFor, albumLinksEnabledFor, albumMemoriesEnabledFor, albumSearchEnabledFor } from "./useAlbumEnabled";
 import { albumOnboardedKey, hasSeenAlbumOnboarding } from "./onboardingState";
 
 const mockApiRequest = jest.fn();
@@ -266,5 +266,57 @@ describe("album api Memories", () => {
     expect(albumMemoriesEnabledFor({ album_enabled: 1, album_memories_enabled: 1, e2ee_mode: 1 }, yes)).toBe(false);
     expect(albumMemoriesEnabledFor({ album_enabled: 1, album_memories_enabled: 1 }, { access_album: false })).toBe(false);
     expect(albumMemoriesEnabledFor({ album_enabled: 1, album_memories_enabled: 1 }, undefined)).toBe(false);
+  });
+});
+
+describe("album share links api", () => {
+  const M = jest.requireActual("./api") as typeof import("./api");
+  const link = { id: "sl_1", url: "https://dosya.dev/s/t" };
+
+  it("lists, creates and changes an album's links under the album route", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, links: [link], link });
+    expect(await M.listAlbumLinks("w1", "alb_1")).toEqual([link]);
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links?workspace_id=w1");
+    expect(await M.createAlbumLink("w1", "alb_1", { strip_metadata: true, show_places: false })).toEqual(link);
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links", { method: "POST", body: { workspace_id: "w1", strip_metadata: true, show_places: false } });
+    expect(await M.updateAlbumLink("w1", "alb_1", "sl_1", { comments_on: false })).toEqual(link);
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links/sl_1", { method: "PATCH", body: { workspace_id: "w1", comments_on: false } });
+    mockApiRequest.mockResolvedValue({ ok: true });
+    expect(await M.listAlbumLinks("w1", "alb_1")).toEqual([]);
+  });
+
+  it("revokes through the share route", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true });
+    await M.revokeAlbumLink("sl_1");
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/shares/sl_1/revoke", { method: "POST" });
+  });
+
+  it("reads a link's thread (every photo by default, with a before cursor) and writes replies, deletes and blocks", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, comments: [{ id: "c1" }], older_cursor: "n2" });
+    expect(await M.listLinkComments("w1", "alb_1", "sl_1")).toEqual({ comments: [{ id: "c1" }], older_cursor: "n2" });
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links/sl_1/comments?workspace_id=w1&file_id=any");
+    await M.listLinkComments("w1", "alb_1", "sl_1", { fileId: "f1", before: "n2" });
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links/sl_1/comments?workspace_id=w1&file_id=f1&before=n2");
+    mockApiRequest.mockResolvedValue({ ok: true });
+    expect(await M.listLinkComments("w1", "alb_1", "sl_1")).toEqual({ comments: [], older_cursor: null });
+    await M.replyLinkComment("w1", "alb_1", "sl_1", { body: "Thanks" });
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links/sl_1/comments", { method: "POST", body: { workspace_id: "w1", body: "Thanks" } });
+    await M.deleteLinkComment("w1", "alb_1", "sl_1", "c1");
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links/sl_1/comments/c1?workspace_id=w1", { method: "DELETE", body: { workspace_id: "w1" } });
+    await M.setVisitorBlocked("w1", "alb_1", "sl_1", "v1", true);
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links/sl_1/visitors/v1/block?workspace_id=w1", { method: "POST", body: { workspace_id: "w1" } });
+    await M.setVisitorBlocked("w1", "alb_1", "sl_1", "v1", false);
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/albums/alb_1/links/sl_1/visitors/v1/block?workspace_id=w1", { method: "DELETE", body: { workspace_id: "w1" } });
+  });
+
+  it("albumLinksEnabledFor needs Album on, album_links_enabled and no end-to-end encryption", () => {
+    const yes = { access_album: true };
+    expect(albumLinksEnabledFor({ album_enabled: 1, album_links_enabled: 1 }, yes)).toBe(true);
+    expect(albumLinksEnabledFor({ album_enabled: 1, album_links_enabled: 0 }, yes)).toBe(false);
+    expect(albumLinksEnabledFor({ album_enabled: 1 }, yes)).toBe(false);
+    expect(albumLinksEnabledFor({ album_enabled: 0, album_links_enabled: 1 }, yes)).toBe(false);
+    expect(albumLinksEnabledFor({ album_enabled: 1, album_links_enabled: 1, e2ee_mode: 1 }, yes)).toBe(false);
+    expect(albumLinksEnabledFor({ album_enabled: 1, album_links_enabled: 1 }, { access_album: false })).toBe(false);
+    expect(albumLinksEnabledFor({ album_enabled: 1, album_links_enabled: 1 }, undefined)).toBe(false);
   });
 });

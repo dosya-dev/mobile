@@ -44,6 +44,19 @@ export function albumMemoriesEnabledFor(
   return albumEnabledFor(ws, permissions) && ws?.album_memories_enabled === 1;
 }
 
+/**
+ * Whether album share links are open: Album is open (albumEnabledFor) and the
+ * admin switch `album_links_enabled` is on. Fails closed like Album; the link
+ * routes answer 404 otherwise. Creating a link also needs create_share_links
+ * and owner or editor access to the album (checked where the row is drawn).
+ */
+export function albumLinksEnabledFor(
+  ws: { album_enabled?: number; album_links_enabled?: number; e2ee_mode?: number } | null | undefined,
+  permissions: Record<string, boolean> | undefined,
+): boolean {
+  return albumEnabledFor(ws, permissions) && ws?.album_links_enabled === 1;
+}
+
 /** The active workspace id, with the same first-workspace fallback as the Files header. */
 export function useAlbumWorkspace() {
   const workspaces = useWorkspaces();
@@ -68,6 +81,12 @@ export function useAlbumMemoriesEnabled(): boolean {
   const { workspace: active } = useAlbumWorkspace();
   const { permissions } = usePermissions();
   return albumMemoriesEnabledFor(active, permissions);
+}
+
+export function useAlbumLinksEnabled(): boolean {
+  const { workspace: active } = useAlbumWorkspace();
+  const { permissions } = usePermissions();
+  return albumLinksEnabledFor(active, permissions);
 }
 
 /**

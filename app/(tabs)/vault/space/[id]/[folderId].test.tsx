@@ -52,9 +52,15 @@ jest.mock("@/files/saveToDevice", () => ({
   SaveCancelled: class SaveCancelled extends Error {},
 }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
+jest.mock("expo-network", () => ({ getNetworkStateAsync: jest.fn(async () => ({ type: "WIFI", isConnected: true })), addNetworkStateListener: jest.fn(() => ({ remove: jest.fn() })), NetworkStateType: { WIFI: "WIFI", ETHERNET: "ETHERNET" } }));
+jest.mock("@/auth/authStore", () => ({ useAuthStore: { getState: () => ({ user: { id: "u1" } }) } }));
+// Album in Vault reads the Space's scope workspace from the workspace list.
+const mockWorkspaces: { data: { id: string; album_enabled?: number; album_vault_enabled?: number }[] | undefined } = { data: [] };
+jest.mock("@/files/hooks", () => ({ useWorkspaces: () => mockWorkspaces }));
 
 import type { ReactElement } from "react";
-import { act, render, screen, fireEvent, waitFor } from "@testing-library/react-native";
+import { act, render as rtlRender, screen, fireEvent, waitFor } from "@testing-library/react-native";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import SpaceFolderScreen from "./[folderId]";
 import { useVault } from "@/vault/store";
 import type { VaultEngine, VaultEntry } from "@/vault/engine";
@@ -116,7 +122,15 @@ beforeEach(() => {
   engine = fakeEngine();
   resetVault();
   useWorkspaceStore.setState({ activeId: "gw-1", hydrated: true });
+  mockWorkspaces.data = [];
 });
+
+// An explicit gcTime on both caches (src/lib/queryClientLeakGuard.test.ts).
+const makeClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+function render(ui: ReactElement) {
+  const qc = makeClient();
+  return rtlRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider> });
+}
 
 const openAddSheet = () => fireEvent.press(screen.getByTestId("vault-add"));
 
@@ -445,5 +459,59 @@ describe("Vault folder browser", () => {
 
     await act(async () => { release(); });
     await waitFor(() => expect(screen.getByTestId("vault-entry-f1")).toBeTruthy());
+  });
+});
+
+describe("Vault folder browser - Album in Vault rows (B3)", () => {
+  const flagOn = () => {
+    mockWorkspaces.data = [{ id: "gw-1", album_enabled: 1, album_vault_enabled: 1 }];
+    useVault.setState({ spaces: [{ id: "ws-1", name: "Holiday", selfFounded: true, globalWorkspaceId: "gw-1", shared: false }] });
+  };
+
+  it("shows Photos and Albums above the entries on the Space root when the flag is on, and opens them", async () => {
+    flagOn();
+    render(<SpaceFolderScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-entry-f1")).toBeTruthy());
+    expect(screen.getByText("Files")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("vault-photos-row"));
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/vault/space/[id]/photos", params: { id: "ws-1" } });
+    fireEvent.press(screen.getByTestId("vault-albums-row"));
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/vault/space/[id]/albums", params: { id: "ws-1" } });
+  });
+
+  it("opening the Space in Files starts no backfill: not one album call", async () => {
+    flagOn();
+    const albumCalls: string[] = [];
+    const ops = new Proxy({}, { get: (_t, k) => (k === "canWrite" ? () => true : k === "me" ? () => "u1" : async (...a: unknown[]) => { albumCalls.push(`${String(k)}:${String(a[0])}`); return []; }) });
+    engine = fakeEngine({ albumOps: () => ops as never });
+    resetVault();
+    render(<SpaceFolderScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-entry-f1")).toBeTruthy());
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(albumCalls).toEqual([]);
+  });
+
+  it("shows no rows in a subfolder", async () => {
+    flagOn();
+    mockParams.folderId = "d1";
+    render(<SpaceFolderScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-entry-f1")).toBeTruthy());
+    expect(screen.queryByTestId("vault-photos-row")).toBeNull();
+    expect(screen.queryByTestId("vault-albums-row")).toBeNull();
+  });
+
+  it("shows no rows when the flag is off, or the Space is unscoped", async () => {
+    mockWorkspaces.data = [{ id: "gw-1", album_enabled: 1, album_vault_enabled: 0 }];
+    useVault.setState({ spaces: [{ id: "ws-1", name: "Holiday", selfFounded: true, globalWorkspaceId: "gw-1", shared: false }] });
+    const first = render(<SpaceFolderScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-entry-f1")).toBeTruthy());
+    expect(screen.queryByTestId("vault-photos-row")).toBeNull();
+    first.unmount();
+
+    mockWorkspaces.data = [{ id: "gw-1", album_enabled: 1, album_vault_enabled: 1 }];
+    useVault.setState({ spaces: [{ id: "ws-1", name: "Holiday", selfFounded: true, globalWorkspaceId: null, shared: false }] });
+    render(<SpaceFolderScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-entry-f1")).toBeTruthy());
+    expect(screen.queryByTestId("vault-albums-row")).toBeNull();
   });
 });

@@ -170,23 +170,25 @@ export function FreeExpiryHint({ text }: { text: string }) {
   );
 }
 
-export function ToggleRow({ icon, label, hint, value, onChange, testID }: {
+export function ToggleRow({ icon, label, hint, value, onChange, testID, disabled }: {
   icon: string;
   label: string;
   hint?: string;
   value: boolean;
   onChange: (v: boolean) => void;
   testID?: string;
+  /** Greys the row and refuses taps (the switch says why in its hint). */
+  disabled?: boolean;
 }) {
   const { tokens } = useColorTheme();
   return (
-    <ToggleArea label={label} hint={hint} value={value} onValueChange={onChange} className="flex-row items-start gap-3">
+    <ToggleArea label={label} hint={hint} value={value} onValueChange={onChange} disabled={disabled} className={"flex-row items-start gap-3" + (disabled ? " opacity-50" : "")}>
       <Icon name={icon as never} size={16} color={tokens.mutedForeground} style={{ marginTop: 2 }} />
       <View className="flex-1">
         <Text className="text-sm text-foreground">{label}</Text>
         {hint ? <Text className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{hint}</Text> : null}
       </View>
-      <Switch value={value} onValueChange={onChange} testID={testID} {...HIDDEN_SWITCH} />
+      <Switch value={value} onValueChange={onChange} testID={testID} disabled={disabled} {...HIDDEN_SWITCH} />
     </ToggleArea>
   );
 }

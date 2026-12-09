@@ -7,11 +7,18 @@
 // Upload into the album's folder is not offered here yet: the phone's upload
 // flow does not take a target folder id. "Add photos" points at photos that
 // are already in dosya.
+//
+// Album share links (B4): the header's ⋯ opens "Share link" (flag on, owner
+// or editor, create_share_links; the same rule as web) and "Link activity"
+// (flag on, and a link to look at or the right to make one). A live link puts
+// "Shared by link" beside the privacy line; a link paused because the album's
+// folder is in Trash says so above the photos.
 import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { ApiError } from "@/api/errors";
+import { ActionSheet, type SheetAction } from "@/ui/ActionSheet";
 import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { IconButton } from "@/ui/IconButton";
@@ -21,8 +28,11 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
 import type { LibraryItem } from "@/library/api";
 import { canAddToAlbum, canEditAlbum } from "@/album/api";
-import { useAlbum } from "@/album/hooks";
-import { useAlbumWorkspace } from "@/album/useAlbumEnabled";
+import { useAlbum, useAlbumLinks } from "@/album/hooks";
+import { useAlbumLinksEnabled, useAlbumWorkspace } from "@/album/useAlbumEnabled";
+import { usePermissions } from "@/workspace/usePermissions";
+import { AlbumLinkSheet } from "@/album/links/AlbumLinkSheet";
+import { Notice } from "@/share/controls";
 import { useRemoveFromAlbum } from "@/album/useRemoveFromAlbum";
 import { AddPhotosSheet } from "@/album/components/AddPhotosSheet";
 import { ChangeKindSheet } from "@/album/components/ChangeKindSheet";
@@ -51,12 +61,29 @@ export default function AlbumDetailScreen() {
   const [changing, setChanging] = useState(false);
   const [storyCover, setStoryCover] = useState(false);
   const [pastCover, setPastCover] = useState(false);
+  const [more, setMore] = useState(false);
+  const [linkSheet, setLinkSheet] = useState(false);
+  const router = useRouter();
+  const { can } = usePermissions();
+  const linksOn = useAlbumLinksEnabled();
+  const links = useAlbumLinks(wsId, albumId, linksOn && !!q.data);
 
   const detail = q.data;
   const title = detail?.album.title ?? t("album.label.album");
   const editor = detail ? canEditAlbum(detail.access) : false;
   const contributor = detail ? canAddToAlbum(detail.access) : false;
   const isPrivate = !!detail && detail.members.length === 0;
+  const canShareLink = linksOn && editor && can("create_share_links");
+  const linkList = links.data ?? [];
+  const canSeeActivity = linksOn && !!detail && (canShareLink || linkList.length > 0);
+  const liveLinks = linkList.filter((l) => l.live).length;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const linkPaused = detail?.home_folder.state === "trashed"
+    && linkList.some((l) => !l.revoked && (l.expires_at == null || l.expires_at > nowSec));
+  const moreActions: SheetAction[] = [
+    ...(canShareLink ? [{ label: t("album.links.share"), icon: "link-outline" as const, onPress: () => setLinkSheet(true) }] : []),
+    ...(canSeeActivity ? [{ label: t("album.links.activity"), icon: "chatbubble-ellipses-outline" as const, onPress: () => router.push({ pathname: "/album/links/[id]", params: { id: albumId } }) }] : []),
+  ];
 
   let body;
   let story = false;
@@ -82,12 +109,19 @@ export default function AlbumDetailScreen() {
           {detail.album.description ? (
             <Text className="mb-1.5 text-sm leading-5 text-foreground">{detail.album.description}</Text>
           ) : null}
-          <View className="flex-row items-center gap-1.5">
+          <View className="flex-row flex-wrap items-center gap-1.5">
             <Icon name={isPrivate ? "lock-closed-outline" : "people-outline"} size={14} color={tokens.mutedForeground} />
             <Text testID="album-privacy" className="text-xs text-muted-foreground">
               {isPrivate ? t("album.label.onlyYouSeeThisAlbum") : t("album.label.shared")}
             </Text>
+            {liveLinks > 0 ? (
+              <>
+                <Icon name="link-outline" size={14} color={tokens.mutedForeground} />
+                <Text testID="album-link-badge" className="text-xs text-muted-foreground">{t("album.links.badge", { count: liveLinks })}</Text>
+              </>
+            ) : null}
           </View>
+          {linkPaused ? <View className="mt-2"><Notice>{t("album.links.paused")}</Notice></View> : null}
           {!sel.selecting && (contributor || editor) ? (
             <View className="mt-3 flex-row gap-2">
               {contributor ? (
@@ -159,23 +193,36 @@ export default function AlbumDetailScreen() {
           headerTransparent: story,
           headerShadowVisible: false,
           ...headerLook,
-          headerRight: editor
+          headerRight: editor || moreActions.length > 0
             ? () => (
               <View className="flex-row items-center">
-                <IconButton
-                  testID="album-change-kind"
-                  accessibilityLabel={t("album.action.changeKind")}
-                  icon="grid-outline"
-                  color={iconColor}
-                  onPress={() => setChanging(true)}
-                />
-                <IconButton
-                  testID="album-share"
-                  accessibilityLabel={t("album.heading.whoCanSeeIt")}
-                  icon="person-add-outline"
-                  color={iconColor}
-                  onPress={() => setSharing(true)}
-                />
+                {editor ? (
+                  <>
+                    <IconButton
+                      testID="album-change-kind"
+                      accessibilityLabel={t("album.action.changeKind")}
+                      icon="grid-outline"
+                      color={iconColor}
+                      onPress={() => setChanging(true)}
+                    />
+                    <IconButton
+                      testID="album-share"
+                      accessibilityLabel={t("album.heading.whoCanSeeIt")}
+                      icon="person-add-outline"
+                      color={iconColor}
+                      onPress={() => setSharing(true)}
+                    />
+                  </>
+                ) : null}
+                {moreActions.length > 0 ? (
+                  <IconButton
+                    testID="album-more"
+                    accessibilityLabel={t("album.memories.more")}
+                    icon="ellipsis-horizontal"
+                    color={iconColor}
+                    onPress={() => setMore(true)}
+                  />
+                ) : null}
               </View>
             )
             : undefined,
@@ -195,6 +242,8 @@ export default function AlbumDetailScreen() {
             members={detail.members}
             onClose={() => setSharing(false)}
           />
+          <ActionSheet visible={more} onClose={() => setMore(false)} actions={moreActions} />
+          {canShareLink ? <AlbumLinkSheet visible={linkSheet} wsId={wsId} albumId={albumId} onClose={() => setLinkSheet(false)} /> : null}
         </>
       ) : null}
     </SafeAreaView>

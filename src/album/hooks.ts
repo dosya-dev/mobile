@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   dismissMemory, getMemories, getMemoryItems, getMemoryPrefs, hideFromMemories, localDateParam, setMemoriesOff, undismissMemory, unhideFromMemories,
   addAlbumItems, archivePhotos, createAlbum, getAlbum, getAlbumPlaces, getPlaceTrip, listAlbumCaptions, listAlbums, listPlaceTrips, putAlbumCaption, removeAlbumItems, setAlbumMembers, unarchivePhotos, updateAlbumLayout,
-  type AlbumMember,
+  createAlbumLink, deleteLinkComment, listAlbumLinks, listLinkComments, replyLinkComment, revokeAlbumLink, setVisitorBlocked, updateAlbumLink,
+  type AlbumLinkOptions, type AlbumMember,
 } from "./api";
 import { MAX_IDS_PER_REQUEST, inChunks } from "./chunk";
 
@@ -161,5 +162,64 @@ export function useMemoryWrites(ws: string | null) {
     hideFiles: useMutation({ mutationFn: (ids: string[]) => hideFromMemories(w(), ids), onSettled }),
     unhideFiles: useMutation({ mutationFn: (ids: string[]) => unhideFromMemories(w(), ids), onSettled }),
     setOff: useMutation({ mutationFn: (off: boolean) => setMemoriesOff(w(), off), onSettled }),
+  };
+}
+
+// ── Share links ──────────────────────────────────────────────────────────
+// Same keys as web (apps/web/src/hooks/use-album-links.ts): the album's links
+// under ['album-links', ws, albumId], one link's comments under
+// ['album-link-comments', ws, albumId, linkId]. Every write marks both stale
+// (a reply or a delete changes the link's counts; a revoke ends the thread's
+// writes).
+
+export const ALBUM_LINKS_QUERY_ROOT = "album-links";
+export const ALBUM_LINK_COMMENTS_QUERY_ROOT = "album-link-comments";
+export const albumLinksKey = (ws: string | null, albumId: string) => [ALBUM_LINKS_QUERY_ROOT, ws, albumId] as const;
+export const albumLinkCommentsKey = (ws: string | null, albumId: string, linkId: string) => [ALBUM_LINK_COMMENTS_QUERY_ROOT, ws, albumId, linkId] as const;
+
+/** Pass enabled=false while the links flag is off: the route answers 404 then. */
+export function useAlbumLinks(ws: string | null, albumId: string, enabled = true) {
+  return useQuery({
+    queryKey: albumLinksKey(ws, albumId),
+    enabled: !!ws && !!albumId && enabled,
+    queryFn: () => listAlbumLinks(ws as string, albumId),
+    retry: false,
+  });
+}
+
+/**
+ * One link's thread (every photo's comments), paged from the newest back
+ * (`before` cursor): each page is newest first and `fetchNextPage` loads
+ * OLDER comments. The screen shows the loaded window oldest first.
+ */
+export function useLinkComments(ws: string | null, albumId: string, linkId: string | null) {
+  return useInfiniteQuery({
+    queryKey: albumLinkCommentsKey(ws, albumId, linkId ?? ""),
+    enabled: !!ws && !!albumId && !!linkId,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => listLinkComments(ws as string, albumId, linkId as string, { fileId: "any", before: pageParam ?? undefined }),
+    getNextPageParam: (last) => last.older_cursor,
+    retry: false,
+  });
+}
+
+export function useAlbumLinkWrites(ws: string | null, albumId: string) {
+  const qc = useQueryClient();
+  const w = () => {
+    if (!ws) throw new Error("no workspace");
+    return ws;
+  };
+  const onSuccess = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: [ALBUM_LINKS_QUERY_ROOT, ws, albumId] }),
+      qc.invalidateQueries({ queryKey: [ALBUM_LINK_COMMENTS_QUERY_ROOT, ws, albumId] }),
+    ]);
+  return {
+    create: useMutation({ mutationFn: (opts: AlbumLinkOptions) => createAlbumLink(w(), albumId, opts), onSuccess }),
+    update: useMutation({ mutationFn: (v: { linkId: string; patch: Partial<AlbumLinkOptions> }) => updateAlbumLink(w(), albumId, v.linkId, v.patch), onSuccess }),
+    revoke: useMutation({ mutationFn: (linkId: string) => revokeAlbumLink(linkId), onSuccess }),
+    reply: useMutation({ mutationFn: (v: { linkId: string; body: string; fileId?: string }) => replyLinkComment(w(), albumId, v.linkId, v.fileId ? { file_id: v.fileId, body: v.body } : { body: v.body }), onSuccess }),
+    remove: useMutation({ mutationFn: (v: { linkId: string; commentId: string }) => deleteLinkComment(w(), albumId, v.linkId, v.commentId), onSuccess }),
+    block: useMutation({ mutationFn: (v: { linkId: string; visitorId: string; blocked: boolean }) => setVisitorBlocked(w(), albumId, v.linkId, v.visitorId, v.blocked), onSuccess }),
   };
 }

@@ -3,11 +3,12 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AlbumDetailScreen from "./[id]";
 import { listLibrary } from "@/library/api";
-import { getAlbum, getAlbumPlaces } from "@/album/api";
+import { getAlbum, getAlbumPlaces, listAlbumLinks } from "@/album/api";
 import { apiRequest, ApiError } from "@/api";
 import { batchDelete } from "@/files/mutations";
 import { toast } from "@/ui/toast";
 import { TOKENS_LIGHT } from "@/theme/tokens";
+import { ActionSheet } from "@/ui/ActionSheet";
 
 // The map is hidden from screen readers (the numbered sections say the same), so its queries include hidden elements.
 const HIDDEN = { includeHiddenElements: true };
@@ -26,9 +27,21 @@ jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush, back: jest.fn() }),
   useLocalSearchParams: () => ({ id: "alb_1" }),
 }));
-jest.mock("@/album/useAlbumEnabled", () => ({ useAlbumWorkspace: () => ({ wsId: "w1", workspace: { id: "w1", name: "Acme" } }) }));
+let mockLinksOn = false;
+jest.mock("@/album/useAlbumEnabled", () => ({
+  useAlbumWorkspace: () => ({ wsId: "w1", workspace: { id: "w1", name: "Acme" } }),
+  useAlbumLinksEnabled: () => mockLinksOn,
+}));
+const mockPerms: Record<string, boolean> = { create_share_links: true };
+jest.mock("@/workspace/usePermissions", () => ({ usePermissions: () => ({ can: (p: string) => mockPerms[p] ?? false }) }));
+jest.mock("@/album/links/AlbumLinkSheet", () => ({
+  AlbumLinkSheet: (p: { visible: boolean }) => {
+    const { Text } = jest.requireActual("react-native");
+    return p.visible ? <Text testID="album-link-sheet-stub">sheet</Text> : null;
+  },
+}));
 jest.mock("@/library/api", () => ({ ...jest.requireActual("@/library/api"), listLibrary: jest.fn() }));
-jest.mock("@/album/api", () => ({ ...jest.requireActual("@/album/api"), getAlbum: jest.fn(), getAlbumPlaces: jest.fn() }));
+jest.mock("@/album/api", () => ({ ...jest.requireActual("@/album/api"), getAlbum: jest.fn(), getAlbumPlaces: jest.fn(), listAlbumLinks: jest.fn() }));
 jest.mock("@/map/api", () => ({ ...jest.requireActual("@/map/api"), hasBasemap: jest.fn(async () => false) }));
 jest.mock("@/api", () => ({ ...jest.requireActual("@/api"), apiRequest: jest.fn() }));
 jest.mock("@/files/mutations", () => ({ batchDelete: jest.fn(async () => ({ ok: true })) }));
@@ -41,6 +54,7 @@ const mockList = listLibrary as jest.Mock;
 const mockGet = getAlbum as jest.Mock;
 const mockPlaces = getAlbumPlaces as jest.Mock;
 const mockApi = apiRequest as jest.Mock;
+const mockLinks = listAlbumLinks as jest.Mock;
 
 const photo = (id: string) => ({
   id, name: `${id}.jpg`, size_bytes: 1, mime_type: "image/jpeg", extension: "jpg", created_at: 1, updated_at: 1,
@@ -67,6 +81,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockHeader.options = {};
   mockHeader.right = undefined;
+  mockLinksOn = false;
+  mockPerms.create_share_links = true;
+  mockLinks.mockResolvedValue([]);
   mockGet.mockResolvedValue(detail());
   mockList.mockResolvedValue({ months: [{ key: "2024-06", label: "June 2024", files: [photo("p1"), photo("p2")] }], next_cursor: null, total: 2, counts: { "2024-06": 2 } });
 });
@@ -407,6 +424,86 @@ describe("Album detail", () => {
       renderScreen();
       expect(await screen.findByTestId("photo-p1")).toBeTruthy();
       expect(mockPlaces).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("share links", () => {
+    // Runs the ⋯ sheet's row straight from its props: a press inside this
+    // screen's ActionSheet does not reach the row in the test renderer.
+    const pickRow = (view: ReturnType<typeof renderScreen>, label: string) =>
+      act(() => { view.UNSAFE_getByType(ActionSheet).props.actions.find((a: { label: string }) => a.label === label).onPress(); });
+    const liveLink = { id: "sl_1", live: true, revoked: false, expires_at: null };
+    async function headerAfterLoad(view: ReturnType<typeof renderScreen>) {
+      await view.findByText("Only you see this album");
+      if (mockLinksOn) await waitFor(() => expect(mockLinks).toHaveBeenCalled());
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      return render(<>{mockHeader.right?.() as never}</>);
+    }
+
+    it("an owner with the flag on and create_share_links gets Share link and Link activity under ⋯", async () => {
+      mockLinksOn = true;
+      const view = renderScreen();
+      const header = await headerAfterLoad(view);
+      fireEvent.press(header.getByTestId("album-more"));
+      expect(await view.findByLabelText("Share link…")).toBeTruthy();
+      expect(view.getByLabelText("Link activity")).toBeTruthy();
+      pickRow(view, "Share link…");
+      expect(await view.findByTestId("album-link-sheet-stub")).toBeTruthy();
+    });
+
+    it("Link activity opens the activity screen", async () => {
+      mockLinksOn = true;
+      const view = renderScreen();
+      const header = await headerAfterLoad(view);
+      fireEvent.press(header.getByTestId("album-more"));
+      pickRow(view, "Link activity");
+      expect(mockPush).toHaveBeenCalledWith({ pathname: "/album/links/[id]", params: { id: "alb_1" } });
+    });
+
+    it("no ⋯ while the flag is off, and the links are never asked for", async () => {
+      const view = renderScreen();
+      const header = await headerAfterLoad(view);
+      expect(header.queryByTestId("album-more")).toBeNull();
+      expect(mockLinks).not.toHaveBeenCalled();
+    });
+
+    it("without create_share_links there is no Share link (and no Link activity with no link)", async () => {
+      mockLinksOn = true;
+      mockPerms.create_share_links = false;
+      const view = renderScreen();
+      const header = await headerAfterLoad(view);
+      expect(header.queryByTestId("album-more")).toBeNull();
+    });
+
+    it("a contributor gets no Share link, but sees Link activity when the album has a link", async () => {
+      mockLinksOn = true;
+      mockGet.mockResolvedValue(detail({ access: "contributor", members: [{ principal_type: "workspace", principal_id: "w1", role: "contributor" }] }));
+      mockLinks.mockResolvedValue([liveLink]);
+      const view = renderScreen();
+      await view.findByText("Shared");
+      await waitFor(() => expect(mockLinks).toHaveBeenCalled());
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      const header = render(<>{mockHeader.right?.() as never}</>);
+      fireEvent.press(header.getByTestId("album-more"));
+      expect(await view.findByLabelText("Link activity")).toBeTruthy();
+      expect(view.queryByLabelText("Share link…")).toBeNull();
+    });
+
+    it("a live link shows Shared by link; a link on a trashed folder says it is paused", async () => {
+      mockLinksOn = true;
+      mockLinks.mockResolvedValue([liveLink]);
+      renderScreen();
+      expect(await screen.findByText("Shared by link")).toBeTruthy();
+      expect(screen.queryByText(/is paused/)).toBeNull();
+    });
+
+    it("a trashed home folder pauses the link", async () => {
+      mockLinksOn = true;
+      mockGet.mockResolvedValue(detail({ home_folder: { id: "d1", state: "trashed", can_upload: false, reason: null } }));
+      mockLinks.mockResolvedValue([{ ...liveLink, live: false }]);
+      renderScreen();
+      expect(await screen.findByText(/Your album link is paused/)).toBeTruthy();
+      expect(screen.queryByText("Shared by link")).toBeNull();
     });
   });
 });

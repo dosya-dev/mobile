@@ -1,7 +1,7 @@
 import { renderHook, act } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { memoriesKey, memoryItemsKey, memoryPrefsKey, useAlbumMutations, useMemoryWrites } from "./hooks";
+import { albumLinkCommentsKey, albumLinksKey, memoriesKey, memoryItemsKey, memoryPrefsKey, useAlbumLinkWrites, useAlbumMutations, useMemoryWrites } from "./hooks";
 import { localDateParam } from "./api";
 import { apiRequest } from "@/api";
 
@@ -45,6 +45,26 @@ describe("Memories writes", () => {
     expect(qc.getQueryState(memoriesKey("w1", date))?.isInvalidated).toBe(true);
     expect(qc.getQueryState(memoryPrefsKey("w1"))?.isInvalidated).toBe(true);
     expect(qc.getQueryState(memoryItemsKey("w1", date, "otd:2023-12-09"))?.isInvalidated).toBe(false);
+    qc.clear();
+  });
+});
+
+describe("album link writes", () => {
+  beforeEach(() => { mockApi.mockReset(); mockApi.mockResolvedValue({ ok: true }); });
+
+  it("use web's keys and mark the album's links and every thread of that album stale", async () => {
+    expect(albumLinksKey("w1", "alb_1")).toEqual(["album-links", "w1", "alb_1"]);
+    expect(albumLinkCommentsKey("w1", "alb_1", "sl_1")).toEqual(["album-link-comments", "w1", "alb_1", "sl_1"]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: 0 } } });
+    qc.setQueryData(albumLinksKey("w1", "alb_1"), []);
+    qc.setQueryData(albumLinkCommentsKey("w1", "alb_1", "sl_1"), { pages: [], pageParams: [] });
+    qc.setQueryData(albumLinksKey("w1", "alb_2"), []);
+    const own = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useAlbumLinkWrites("w1", "alb_1"), { wrapper: own });
+    await act(async () => { await result.current.reply.mutateAsync({ linkId: "sl_1", body: "Hi" }); });
+    expect(qc.getQueryState(albumLinksKey("w1", "alb_1"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(albumLinkCommentsKey("w1", "alb_1", "sl_1"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(albumLinksKey("w1", "alb_2"))?.isInvalidated).toBe(false);
     qc.clear();
   });
 });
