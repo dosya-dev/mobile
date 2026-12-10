@@ -1,4 +1,4 @@
-import { requestEmailChange, avatarUrl, getMe } from "./api";
+import { requestEmailChange, avatarUrl, getMe, updateLanguage } from "./api";
 import { API_BASE_URL } from "@/api";
 
 function mockFetch(status: number, body: unknown) {
@@ -39,4 +39,13 @@ it("unwraps the nested user from GET /api/me", async () => {
   };
   mockFetch(200, { ok: true, user });
   expect(await getMe()).toEqual(user);
+});
+
+it("saves the app language with PUT /api/me/language", async () => {
+  mockFetch(200, { ok: true, locale: "de" });
+  await updateLanguage("de");
+  const [url, init] = (globalThis as any).fetch.mock.calls[0];
+  expect(String(url)).toBe(`${API_BASE_URL}/api/me/language`);
+  expect(init.method).toBe("PUT");
+  expect(JSON.parse(init.body)).toEqual({ locale: "de" });
 });

@@ -88,7 +88,7 @@ jest.mock("@/backup/background", () => ({
 jest.mock("@/auth/AppLockGate", () => ({ AppLockGate: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock("@/onboarding/OnboardingGate", () => ({ OnboardingGate: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock("@/files/WorkspaceGate", () => ({ WorkspaceGate: ({ children }: { children: React.ReactNode }) => children }));
-jest.mock("@/profile/hooks", () => ({ useAppearanceSync: () => {} }));
+jest.mock("@/profile/hooks", () => ({ useAppearanceSync: () => {}, useAccountLocaleSync: () => {} }));
 jest.mock("@/upload/runner", () => ({ sweepUploadCache: jest.fn(async () => {}) }));
 jest.mock("@/upload/persist", () => ({
   hydrateUploadQueue: jest.fn(async () => new Set()),

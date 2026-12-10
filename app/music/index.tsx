@@ -3,6 +3,11 @@
 // Playlists, Albums (yours above the ones read from song tags), Artists and
 // Songs (the whole library, paged; search goes to the server as `q`). Covers
 // are /thumb?noraw=1 only. Mirrors web's pages/music.
+//
+// Until Listen now is pressed once in this workspace on this phone, Music opens
+// on its intro (src/music/components/MusicIntro, three slides like the Vault
+// intro), whatever the library holds. While the library has no songs, every
+// tab shows a compact "No songs yet" whose Get started opens the intro again.
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -25,6 +30,8 @@ import { useOfflineStore } from "@/offline/offlineStore";
 import { ListRow } from "@/music/components/ListRow";
 import { ListCover } from "@/music/components/ListCover";
 import { MusicEmpty } from "@/music/components/MusicEmpty";
+import { libraryIsEmpty, MusicEmptyLibrary, MusicIntro } from "@/music/components/MusicIntro";
+import { hasSeenMusicIntro, markMusicIntroSeen } from "@/music/introSeen";
 import { SegmentChips } from "@/music/components/SegmentChips";
 import { SongList } from "@/music/components/SongList";
 import { songsAndDuration } from "@/music/components/format";
@@ -54,6 +61,17 @@ export default function MusicScreen() {
   }, [q]);
   const [naming, setNaming] = useState(false);
   const m = useMusicMutations(wsId);
+  // null while the flag is read; `forced` reopens the intro from Get started.
+  const [introSeen, setIntroSeen] = useState<{ ws: string; seen: boolean } | null>(null);
+  const [forced, setForced] = useState(false);
+  useEffect(() => {
+    if (!wsId) return;
+    let on = true;
+    void hasSeenMusicIntro(wsId).then((seen) => { if (on) setIntroSeen({ ws: wsId, seen }); });
+    return () => { on = false; };
+  }, [wsId]);
+  const seenHere = introSeen && introSeen.ws === wsId ? introSeen.seen : null;
+  const openIntro = () => setForced(true);
 
   const chips = useMemo(
     () => [
@@ -89,6 +107,21 @@ export default function MusicScreen() {
     );
   };
 
+  if (state === "on" && wsId && (forced || seenHere === false)) {
+    const listenNow = () => {
+      void markMusicIntroSeen(wsId);
+      setIntroSeen({ ws: wsId, seen: true });
+      setForced(false);
+      setTab("listen");
+    };
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <MusicIntro key={wsId} wsId={wsId} onListenNow={listenNow} onClose={() => (forced ? setForced(false) : router.back())} onOpenFiles={() => router.navigate("/")} />
+      </>
+    );
+  }
+
   return (
     <SafeAreaView className="flex-1 bg-background" edges={["top", "bottom"]}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -120,17 +153,15 @@ export default function MusicScreen() {
         ) : null}
       </View>
 
-      {state === "loading" ? (
+      {state === "loading" || (state === "on" && !!wsId && seenHere === null) ? (
         <View className="flex-1 items-center justify-center"><ActivityIndicator testID="music-loading" accessibilityLabel={t("common.status.loading")} /></View>
       ) : state === "off" || !wsId ? (
         <MusicEmpty testID="music-off" title={t("music.empty.musicIsNotAvailableInThisWorkspace")} />
       ) : (
         <View className="flex-1" key={wsId}>
           <SegmentChips segments={chips} active={tab} onPick={setTab} />
-          {tab === "listen" ? <ListenTab wsId={wsId} /> : tab === "playlists" ? <PlaylistsTab wsId={wsId} onNew={() => setNaming(true)} /> : tab === "albums" ? <AlbumsTab wsId={wsId} /> : tab === "artists" ? <ArtistsTab wsId={wsId} /> : (
-            <View className="flex-1" testID="music-tab-songs">
-              <SongList wsId={wsId} params={debounced ? { q: debounced } : {}} sourceName={t("music.label.songs")} emptyTitle={t("music.empty.noSongsFound")} />
-            </View>
+          {tab === "listen" ? <ListenTab wsId={wsId} onGetStarted={openIntro} /> : tab === "playlists" ? <PlaylistsTab wsId={wsId} onNew={() => setNaming(true)} onGetStarted={openIntro} /> : tab === "albums" ? <AlbumsTab wsId={wsId} onGetStarted={openIntro} /> : tab === "artists" ? <ArtistsTab wsId={wsId} onGetStarted={openIntro} /> : (
+            <SongsTab wsId={wsId} q={debounced} onGetStarted={openIntro} />
           )}
         </View>
       )}
@@ -157,7 +188,23 @@ function Failed({ error }: { error: unknown }) {
   return <MusicEmpty icon="alert-circle-outline" title={t("common.error.somethingWentWrong")} />;
 }
 
-function ListenTab({ wsId }: { wsId: string }) {
+/** True once Listen now's counts say the library has no songs (the home read is shared and cached). */
+function useLibraryEmpty(wsId: string): boolean {
+  return libraryIsEmpty(useMusicHome(wsId).data);
+}
+
+function SongsTab({ wsId, q, onGetStarted }: { wsId: string; q: string; onGetStarted: () => void }) {
+  const t = useT();
+  const empty = useLibraryEmpty(wsId);
+  if (empty && !q) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
+  return (
+    <View className="flex-1" testID="music-tab-songs">
+      <SongList wsId={wsId} params={q ? { q } : {}} sourceName={t("music.label.songs")} emptyTitle={t("music.empty.noSongsFound")} />
+    </View>
+  );
+}
+
+function ListenTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => void }) {
   const t = useT();
   const router = useRouter();
   const { tokens } = useColorTheme();
@@ -165,6 +212,7 @@ function ListenTab({ wsId }: { wsId: string }) {
   const pull = usePullRefresh(() => home.refetch());
   if (home.isLoading) return <Loading />;
   if (home.isError) return <Failed error={home.error} />;
+  if (libraryIsEmpty(home.data)) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   const recent = (home.data?.recent ?? []).slice(0, 4);
   const open = (r: MusicRecent) => {
     if (r.kind === "list") pushList(router, r.list.id);
@@ -198,7 +246,7 @@ function ListenTab({ wsId }: { wsId: string }) {
   );
 }
 
-function PlaylistsTab({ wsId, onNew }: { wsId: string; onNew: () => void }) {
+function PlaylistsTab({ wsId, onNew, onGetStarted }: { wsId: string; onNew: () => void; onGetStarted: () => void }) {
   const t = useT();
   const router = useRouter();
   const { tokens } = useColorTheme();
@@ -206,8 +254,10 @@ function PlaylistsTab({ wsId, onNew }: { wsId: string; onNew: () => void }) {
   const pull = usePullRefresh(() => lists.refetch());
   const listPins = useMusicListPins();
   const savedIds = useOfflineStore((s) => s.savedFileIds);
+  const empty = useLibraryEmpty(wsId);
   if (lists.isLoading) return <Loading />;
   if (lists.isError) return <Failed error={lists.error} />;
+  if (empty && (lists.data ?? []).length === 0) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   return (
     <FlatList
       testID="music-playlists"
@@ -240,12 +290,13 @@ function SectionTitle({ children }: { children: string }) {
   return <Text className="px-4 pb-1 pt-4 text-[13px] uppercase text-muted-foreground" style={{ fontFamily: fonts.medium }} accessibilityRole="header">{children}</Text>;
 }
 
-function AlbumsTab({ wsId }: { wsId: string }) {
+function AlbumsTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => void }) {
   const t = useT();
   const router = useRouter();
   const { tokens } = useColorTheme();
   const mine = useMusicLists(wsId, "album");
   const tags = useMusicLibrary(wsId, "albums");
+  const empty = useLibraryEmpty(wsId);
   const pull = usePullRefresh(async () => { await Promise.all([mine.refetch(), tags.refetch()]); });
   const tagAlbums = useMemo(() => tags.data?.pages.flatMap((p) => p.items as TagAlbum[]) ?? [], [tags.data]);
   const listPins = useMusicListPins();
@@ -254,6 +305,7 @@ function AlbumsTab({ wsId }: { wsId: string }) {
   if (mine.isError) return <Failed error={mine.error} />;
   if (tags.isError) return <Failed error={tags.error} />;
   const yours = mine.data ?? [];
+  if (empty && yours.length === 0) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   return (
     <ScrollView
       testID="music-albums"
@@ -283,15 +335,17 @@ function AlbumsTab({ wsId }: { wsId: string }) {
   );
 }
 
-function ArtistsTab({ wsId }: { wsId: string }) {
+function ArtistsTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => void }) {
   const t = useT();
   const router = useRouter();
   const { tokens } = useColorTheme();
   const lib = useMusicLibrary(wsId, "artists");
   const pull = usePullRefresh(() => lib.refetch());
   const artists = useMemo(() => lib.data?.pages.flatMap((p) => p.items as TagArtist[]) ?? [], [lib.data]);
+  const empty = useLibraryEmpty(wsId);
   if (lib.isLoading) return <Loading />;
   if (lib.isError) return <Failed error={lib.error} />;
+  if (empty && artists.length === 0) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   return (
     <FlatList
       testID="music-artists"

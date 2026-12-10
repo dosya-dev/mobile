@@ -84,6 +84,16 @@ export class InHomeFolderError extends Error {
 const q = (ws: string, extra: Record<string, string> = {}) => new URLSearchParams({ workspace_id: ws, ...extra }).toString();
 const id = (s: string) => encodeURIComponent(s);
 
+/**
+ * How many photos the workspace already holds in Files, for Album's intro.
+ * `total` rides on the Library listing's first page; ten rows is the smallest
+ * honest ask (the same call web's intro makes).
+ */
+export async function countLibraryPhotos(ws: string): Promise<number> {
+  const data = await apiRequest<{ ok: true; total?: number }>(`/api/library?${q(ws, { kind: "photos", limit: "10" })}`);
+  return data.total ?? 0;
+}
+
 export async function listAlbums(ws: string): Promise<AlbumSummary[]> {
   const data = await apiRequest<{ ok: true; albums?: AlbumSummary[] }>(`/api/albums?${q(ws)}`);
   return data.albums ?? [];

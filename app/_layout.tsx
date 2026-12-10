@@ -15,7 +15,7 @@ import { queryClient } from "@/lib/queryClient";
 import { useAuthStore, getLastSessionDropReason, takeAccountSwitch, onBeforeSignOut } from "@/auth/authStore";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { fonts } from "@/theme/fonts";
-import { useAppearanceSync } from "@/profile/hooks";
+import { useAccountLocaleSync, useAppearanceSync } from "@/profile/hooks";
 import { MusicOffWatcher } from "@/music/MusicOffWatcher";
 import { AppLockGate } from "@/auth/AppLockGate";
 import { OnboardingGate } from "@/onboarding/OnboardingGate";
@@ -83,9 +83,13 @@ export function Providers({ children }: { children: ReactNode }) {
   );
 }
 
-/** Renders nothing; adopts the server's saved theme once /api/me resolves. */
+/**
+ * Renders nothing; adopts the server's saved theme once /api/me resolves, and
+ * saves the app's language to the account for notifications.
+ */
 function AppearanceSync() {
   useAppearanceSync();
+  useAccountLocaleSync();
   return null;
 }
 

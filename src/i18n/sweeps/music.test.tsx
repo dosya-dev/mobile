@@ -32,7 +32,9 @@ jest.mock("@/music/offline", () => {
   const actual = jest.requireActual("@/music/offline");
   return { ...actual, useMusicListPins: () => actual.useMusicListPinStore((st: { byList: Record<string, string[]> }) => st.byList) };
 });
-jest.mock("@/workspace/usePermissions", () => ({ usePermissions: () => ({ can: () => true }) }));
+jest.mock("@/workspace/usePermissions", () => ({ usePermissions: () => ({ can: () => true, rootFolderId: null }) }));
+let mockIntroSeen = true;
+jest.mock("@/music/introSeen", () => ({ hasSeenMusicIntro: () => Promise.resolve(mockIntroSeen), markMusicIntroSeen: () => Promise.resolve() }));
 
 const list = (id: string, title: string, n: number) => ({
   id, kind: "playlist", title, song_count: n, duration_ms: 600_000, cover_file_ids: [], is_shared: false, access: "owner", artist: null,
@@ -47,6 +49,7 @@ function withQuery(ui: ReactElement): ReactElement {
 beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
+  mockIntroSeen = true;
   (listMusic as jest.Mock).mockResolvedValue([list("p1", "Road trip", 12), list("p2", "Solo", 1)]);
   (getMusicHome as jest.Mock).mockResolvedValue({
     recent: [{ kind: "list", list: list("p1", "Road trip", 3) }],
@@ -65,6 +68,20 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); });
 
 describe.each<Locale>(["de", "ar"])("Music in %s", (locale) => {
+  it("the Music intro (all three slides) has no leftover English", async () => {
+    mockIntroSeen = false;
+    const view = await renderInLocale(withQuery(<MusicScreen />), locale);
+    await view.findByTestId("music-intro");
+    expect(leftoverEnglish(collectTexts(), locale)).toEqual([]);
+  });
+
+  it("the compact empty state of an empty library has no leftover English", async () => {
+    (getMusicHome as jest.Mock).mockResolvedValue({ recent: [], counts: { songs: 0, favourites: 0, recently_added: 0, most_played: 0, missing_tags: 0 } });
+    const view = await renderInLocale(withQuery(<MusicScreen />), locale);
+    await view.findByTestId("music-empty-library");
+    expect(leftoverEnglish(collectTexts(), locale)).toEqual([]);
+  });
+
   it("Music home (Listen now) has no leftover English", async () => {
     const view = await renderInLocale(withQuery(<MusicScreen />), locale);
     await view.findByText("Road trip");

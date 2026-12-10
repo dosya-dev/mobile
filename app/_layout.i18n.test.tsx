@@ -33,7 +33,7 @@ jest.mock("@/backup/background", () => ({
 jest.mock("@/auth/AppLockGate", () => ({ AppLockGate: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock("@/onboarding/OnboardingGate", () => ({ OnboardingGate: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock("@/files/WorkspaceGate", () => ({ WorkspaceGate: ({ children }: { children: React.ReactNode }) => children }));
-jest.mock("@/profile/hooks", () => ({ useAppearanceSync: () => {} }));
+jest.mock("@/profile/hooks", () => ({ useAppearanceSync: () => {}, useAccountLocaleSync: () => {} }));
 jest.mock("@/upload/runner", () => ({ sweepUploadCache: jest.fn(async () => {}) }));
 // The persisted manual upload queue. Restored BEFORE the cache sweep, so the
 // sweep knows which staged copies to leave alone.

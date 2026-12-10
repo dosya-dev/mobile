@@ -22,6 +22,14 @@ export async function updateName(name: string): Promise<string> {
  * address is unchanged (returning no `pending` flag) - surfaced here as a distinct
  * result so callers can't mistakenly wait for a code that will never arrive.
  */
+/** Saves the language the app shows, so notifications are written in it. */
+export async function updateLanguage(locale: string): Promise<void> {
+  await apiRequest<{ ok: true; locale: string }>("/api/me/language", {
+    method: "PUT",
+    body: { locale },
+  });
+}
+
 export async function requestEmailChange(email: string, currentPassword: string): Promise<EmailChangeResult> {
   const res = await apiRequest<{ ok: true; pending?: boolean; new_email?: string; email?: string }>(
     "/api/me/email",

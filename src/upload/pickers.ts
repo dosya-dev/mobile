@@ -98,8 +98,9 @@ export async function capturePhoto(): Promise<UploadDraft[]> {
   })));
 }
 
-export async function pickDocuments(): Promise<UploadDraft[]> {
-  const res = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+/** `type` narrows what the system picker offers (MIME types, e.g. "audio/*"); every file by default. */
+export async function pickDocuments(type?: string | string[]): Promise<UploadDraft[]> {
+  const res = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true, ...(type ? { type } : {}) });
   if (res.canceled || !res.assets) return [];
   return res.assets.map((a) => toItem({ uri: a.uri, name: a.name, size: a.size ?? 0, mime: a.mimeType ?? "application/octet-stream" }));
 }
