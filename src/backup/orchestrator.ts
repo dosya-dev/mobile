@@ -216,7 +216,23 @@ export async function runBackup(workspaceId: string, workspaceName?: string, opt
     return await runBackupBody(workspaceId, workspaceName, opts);
   } finally {
     runInFlight = false;
+    const waiters = runIdleWaiters;
+    runIdleWaiters = [];
+    for (const w of waiters) w();
   }
+}
+
+let runIdleWaiters: Array<() => void> = [];
+
+/**
+ * Resolves once no run is in flight - at once if none is. A background
+ * relaunch window is released only then: runs started by the foreground
+ * triggers, the Backup tab or onboarding are not tracked by background.ts,
+ * and a process suspended mid-run resumes that run when iOS wakes it.
+ */
+export function whenRunIdle(): Promise<void> {
+  if (!runInFlight) return Promise.resolve();
+  return new Promise((resolve) => { runIdleWaiters.push(resolve); });
 }
 
 async function runBackupBody(workspaceId: string, workspaceName?: string, opts: RunOptions = {}): Promise<BackupSummary> {

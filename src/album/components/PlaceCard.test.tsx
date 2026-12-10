@@ -1,7 +1,12 @@
 import { render, screen } from "@testing-library/react-native";
+import { StaticMapImageManager } from "@maplibre/maplibre-react-native";
 import { PlaceCard } from "./PlaceCard";
-import { miniMapPoints, MINI_H, MINI_W } from "./TripMiniMap";
+import { resetTripSnapshots } from "../tripSnapshot";
 import type { PlaceTrip } from "../api";
+
+jest.mock("@/map/api", () => ({ hasBasemap: jest.fn(async () => true) }));
+
+const createImage = StaticMapImageManager.createImage as unknown as jest.Mock;
 
 // The mini-map is decorative and hidden from screen readers, so its queries include hidden elements.
 const HIDDEN = { includeHiddenElements: true };
@@ -13,22 +18,53 @@ const trip: PlaceTrip = {
 };
 const stop = (key: string, latitude: number, longitude: number) => ({ key, name: key, count: 1, latitude, longitude });
 
+beforeEach(() => {
+  resetTripSnapshots();
+  createImage.mockReset();
+  createImage.mockResolvedValue("data:image/png;base64,AAAA");
+});
+
 describe("PlaceCard", () => {
-  it("draws the trip's route in the corner: a line through the stops and a dot for each", () => {
+  it("draws the trip's route over a picture of the map in the corner once the picture is ready", async () => {
     render(<PlaceCard trip={{ ...trip, stops: [stop("kas", 36.2, 29.64), stop("kalkan", 36.27, 29.41), stop("fethiye", 36.62, 29.12)] }} onPress={jest.fn()} />);
-    const map = screen.getByTestId("trip-mini-map", HIDDEN);
+    const map = await screen.findByTestId("trip-mini-map", HIDDEN);
     expect(map.props.accessibilityElementsHidden).toBe(true);
     expect(map.props.importantForAccessibility).toBe("no-hide-descendants");
     // The trailing corner, so it follows RTL.
     expect(map.props.style).toMatchObject({ position: "absolute", bottom: 10, end: 10 });
+    expect(screen.getByTestId("trip-mini-map-picture", HIDDEN).props.source).toEqual({ uri: "data:image/png;base64,AAAA" });
     expect(screen.getByTestId("trip-mini-map-line", HIDDEN)).toBeTruthy();
     expect(screen.getAllByTestId("trip-mini-map-stop", HIDDEN)).toHaveLength(3);
+    expect(createImage).toHaveBeenCalledTimes(1);
   });
 
-  it("one stop is a dot with no line", () => {
+  it("shows nothing in the corner while the picture is still being made", () => {
+    // Fake timers: the pending snapshot's give-up timer is thrown away with them.
+    jest.useFakeTimers();
+    try {
+      createImage.mockReturnValue(new Promise(() => {}));
+      render(<PlaceCard trip={{ ...trip, stops: [stop("kas", 36.2, 29.64), stop("fethiye", 36.62, 29.12)] }} onPress={jest.fn()} />);
+      expect(screen.queryByTestId("trip-mini-map", HIDDEN)).toBeNull();
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
+
+  it("shows nothing when no picture can be made", async () => {
+    createImage.mockRejectedValue(new Error("snapshot failed"));
+    render(<PlaceCard trip={{ ...trip, stops: [stop("kas", 36.2, 29.64), stop("fethiye", 36.62, 29.12)] }} onPress={jest.fn()} />);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    expect(createImage).toHaveBeenCalled();
+    expect(screen.queryByTestId("trip-mini-map", HIDDEN)).toBeNull();
+  });
+
+  it("has no mini-map for a one-stop trip, and never asks for a picture", async () => {
     render(<PlaceCard trip={{ ...trip, stops: [stop("kas", 36.2, 29.64)] }} onPress={jest.fn()} />);
-    expect(screen.getAllByTestId("trip-mini-map-stop", HIDDEN)).toHaveLength(1);
-    expect(screen.queryByTestId("trip-mini-map-line", HIDDEN)).toBeNull();
+    await new Promise((r) => setImmediate(r));
+    expect(screen.queryByTestId("trip-mini-map", HIDDEN)).toBeNull();
+    expect(createImage).not.toHaveBeenCalled();
   });
 
   it("has no mini-map with no stops, or from an older server that sends none", () => {
@@ -36,26 +72,6 @@ describe("PlaceCard", () => {
     expect(screen.queryByTestId("trip-mini-map", HIDDEN)).toBeNull();
     rerender(<PlaceCard trip={trip} onPress={jest.fn()} />);
     expect(screen.queryByTestId("trip-mini-map", HIDDEN)).toBeNull();
-  });
-});
-
-describe("miniMapPoints", () => {
-  const inside = (p: { x: number; y: number }) => p.x >= 0 && p.x <= MINI_W && p.y >= 0 && p.y <= MINI_H;
-
-  it("frames the stops inside the drawing, west on the left and north on top", () => {
-    const [kas, fethiye] = miniMapPoints([{ latitude: 36.2, longitude: 29.64 }, { latitude: 36.62, longitude: 29.12 }]);
-    expect(inside(kas) && inside(fethiye)).toBe(true);
-    expect(fethiye.x).toBeLessThan(kas.x);
-    expect(fethiye.y).toBeLessThan(kas.y);
-  });
-
-  it("puts a single stop in the middle", () => {
-    expect(miniMapPoints([{ latitude: 51.5, longitude: -0.12 }])).toEqual([{ x: MINI_W / 2, y: MINI_H / 2 }]);
-  });
-
-  it("takes the short way over the antimeridian", () => {
-    const [fiji, samoa] = miniMapPoints([{ latitude: -17.7, longitude: 178.1 }, { latitude: -13.8, longitude: -171.8 }]);
-    expect(inside(fiji) && inside(samoa)).toBe(true);
-    expect(samoa.x).toBeGreaterThan(fiji.x);
+    expect(createImage).not.toHaveBeenCalled();
   });
 });

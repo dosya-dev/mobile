@@ -14,6 +14,7 @@ const mockMediaListener = { remove: jest.fn() };
 jest.mock("expo-media-library", () => ({ addListener: jest.fn(() => mockMediaListener), MediaType: { photo: "photo", video: "video" } }));
 const mockManuallyStopped = { value: false };
 jest.mock("./orchestrator", () => ({
+  whenRunIdle: jest.fn(async () => {}),
   runBackup: jest.fn(async () => ({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0 })),
   isManuallyStopped: jest.fn(() => mockManuallyStopped.value),
   clearManualStop: jest.fn(() => { mockManuallyStopped.value = false; }),
@@ -39,7 +40,8 @@ jest.mock("./transport/backgroundTransport", () => ({
 const mockNativeListeners: Record<string, (p: unknown) => void> = {};
 const mockNativeSub = { remove: jest.fn() };
 const mockNativePresent = { value: true };
-const mockNative = {
+const mockNative: { addListener: jest.Mock; finishRelaunch?: jest.Mock; relaunchWindowRemainingMs?: jest.Mock } = {
+  finishRelaunch: jest.fn(async () => {}),
   addListener: jest.fn((event: string, fn: (p: unknown) => void) => {
     mockNativeListeners[event] = fn;
     return mockNativeSub;
@@ -58,7 +60,7 @@ import * as TaskManager from "expo-task-manager";
 import {
   runBackupIfAllowed, startMediaChangeListener, startAutoBackupTriggers, registerBackupTask,
   defineBackupTask, startBackgroundUploadEvents, settleBackgroundUploads, __settleIdle, BACKUP_TASK,
-  runOptInBackup,
+  runOptInBackup, runLaunchBackup,
 } from "./background";
 import { useBackupRun } from "./runState";
 import { useBackupSettings, DEFAULT_BACKUP_SETTINGS, __resetBackupSettingsHydration, getLastRunAt } from "./settings";
@@ -543,6 +545,165 @@ describe("wake-up wiring: every path settles before it plans", () => {
     expect(mockNative.addListener).toHaveBeenCalledWith("onJobFinished", expect.any(Function));
     dispose();
     expect(mockNativeSub.remove).toHaveBeenCalled();
+  });
+});
+
+describe("background relaunch window", () => {
+  // iOS relaunches a closed app when its uploads finish and suspends it again
+  // once the app says it is done. The native side holds that window open
+  // until JS calls finishRelaunch; these are the JS halves.
+  const realState = AppState.currentState;
+  beforeEach(() => {
+    mockNativePresent.value = true;
+    mockNative.finishRelaunch = jest.fn(async () => {});
+    delete mockNative.relaunchWindowRemainingMs;
+    for (const k of Object.keys(mockNativeListeners)) delete mockNativeListeners[k];
+  });
+  afterEach(() => { (AppState as { currentState: string }).currentState = realState; });
+
+  it("a finished-upload event releases the window only after the next batch was queued", async () => {
+    const dispose = startBackgroundUploadEvents();
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(runBackup).toHaveBeenCalledWith("w1", undefined, expect.objectContaining({ auto: true, deadlineMs: expect.any(Number) }));
+    expect(mockNative.finishRelaunch).toHaveBeenCalledTimes(1);
+    expect((runBackup as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(mockNative.finishRelaunch!.mock.invocationCallOrder[0]);
+    dispose();
+  });
+
+  it("releases the window even when the top-up throws, so iOS is not left waiting out the cap", async () => {
+    (runBackup as jest.Mock).mockRejectedValueOnce(new Error("network"));
+    const dispose = startBackgroundUploadEvents();
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockNative.finishRelaunch).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("a launch into the background stages against a short deadline, then releases the window", async () => {
+    // Cold relaunch: the job events fired before any listener existed, so this
+    // pass is the only one that queues the next batch.
+    (AppState as { currentState: string }).currentState = "background";
+    const before = Date.now();
+    await runLaunchBackup();
+    expect(mockTransport.settleFinishedJobs).toHaveBeenCalled();
+    const opts = (runBackup as jest.Mock).mock.calls[0][2] as { deadlineMs: number };
+    expect(opts.deadlineMs).toBeGreaterThanOrEqual(before + 15_000);
+    expect(opts.deadlineMs).toBeLessThanOrEqual(Date.now() + 15_000);
+    expect(mockNative.finishRelaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a launch into the foreground runs the open-ended catch-up as before", async () => {
+    (AppState as { currentState: string }).currentState = "active";
+    await runLaunchBackup();
+    expect(runBackup).toHaveBeenCalledWith("w1", undefined, { auto: true });
+  });
+
+  it("the periodic slot waits for a launch pass in flight, then stages with its own budget", async () => {
+    // Cold start for a processing slot runs both. The launch pass stages for
+    // 15 s; if the slot's run found it in flight it would return at once and
+    // waste the rest of the slot.
+    (AppState as { currentState: string }).currentState = "background";
+    let releaseFirst!: () => void;
+    (runBackup as jest.Mock).mockImplementationOnce(() => new Promise((r) => {
+      releaseFirst = () => r({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0 });
+    }));
+    const launch = runLaunchBackup();
+    await new Promise((r) => setTimeout(r, 0));
+    const slotStart = Date.now();
+    const slot = taskHandler();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(runBackup).toHaveBeenCalledTimes(1); // the slot is waiting, not racing
+    releaseFirst();
+    await launch;
+    await slot;
+    expect(runBackup).toHaveBeenCalledTimes(2);
+    const slotOpts = (runBackup as jest.Mock).mock.calls[1][2] as { deadlineMs: number };
+    expect(slotOpts.deadlineMs).toBeGreaterThanOrEqual(slotStart + 120_000);
+  });
+
+  it("keeps the window open while ANY path is still working: a job event during the launch pass does not release it", async () => {
+    // The event's run finds the launch pass's run in flight and returns at
+    // once; releasing then would suspend the app mid-staging.
+    (AppState as { currentState: string }).currentState = "background";
+    let finishLaunchRun!: () => void;
+    (runBackup as jest.Mock).mockImplementationOnce(() => new Promise((r) => {
+      finishLaunchRun = () => r({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0 });
+    }));
+    const dispose = startBackgroundUploadEvents();
+    const launch = runLaunchBackup();
+    await new Promise((r) => setTimeout(r, 0));
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockNative.finishRelaunch).not.toHaveBeenCalled();
+    finishLaunchRun();
+    await launch;
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockNative.finishRelaunch).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("does not release while a run someone else started is still in flight (a warm relaunch resuming it)", async () => {
+    const { whenRunIdle } = jest.requireMock("./orchestrator") as { whenRunIdle: jest.Mock };
+    let runIdle!: () => void;
+    whenRunIdle.mockImplementationOnce(() => new Promise<void>((r) => { runIdle = r; }));
+    const dispose = startBackgroundUploadEvents();
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockNative.finishRelaunch).not.toHaveBeenCalled();
+    runIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockNative.finishRelaunch).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("sizes the staging deadline from what is left of the window, minus room for init-batch and enqueue", async () => {
+    // 12 s left: boot and the settle already spent the rest. 12 - 8 = 4 s.
+    (AppState as { currentState: string }).currentState = "background";
+    mockNative.relaunchWindowRemainingMs = jest.fn(async () => 12_000);
+    const before = Date.now();
+    await runLaunchBackup();
+    const opts = (runBackup as jest.Mock).mock.calls[0][2] as { deadlineMs: number };
+    expect(opts.deadlineMs).toBeGreaterThanOrEqual(before + 4_000);
+    expect(opts.deadlineMs).toBeLessThanOrEqual(Date.now() + 4_000);
+  });
+
+  it("stages nothing when the window has no room left after the margin", async () => {
+    (AppState as { currentState: string }).currentState = "background";
+    mockNative.relaunchWindowRemainingMs = jest.fn(async () => 3_000);
+    await runLaunchBackup();
+    const opts = (runBackup as jest.Mock).mock.calls[0][2] as { deadlineMs: number };
+    expect(opts.deadlineMs).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("uses the plain budget when no window is open (the native side answers -1)", async () => {
+    mockNative.relaunchWindowRemainingMs = jest.fn(async () => -1);
+    const dispose = startBackgroundUploadEvents();
+    const before = Date.now();
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    const opts = (runBackup as jest.Mock).mock.calls[0][2] as { deadlineMs: number };
+    expect(opts.deadlineMs).toBeGreaterThanOrEqual(before + 20_000);
+    dispose();
+  });
+
+  it("treats an inactive app (Face ID, Control Center, a call) as foreground: no deadline", async () => {
+    (AppState as { currentState: string }).currentState = "inactive";
+    await runLaunchBackup();
+    expect(runBackup).toHaveBeenCalledWith("w1", undefined, { auto: true });
+  });
+
+  it("runs on a native binary older than this bundle, which has no finishRelaunch", async () => {
+    delete mockNative.finishRelaunch;
+    (AppState as { currentState: string }).currentState = "background";
+    await expect(runLaunchBackup()).resolves.toBeUndefined();
+    expect(runBackup).toHaveBeenCalled();
   });
 });
 

@@ -26,6 +26,7 @@ jest.mock("@/backup/background", () => ({
   settleBackgroundUploads: jest.fn(async () => {}),
   // The signed-in catch-up pass (settle + run); see app/_layout.tsx.
   runOptInBackup: jest.fn(async () => "ran"),
+  runLaunchBackup: jest.fn(async () => {}),
 }));
 
 // The gates each withhold their children behind an async check; the Stack's

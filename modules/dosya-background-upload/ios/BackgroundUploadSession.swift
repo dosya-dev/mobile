@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// A task that JS cancelled, identified by the pair rather than the job id
 /// alone: the same id can be enqueued again straight away, and the new task
@@ -39,7 +40,28 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
   /// every request created from that call onwards. Tasks already in flight keep
   /// the value they were created with.
   var allowsCellular = false
+  /// The handler iOS passed with a background relaunch. Calling it tells iOS
+  /// the app is done and may be suspended again, so it is held until JS has
+  /// queued the next batch (see `finishRelaunchIfReady`), not called the
+  /// moment the last delegate event arrives. Main queue only.
   var relaunchCompletion: (() -> Void)?
+  /// The relaunch window: open from `beginRelaunchWindow` until
+  /// `finishRelaunch`. Main queue only.
+  private var relaunchWindowOpen = false
+  private var relaunchEventsDelivered = false
+  private var relaunchReleasedByJS = false
+  private var relaunchBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+  private var relaunchTimer: DispatchWorkItem?
+  private var relaunchWindowOpenedAt: Date?
+  /// When the last delivery finished. A cold start can create the session
+  /// (module OnCreate) before iOS calls the app delegate, so the delivery can
+  /// land just BEFORE the window opens; this lets the window count it.
+  private var lastEventsDeliveredAt: Date?
+  /// iOS gives a relaunched app about 30 seconds. Past this the window closes
+  /// whether or not JS has answered, so a JS side that never boots (signed
+  /// out, a crash, an older bundle without `finishRelaunch`) cannot get the
+  /// app killed for overrunning.
+  private static let relaunchWindowSeconds: TimeInterval = 25
   /// Set by the app-delegate subscriber, which is the only file that may see
   /// ExpoModulesCore. Run after our own relaunch handler, to release handlers
   /// other subscribers are holding for this session identifier.
@@ -325,6 +347,12 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
     // "HTTP 403" on the failed-items screen and in every bug report.
     let refusal = bodyPrefix(body).map { "HTTP \(status ?? 0): \($0)" } ?? "HTTP \(status ?? 0)"
     let message = error?.localizedDescription ?? (ok ? nil : refusal)
+    // A completion after JS released the window means JS has new work (its
+    // event follows): the release no longer stands, or the end of delivery
+    // would close the window under that work.
+    DispatchQueue.main.async {
+      if self.relaunchWindowOpen { self.relaunchReleasedByJS = false }
+    }
     // Written to disk BEFORE the event: JS may not be running.
     store.withJobs { jobs in
       jobs[id]?.state = ok ? "done" : "failed"; jobs[id]?.httpStatus = status; jobs[id]?.etag = etag; jobs[id]?.error = message
@@ -338,10 +366,90 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
 
   func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
     DispatchQueue.main.async {
-      let completion = self.relaunchCompletion
-      self.relaunchCompletion = nil
-      completion?()
-      self.releaseForeignRelaunchHandlers?()
+      self.relaunchEventsDelivered = true
+      self.lastEventsDeliveredAt = Date()
+      // No window was opened for this delivery (events that arrived while the
+      // app was already running): nothing to wait for.
+      if !self.relaunchWindowOpen { self.finishRelaunch(); return }
+      self.finishRelaunchIfReady()
+    }
+  }
+
+  // MARK: Relaunch window
+
+  /// Called by the app delegate when iOS relaunches the app for this session.
+  ///
+  /// The upload chain lives on these windows: the batch iOS just finished is
+  /// only followed by another if JS gets to stage and enqueue it before the
+  /// app is suspended. Calling the completion handler as soon as the delegate
+  /// events were delivered suspended the app while JS was still restoring its
+  /// session, so the next batch was only queued the next time the person
+  /// opened the app (or iOS granted the rare processing slot). A 30 GB
+  /// library took weeks. The window now stays open until JS says it is done,
+  /// under a background-task assertion, capped at `relaunchWindowSeconds`.
+  func beginRelaunchWindow() {
+    DispatchQueue.main.async {
+      if self.relaunchWindowOpen {
+        // A second relaunch for the same session while one is open: its
+        // handler now waits for its own delivery. The timer is not extended;
+        // the cap stays inside the time iOS granted the first.
+        self.relaunchEventsDelivered = false
+        return
+      }
+      self.relaunchWindowOpen = true
+      self.relaunchWindowOpenedAt = Date()
+      // A delivery that finished moments before the window opened (see
+      // `lastEventsDeliveredAt`) belongs to this relaunch.
+      self.relaunchEventsDelivered = self.lastEventsDeliveredAt.map { Date().timeIntervalSince($0) < 5 } ?? false
+      self.relaunchReleasedByJS = false
+      self.relaunchBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "dosya-backup-relaunch") { [weak self] in
+        self?.finishRelaunch()
+      }
+      let timer = DispatchWorkItem { [weak self] in self?.finishRelaunch() }
+      self.relaunchTimer = timer
+      DispatchQueue.main.asyncAfter(deadline: .now() + BackgroundUploadSession.relaunchWindowSeconds, execute: timer)
+    }
+  }
+
+  /// Main queue only (the module runs it there).
+  func relaunchWindowRemainingMs() -> Double {
+    guard relaunchWindowOpen, let opened = relaunchWindowOpenedAt else { return -1 }
+    let left = BackgroundUploadSession.relaunchWindowSeconds - Date().timeIntervalSince(opened)
+    return max(0, left * 1000)
+  }
+
+  /// JS has settled what finished and queued what it could. A no-op outside a
+  /// relaunch window, so JS may call it after any run.
+  func releaseRelaunchFromJS() {
+    DispatchQueue.main.async {
+      guard self.relaunchWindowOpen else { return }
+      self.relaunchReleasedByJS = true
+      self.finishRelaunchIfReady()
+    }
+  }
+
+  /// Both halves are needed: the delivered events are what JS settles, and
+  /// JS's release is what says the next batch is with iOS.
+  private func finishRelaunchIfReady() {
+    if relaunchEventsDelivered && relaunchReleasedByJS { finishRelaunch() }
+  }
+
+  /// Idempotent: the timer, the expiration handler, JS and the delegate can
+  /// each arrive here, in any order.
+  private func finishRelaunch() {
+    relaunchTimer?.cancel()
+    relaunchTimer = nil
+    relaunchWindowOpen = false
+    relaunchWindowOpenedAt = nil
+    relaunchEventsDelivered = false
+    relaunchReleasedByJS = false
+    let completion = relaunchCompletion
+    relaunchCompletion = nil
+    completion?()
+    releaseForeignRelaunchHandlers?()
+    if relaunchBackgroundTask != .invalid {
+      UIApplication.shared.endBackgroundTask(relaunchBackgroundTask)
+      relaunchBackgroundTask = .invalid
     }
   }
 }

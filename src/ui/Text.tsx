@@ -5,6 +5,33 @@ import { currentLocale } from "@/lib/i18n";
 import { layoutIsRtl } from "@/lib/direction";
 
 const ALIGN_CLASS = /(^|\s)text-(left|center|right|justify|start|end)(\s|$)/;
+const TRACKING_CLASS = /(^|\s)tracking-/;
+const SIZE_CLASS: Record<string, number> = { xl: 20, "2xl": 24, "3xl": 30, "4xl": 36, "5xl": 48, "6xl": 60 };
+
+/** The font size a Text will render at, from its style or its `text-*` class. */
+function fontSizeOf(flatSize: unknown, className?: string): number | undefined {
+  if (typeof flatSize === "number") return flatSize;
+  if (!className) return undefined;
+  const px = /(?:^|\s)text-\[(\d+(?:\.\d+)?)px\](?:\s|$)/.exec(className);
+  if (px) return Number(px[1]);
+  const named = /(?:^|\s)text-(xl|[2-6]xl)(?:\s|$)/.exec(className);
+  return named ? SIZE_CLASS[named[1]] : undefined;
+}
+
+/**
+ * Display tracking for large text. SF Pro tightens itself as it grows (optical
+ * sizing); Space Grotesk does not, so titles set at its default spacing read
+ * loose. Body sizes stay at 0, where tight tracking hurts reading. RN takes
+ * points, not em, so the ratio is turned into points for the size.
+ */
+export function displayTracking(size: number | undefined): number {
+  if (!size || size < 20) return 0;
+  const ratio = size >= 40 ? -0.03 : size >= 30 ? -0.025 : size >= 24 ? -0.02 : -0.01;
+  return Math.round(size * ratio * 100) / 100;
+}
+
+/** Scripts whose glyphs are not set closer at display sizes (CJK, Thai), or that join (Arabic, Persian). */
+const NO_DISPLAY_TRACKING = /^(ar|fa|ja|ko|th|zh)(-|$)/;
 
 type Props = TextProps & { className?: string; ref?: Ref<RNText> };
 
@@ -80,7 +107,9 @@ function familyForClassName(className: string): string | null {
 
 export function Text({ className, style, ...rest }: Props) {
   const bold = useSyncExternalStore(subscribeBoldText, readBoldText, readBoldText);
-  const flat = (StyleSheet.flatten(style) ?? {}) as { fontFamily?: string; fontWeight?: string | number; textAlign?: string };
+  const flat = (StyleSheet.flatten(style) ?? {}) as {
+    fontFamily?: string; fontWeight?: string | number; textAlign?: string; fontSize?: number; letterSpacing?: number;
+  };
   const resolved =
     flat.fontFamily ??
     (className ? familyForClassName(className) : null) ??
@@ -99,10 +128,17 @@ export function Text({ className, style, ...rest }: Props) {
   // explicit "left" into the start side (right) in an RTL layout, so unaligned
   // text gets that, first, where any caller alignment still wins. Android
   // already starts text at the layout's start. Left to right: nothing added.
-  const start =
+  const base =
     Platform.OS === "ios" && flat.textAlign === undefined && !(className && ALIGN_CLASS.test(className)) && layoutIsRtl()
       ? { fontFamily: family, textAlign: "left" as const }
       : { fontFamily: family };
+  // Display tracking goes in this first entry, so a caller's own letterSpacing
+  // (style or tracking-* class) still wins.
+  const tracking =
+    flat.letterSpacing === undefined && !(className && TRACKING_CLASS.test(className)) && !NO_DISPLAY_TRACKING.test(locale)
+      ? displayTracking(fontSizeOf(flat.fontSize, className))
+      : 0;
+  const start = tracking ? { ...base, letterSpacing: tracking } : base;
   return (
     <RNText
       className={className}

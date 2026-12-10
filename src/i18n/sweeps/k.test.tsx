@@ -84,6 +84,7 @@ jest.mock("@/backup/background", () => ({
   settleBackgroundUploads: jest.fn(async () => {}),
   // The signed-in catch-up pass (settle + run); see app/_layout.tsx.
   runOptInBackup: jest.fn(async () => "ran"),
+  runLaunchBackup: jest.fn(async () => {}),
 }));
 jest.mock("@/auth/AppLockGate", () => ({ AppLockGate: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock("@/onboarding/OnboardingGate", () => ({ OnboardingGate: ({ children }: { children: React.ReactNode }) => children }));

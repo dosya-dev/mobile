@@ -7,7 +7,8 @@ jest.mock("expo-secure-store", () => ({
 // The offline steps run for real in purge.offline.test.ts; here they only
 // need to load.
 jest.mock("@/offline/background", () => ({ syncRegistration: jest.fn(async () => {}) }));
-jest.mock("@/backup/orchestrator", () => ({ stopBackup: jest.fn() }));
+jest.mock("@/backup/orchestrator", () => ({
+  whenRunIdle: jest.fn(async () => {}), stopBackup: jest.fn() }));
 jest.mock("@/backup/ledger", () => ({
   clearLedger: jest.fn(async () => {}),
   // The rows behind the jobs iOS still holds: their staged copies have to go

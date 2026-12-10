@@ -9,6 +9,13 @@ struct StageFailure { let localId: String; let kind: String; let reason: String 
 enum AssetStager {
   static let maxBytes: Int64 = 500 * 1024 * 1024
   static let maxFiles = 200
+  /// Videos waiting in the staging directory at once, and their combined size.
+  /// Two so the next video is already staged while one uploads. The byte cap
+  /// is checked before an export, whose size is not known yet, so the slot
+  /// can hold up to this plus one 4 GiB file (about 6 GiB) at worst - never
+  /// two near-4 GiB files.
+  static let maxBigFiles = 2
+  static let maxBigBytes: Int64 = 2 * 1024 * 1024 * 1024
 
   static func stage(_ requests: [(localId: String, kind: String)], into store: BackgroundUploadStore, done: @escaping ([StagedResult], [StageFailure]) -> Void) {
     var staged: [StagedResult] = []; var failed: [StageFailure] = []
@@ -27,6 +34,16 @@ enum AssetStager {
       }
       guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [req.localId], options: nil).firstObject else {
         lock.lock(); failed.append(StageFailure(localId: req.localId, kind: req.kind, reason: "unreadable")); lock.unlock()
+        continue
+      }
+      // The video slot is full: this video waits, the photos behind it do
+      // not. "busy" rather than "budget", because a budget refusal stops the
+      // whole batch. A Live Photo's motion half is a few MB and never waits.
+      lock.lock()
+      let bigSlotFull = usage.bigFiles >= maxBigFiles || usage.bigBytes >= maxBigBytes
+      lock.unlock()
+      if bigSlotFull && req.kind == "original" && asset.mediaType == .video {
+        lock.lock(); failed.append(StageFailure(localId: req.localId, kind: req.kind, reason: "busy")); lock.unlock()
         continue
       }
       let resources = PHAssetResource.assetResources(for: asset)
@@ -91,7 +108,8 @@ enum AssetStager {
           return
         }
         lock.lock()
-        usage.bytes += size; usage.files += 1
+        if BackgroundUploadStore.holdsVideoSlot(size: size, ext: ext) { usage.bigFiles += 1; usage.bigBytes += size } else { usage.bytes += size }
+        usage.files += 1
         staged.append(StagedResult(localId: req.localId, kind: req.kind, path: dest.path, size: size, filename: resource.originalFilename, mime: mime(for: resource, ext: ext)))
         lock.unlock()
       }

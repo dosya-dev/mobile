@@ -23,6 +23,7 @@ jest.mock("@/backup/background", () => ({
   startAutoBackupTriggers: jest.fn(() => () => {}),
   settleBackgroundUploads: jest.fn(async () => {}),
   runOptInBackup: jest.fn(async () => "ran"),
+  runLaunchBackup: jest.fn(async () => {}),
 }));
 
 // Personas background scheduling (src/personas/device/schedule.ts) is tested
@@ -220,22 +221,22 @@ describe("launch: offline cold start", () => {
 
   it("settles finished background uploads and runs a catch-up pass once signed in", async () => {
     // iOS relaunches the app to hand finished uploads over; nothing else in
-    // the process asks for them. runOptInBackup settles them first, then runs
+    // the process asks for them. runLaunchBackup settles them first, then runs
     // the pass a launch or a sign-in never got from the auto triggers (so a
     // re-login with auto-backup on sat at "Protected" until a tap). It waits
     // for the session: both are API calls.
-    const { runOptInBackup } = jest.requireMock("@/backup/background");
+    const { runLaunchBackup } = jest.requireMock("@/backup/background");
     useAuthStore.setState({ status: "signedIn", user: { id: "u1" }, hydrate: jest.fn(), pending2fa: null } as never);
     render(<RootLayout />);
-    await waitFor(() => expect(runOptInBackup).toHaveBeenCalled());
+    await waitFor(() => expect(runLaunchBackup).toHaveBeenCalled());
   });
 
   it("does not settle or run in a signed-out process", async () => {
-    const { runOptInBackup } = jest.requireMock("@/backup/background");
-    (runOptInBackup as jest.Mock).mockClear();
+    const { runLaunchBackup } = jest.requireMock("@/backup/background");
+    (runLaunchBackup as jest.Mock).mockClear();
     renderSignedOut();
     await waitFor(() => expect(jest.requireMock("@/lib/queryPersist").restoreQueryCache).toHaveBeenCalled());
-    expect(runOptInBackup).not.toHaveBeenCalled();
+    expect(runLaunchBackup).not.toHaveBeenCalled();
   });
 });
 

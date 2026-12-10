@@ -37,9 +37,20 @@ public class DosyaBackgroundUploadModule: Module {
     AsyncFunction("drain") { () -> [[String: Any]] in BackgroundUploadSession.shared.drain() }
     AsyncFunction("cancel") { (jobIds: [String]) in BackgroundUploadSession.shared.cancel(jobIds: jobIds) }
 
+    // JS has queued what it could inside a background relaunch; iOS may
+    // suspend the app again. A no-op when no relaunch window is open.
+    AsyncFunction("finishRelaunch") { () in BackgroundUploadSession.shared.releaseRelaunchFromJS() }
+
+    // Milliseconds left in the open relaunch window, or -1 when none is open.
+    // JS sizes its staging deadline from this, so time spent booting and
+    // restoring the session is not counted twice.
+    AsyncFunction("relaunchWindowRemainingMs") { () -> Double in
+      BackgroundUploadSession.shared.relaunchWindowRemainingMs()
+    }.runOnQueue(.main)
+
     AsyncFunction("stagingUsage") { () -> [String: Any] in
       let u = BackgroundUploadStore.shared.usage()
-      return ["bytes": u.bytes, "files": u.files]
+      return ["bytes": u.bytes, "files": u.files, "bigFiles": u.bigFiles, "bigBytes": u.bigBytes]
     }
 
     AsyncFunction("removeStaged") { (paths: [String]) in

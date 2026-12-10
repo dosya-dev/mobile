@@ -61,15 +61,38 @@ final class BackgroundUploadStore {
   func readJobs() -> [String: PersistedJob] { queue.sync { jobs } }
 
   /// Bytes and file count under the staging directory, the job file excluded.
-  func usage() -> (bytes: Int64, files: Int) {
-    var bytes: Int64 = 0; var files = 0
+  /// A staged video above this is held in the video slot rather than the
+  /// bytes budget. Matches the old multipart threshold.
+  static let bigFileThreshold: Int64 = 50 * 1024 * 1024
+  private static let videoExtensions: Set<String> = ["mov", "mp4", "m4v", "3gp", "avi", "mkv", "hevc"]
+
+  /// Only big VIDEOS go in the video slot. A big photo (ProRAW, a panorama)
+  /// stays in the bytes budget: the slot refuses only videos, so a big photo
+  /// counted there would be limited by nothing at all.
+  static func holdsVideoSlot(size: Int64, ext: String) -> Bool {
+    size > bigFileThreshold && videoExtensions.contains(ext.lowercased())
+  }
+
+  /// What the staging directory holds. `bytes` counts small files only: a big
+  /// video now waits in the directory for as long as iOS takes to upload it
+  /// (hours on a slow uplink), and counted against the 500 MB budget it held
+  /// back every photo behind it. Big videos are counted in `bigFiles` /
+  /// `bigBytes` instead and limited separately (see AssetStager).
+  func usage() -> (bytes: Int64, files: Int, bigFiles: Int, bigBytes: Int64) {
+    var bytes: Int64 = 0; var files = 0; var bigFiles = 0; var bigBytes: Int64 = 0
     if let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey]) {
-      for url in items where url.lastPathComponent != "jobs.json" {
+      // `.part` files are skipped: staging is serial and usage is read before
+      // each export, so any `.part` seen here is from an export that was
+      // killed. Counted, a multi-GB one would fill the video slot, and the
+      // video it belongs to (refused "busy") would never be staged again to
+      // replace it. `sweepStaging` removes them after 24 hours.
+      for url in items where url.lastPathComponent != "jobs.json" && url.pathExtension != "part" {
         files += 1
-        bytes += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        if BackgroundUploadStore.holdsVideoSlot(size: size, ext: url.pathExtension) { bigFiles += 1; bigBytes += size } else { bytes += size }
       }
     }
-    return (bytes, files)
+    return (bytes, files, bigFiles, bigBytes)
   }
 
   func remove(paths: [String]) {

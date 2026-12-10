@@ -16,6 +16,11 @@ export const mapLibreMock = {
   },
 };
 
+/** The offscreen snapshotter: resolves a tiny PNG data URI unless a test says otherwise. */
+export const StaticMapImageManager = {
+  createImage: jest.fn(async (_options: Record<string, unknown>): Promise<string> => "data:image/png;base64,iVBORw0KGgo="),
+};
+
 export function Map(props: { children?: ReactNode; testID?: string } & Record<string, unknown>) {
   const { children, ...rest } = props;
   return <View {...rest}>{children}</View>;

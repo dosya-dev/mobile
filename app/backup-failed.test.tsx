@@ -9,7 +9,8 @@ jest.mock("@/backup/ledger", () => ({
   countByStatus: (...a: unknown[]) => mockCountByStatus(...a),
   resetForRetry: (...a: unknown[]) => mockResetForRetry(...a),
 }));
-jest.mock("@/backup/orchestrator", () => ({ runBackup: (...a: unknown[]) => mockRunBackup(...a) }));
+jest.mock("@/backup/orchestrator", () => ({
+  whenRunIdle: jest.fn(async () => {}), runBackup: (...a: unknown[]) => mockRunBackup(...a) }));
 jest.mock("expo-router", () => ({ Stack: { Screen: () => null }, useRouter: () => ({ back: mockBack, push: mockPush }) }));
 
 import { render, screen, fireEvent, waitFor } from "@testing-library/react-native";

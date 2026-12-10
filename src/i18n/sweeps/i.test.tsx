@@ -95,7 +95,8 @@ jest.mock("@/backup/settings", () => ({
   ),
   DEFAULT_BACKUP_SETTINGS: jest.requireActual("@/backup/settings").DEFAULT_BACKUP_SETTINGS,
 }));
-jest.mock("@/backup/orchestrator", () => ({ runBackup: jest.fn(async () => ({})), clearManualStop: jest.fn() }));
+jest.mock("@/backup/orchestrator", () => ({
+  whenRunIdle: jest.fn(async () => {}), runBackup: jest.fn(async () => ({})), clearManualStop: jest.fn() }));
 jest.mock("@/backup/albumDefaults", () => ({ ensureAlbumDefaults: jest.fn(async () => {}) }));
 jest.mock("../../onboarding/librarySize", () => ({
   ...jest.requireActual("../../onboarding/librarySize"),

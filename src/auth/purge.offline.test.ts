@@ -34,7 +34,8 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("expo-image", () => ({ Image: { clearMemoryCache: jest.fn(async () => true), clearDiskCache: jest.fn(async () => true) } }));
 jest.mock("@/files/fileCache", () => ({ clearCachedFileBytes: jest.fn(async () => {}) }));
 jest.mock("@/lib/queryPersist", () => ({ clearPersistedQueryCache: jest.fn(async () => {}) }));
-jest.mock("@/backup/orchestrator", () => ({ stopBackup: jest.fn() }));
+jest.mock("@/backup/orchestrator", () => ({
+  whenRunIdle: jest.fn(async () => {}), stopBackup: jest.fn() }));
 jest.mock("@/backup/ledger", () => ({ clearLedger: jest.fn(async () => {}) }));
 jest.mock("@/backup/transport/backgroundTransport", () => ({ clearBackgroundUploads: jest.fn(async () => {}) }));
 jest.mock("@/backup/history", () => ({ clearHistory: jest.fn(async () => {}) }));

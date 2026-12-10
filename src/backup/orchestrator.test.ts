@@ -46,7 +46,7 @@ jest.mock("../../modules/dosya-background-upload", () => {
     removeStaged: jest.fn(async () => {}),
     addListener: jest.fn(() => ({ remove() {} })),
   };
-  return { __native: n, backgroundUploadNative: () => n, STAGING_MAX_BYTES: 500 * 1024 * 1024, STAGING_MAX_FILES: 200 };
+  return { __native: n, backgroundUploadNative: () => n, STAGING_MAX_BYTES: 500 * 1024 * 1024, STAGING_MAX_FILES: 200, VIDEO_SLOT_MAX_FILES: 2, VIDEO_SLOT_MAX_BYTES: 2 * 1024 * 1024 * 1024 };
 });
 jest.mock("./scanner", () => ({
   scanAssets: jest.fn(async (onBatch: any) => {

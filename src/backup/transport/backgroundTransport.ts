@@ -1,5 +1,5 @@
 import {
-  backgroundUploadNative, STAGING_MAX_BYTES, STAGING_MAX_FILES,
+  backgroundUploadNative, STAGING_MAX_BYTES, STAGING_MAX_FILES, VIDEO_SLOT_MAX_FILES, VIDEO_SLOT_MAX_BYTES,
   type Job, type StageFailure, type StagedFile,
 } from "../../../modules/dosya-background-upload";
 import {
@@ -18,11 +18,24 @@ import { useBackupSettings } from "../settings";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { useUploadBlock } from "@/upload/uploadBlock";
 import { t } from "@/lib/i18n";
+import { usePacing } from "@/upload/pacing";
 import { isFatalUploadError } from "@/upload/controller";
 import { localDigits } from "@/lib/format-locale";
 
-/** Same thresholds as the orchestrator; imported values would create a cycle. */
-const MAX_SINGLE_SHOT = 50 * 1024 * 1024;
+/**
+ * The largest staged file handed to iOS as one background PUT. Anything above
+ * goes back to the caller for the in-process multipart upload.
+ *
+ * This used to be the orchestrator's 50 MB multipart threshold, which sent
+ * every ordinary phone video to the in-process uploader - and that uploader
+ * only runs while the app is open. iOS suspends it seconds after the person
+ * leaves, so a video-heavy library uploaded only during app visits (a 30 GB
+ * library took two weeks, 2026-12). The presigned PUT init-batch hands out
+ * takes any declared size up to R2's single-object ceiling (5 GiB); 4 GiB
+ * keeps clear of it. Larger files are rare enough to stay on multipart.
+ */
+const MAX_BACKGROUND_SINGLE_SHOT = 4 * 1024 * 1024 * 1024;
+/** Same as the orchestrator's; an imported value would create a cycle. */
 const MAX_BACKUP_ATTEMPTS = 5;
 /** Files staged per native call: bounded so a 20-second relaunch window still
  * gets a batch out, and so a deadline is checked between calls. Staging runs
@@ -263,7 +276,9 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     // becomes a visible failure the user can retry from the Failed screen.
     const retired = await retireExhausted(workspaceId, MAX_BACKUP_ATTEMPTS);
     if (retired > 0) out.retired = (out.retired ?? 0) + retired;
-    const rows = await listPlannable(workspaceId, requested, MAX_BACKUP_ATTEMPTS);
+    // Older binaries report no video slot (undefined): never full, as before.
+    const videoSlotFull = (usage.bigFiles ?? 0) >= VIDEO_SLOT_MAX_FILES || (usage.bigBytes ?? 0) >= VIDEO_SLOT_MAX_BYTES;
+    const rows = await listPlannable(workspaceId, requested, MAX_BACKUP_ATTEMPTS, { excludeVideos: videoSlotFull });
     const rowByKey = new Map(rows.map((r) => [r.local_id, r]));
 
     const staged: StagedFile[] = [];
@@ -319,7 +334,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
      */
     const probeInconclusive = new Set<string>();
     const noteInconclusive = (failed: StageFailure[]): void => {
-      for (const f of failed) if (f.reason === "budget" || f.reason === "nospace") probeInconclusive.add(f.localId);
+      for (const f of failed) if (f.reason === "budget" || f.reason === "nospace" || f.reason === "busy") probeInconclusive.add(f.localId);
     };
 
     /**
@@ -404,7 +419,9 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
         // `budget` and `nospace` are the staging directory or the device
         // filling up, not a problem with the asset: it is planned again,
         // unchanged, by the next batch.
-        if (f.reason !== "budget" && f.reason !== "nospace") out.unreadable += 1;
+        // `busy` is the video slot being full (a big video still uploading):
+        // the row waits, uncharged, and the photos behind it carry on.
+        if (f.reason !== "budget" && f.reason !== "nospace" && f.reason !== "busy") out.unreadable += 1;
       }
       for (const f of res.staged) {
         stagedPaths.add(f.path);
@@ -441,7 +458,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
         await setStatus(workspaceId, key, "skipped_large", { lastError: t("backup.label.largerThanYourMaxBytesByteLimit", { maxBytes: localDigits(settings.filters.maxBytes) }), size: f.size });
         out.skippedLarge += 1; toDiscard.push(f.path); continue;
       }
-      if (f.size > MAX_SINGLE_SHOT) {
+      if (f.size > MAX_BACKGROUND_SINGLE_SHOT) {
         // Handed back staged: the caller uploads it from `path` and owns both
         // the ledger row and the staged copy from here on.
         out.large.push({ localId: key, path: f.path, size: f.size, filename: f.filename, mime: f.mime, createdAt: row.created_at });
@@ -579,7 +596,10 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
         queuedPaths.add(f.path);
         out.queued += 1;
       }
-      await native.enqueue(jobs, !settings.wifiOnly);
+      // A run the user started with "use mobile data this time" carries that
+      // into the jobs it queues, or a manual tap on cellular queued videos
+      // that then sat waiting for Wi-Fi.
+      await native.enqueue(jobs, !settings.wifiOnly || usePacing.getState().policyOverride.wifi);
     }
     return out;
   } catch (e) {

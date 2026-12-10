@@ -88,3 +88,35 @@ describe("iOS Bold Text", () => {
     expect(boldStep(fonts.mono)).toBe(fonts.mono);
   });
 });
+
+describe("Text display tracking", () => {
+  const spacing = () => (StyleSheet.flatten(styleOf() as never) as { letterSpacing?: number }).letterSpacing;
+
+  it("tightens large text by size", async () => {
+    await renderInLocale(<Text testID="t" className="text-2xl font-bold">x</Text>, "en");
+    expect(spacing()).toBe(-0.48);
+    await renderInLocale(<Text testID="t" style={{ fontSize: 44 }}>x</Text>, "tr");
+    expect(spacing()).toBe(-1.32);
+    await renderInLocale(<Text testID="t" className="text-[28px]">x</Text>, "de");
+    expect(spacing()).toBe(-0.56);
+  });
+
+  it("leaves body sizes alone", async () => {
+    await renderInLocale(<Text testID="t" className="text-[15px]">x</Text>, "en");
+    expect(spacing()).toBeUndefined();
+    await renderInLocale(<Text testID="t">x</Text>, "en");
+    expect(spacing()).toBeUndefined();
+  });
+
+  it("keeps a caller's own tracking", async () => {
+    await renderInLocale(<Text testID="t" className="text-3xl" style={{ letterSpacing: 1 }}>x</Text>, "en");
+    expect(spacing()).toBe(1);
+    await renderInLocale(<Text testID="t" className="text-3xl tracking-wider">x</Text>, "en");
+    expect(spacing()).toBeUndefined();
+  });
+
+  it.each(["ja", "ko", "zh-Hans", "th", "ar"] as const)("adds none in %s", async (locale) => {
+    await renderInLocale(<Text testID="t" className="text-3xl">x</Text>, locale);
+    expect(spacing() ?? 0).toBe(0);
+  });
+});

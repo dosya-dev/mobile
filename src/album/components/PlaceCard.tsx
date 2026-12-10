@@ -17,7 +17,8 @@ const NO_STOPS: never[] = [];
  * One trip on the Places tab, drawn like an album card: a square 2×2
  * collage of up to four photos (one photo fills the square, two split it,
  * three put the first on the left), the places, then the dates and count.
- * The trip's route sits in the square's bottom-end corner, as on web.
+ * A trip with two or more stops shows its route over a picture of the map
+ * in the square's bottom-end corner, as on web.
  */
 export const PlaceCard = memo(function PlaceCard({ trip, onPress }: { trip: PlaceTrip; onPress: () => void }) {
   const t = useT();

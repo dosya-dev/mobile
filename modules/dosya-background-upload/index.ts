@@ -3,7 +3,7 @@ import { requireOptionalNativeModule } from "expo-modules-core";
 
 export type StageRequest = { localId: string; kind: "original" | "pairedVideo" };
 export type StagedFile = { localId: string; kind: "original" | "pairedVideo"; path: string; size: number; filename: string; mime: string };
-export type StageFailure = { localId: string; kind: "original" | "pairedVideo"; reason: "unreadable" | "empty" | "nospace" | "budget" };
+export type StageFailure = { localId: string; kind: "original" | "pairedVideo"; reason: "unreadable" | "empty" | "nospace" | "budget" | "busy" };
 export type Job = { jobId: string; path: string; url: string; headers: Record<string, string> };
 export type JobState = { jobId: string; state: "queued" | "running" | "done" | "failed"; bytesSent: number; bytesTotal: number; httpStatus?: number; etag?: string; error?: string };
 export type JobResult = { jobId: string; ok: boolean; httpStatus?: number; etag?: string; error?: string };
@@ -13,7 +13,9 @@ export interface BackgroundUploadNative {
   pending(): Promise<JobState[]>;
   drain(): Promise<JobResult[]>;
   cancel(jobIds: string[]): Promise<void>;
-  stagingUsage(): Promise<{ bytes: number; files: number }>;
+  /** `bytes` counts small staged files only on current binaries; big ones
+   * (over 50 MB) are in `bigFiles`/`bigBytes`, which older binaries omit. */
+  stagingUsage(): Promise<{ bytes: number; files: number; bigFiles?: number; bigBytes?: number }>;
   removeStaged(paths: string[]): Promise<void>;
   /**
    * Deletes every staged file the caller did not name, plus any abandoned
@@ -25,6 +27,19 @@ export interface BackgroundUploadNative {
    * every settle. Callers check before calling.
    */
   sweepStaging?(keepPaths: string[]): Promise<void>;
+  /**
+   * Inside a background relaunch, tells iOS this process is done (it has
+   * settled what finished and queued the next batch) and may be suspended.
+   * Until then the native side holds the relaunch open, capped at 25 seconds.
+   * A no-op outside a relaunch window.
+   *
+   * Optional for the same reason as `sweepStaging`: an OTA bundle can run on
+   * an older binary, where the native timer-free behaviour is unchanged.
+   */
+  finishRelaunch?(): Promise<void>;
+  /** Milliseconds left in the open relaunch window, -1 when none is open.
+   * Optional: absent on binaries older than this bundle. */
+  relaunchWindowRemainingMs?(): Promise<number>;
   addListener(event: "onJobFinished", fn: (r: JobResult) => void): { remove(): void };
   addListener(event: "onProgress", fn: (p: { bytesSent: number; bytesTotal: number }) => void): { remove(): void };
 }
@@ -33,6 +48,10 @@ export interface BackgroundUploadNative {
  * A staged copy is deleted the moment its job result is acknowledged. */
 export const STAGING_MAX_BYTES = 500 * 1024 * 1024;
 export const STAGING_MAX_FILES = 200;
+/** The video slot (AssetStager.maxBigFiles / maxBigBytes): while it is full,
+ * the native side refuses videos as "busy", so planning skips them. */
+export const VIDEO_SLOT_MAX_FILES = 2;
+export const VIDEO_SLOT_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 /**
  * The native module, or null where it cannot exist: Android keeps the

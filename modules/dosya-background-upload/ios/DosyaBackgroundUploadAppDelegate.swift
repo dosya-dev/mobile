@@ -29,6 +29,9 @@ public class DosyaBackgroundUploadAppDelegate: ExpoAppDelegateSubscriber {
     // be lost by the assignment below, so hand it back rather than drop it.
     let previous = BackgroundUploadSession.shared.relaunchCompletion
     BackgroundUploadSession.shared.relaunchCompletion = completionHandler
+    // Before touching the session, so the window is open by the time the
+    // first delegate event can arrive.
+    BackgroundUploadSession.shared.beginRelaunchWindow()
     _ = BackgroundUploadSession.shared.session
     previous?()
   }

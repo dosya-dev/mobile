@@ -138,10 +138,14 @@ jest.mock("expo-sqlite", () => ({
       rows = rows.filter((r) => r.workspace_id === p[0]);
 
       if (sql.includes("attempts < ?")) {
-        // listPlannable: (workspace_id, maxAttempts, limit)
-        const [, maxAttempts, limit] = p;
+        // listPlannable: (workspace_id, maxAttempts, ...videoPatterns, limit)
+        const maxAttempts = p[1];
+        const limit = p[p.length - 1];
+        const videoPatterns = (p.slice(2, -1) as string[]).map((x) => x.replace("%", ""));
+        const isVideo = (r: any) => videoPatterns.some((ext) => String(r.filename).toLowerCase().endsWith(ext));
         return rows
           .filter((r) => r.status === "pending" && r.attempts < maxAttempts)
+          .filter((r) => !sql.includes("lower(filename) LIKE") || r.local_id.endsWith("#video") || !isVideo(r))
           // ORDER BY attempts ASC, created_at ASC, local_id ASC.
           .sort((a, b) => a.attempts - b.attempts || a.created_at - b.created_at || (a.local_id < b.local_id ? -1 : 1))
           .slice(0, limit);
@@ -534,6 +538,17 @@ describe("queued jobs", () => {
   // meant it was never planned again - the motion half of that Live Photo was
   // silently lost. The transport routes such a row back to a `pairedVideo`
   // staging request rather than treating its id as a library asset.
+  it("listPlannable skips videos while the video slot is full, but never a Live Photo's motion half", async () => {
+    await seedAssets("w1", [
+      { local_id: "v1", filename: "trip.MOV", created_at: 1 },
+      { local_id: "v2", filename: "clip.mp4", created_at: 2 },
+      { local_id: "p", filename: "p.HEIC", created_at: 3 },
+      { local_id: "p#video", filename: "p.MOV", created_at: 3 },
+    ]);
+    expect((await listPlannable("w1", 10, 5, { excludeVideos: true })).map((r) => r.local_id)).toEqual(["p", "p#video"]);
+    expect((await listPlannable("w1", 10, 5)).map((r) => r.local_id)).toEqual(["v1", "v2", "p", "p#video"]);
+  });
+
   it("listPlannable includes a Live Photo's paired video row", async () => {
     await seedAssets("w1", [
       { local_id: "old", filename: "o.jpg", created_at: 1 },

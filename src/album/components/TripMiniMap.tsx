@@ -1,63 +1,58 @@
-// The small route map in a Places card's corner: the trip's stops as dots
-// joined by a green line in the order the trip reached them, framed to the
-// stops like the web card (apps/web/src/components/album/trip-mini-map.tsx).
-// Web lays the line over a still picture of the basemap; a 2-up grid of
-// native GL maps is too heavy for a phone, so here it is drawn as SVG on the
-// card's muted surface. Decorative: the card's title already names the places.
-import { memo, useMemo } from "react";
-import { View } from "react-native";
+// The small route map in a Places card's corner: a still picture of the
+// basemap (../tripSnapshot.ts) with the trip's stops as white dots joined by a
+// green line in the order the trip reached them, like the web card
+// (apps/web/src/components/album/trip-mini-map.tsx).
+//
+// Only trips with two or more stops get one: a lone dot on a box looks broken.
+// Nothing shows until the picture is ready, and nothing at all when no picture
+// can be made (no basemap, snapshot failed), so the card is never left with an
+// empty box. Cards are virtualized, so asking on mount is asking when the card
+// nears the screen. Decorative: the card's title already names the places.
+import { memo, useEffect, useMemo, useState } from "react";
+import { StyleSheet, View } from "react-native";
+import { Image as ExpoImage } from "expo-image";
 import Svg, { Circle, Polyline } from "react-native-svg";
 import { useColorTheme } from "@/theme/useColorTheme";
+import { MINI_H, MINI_W, type LatLng } from "../miniMapFrame";
+import { peekTripSnapshot, snapshotKey, tripSnapshot, type TripSnapshot } from "../tripSnapshot";
 
-type Stop = { latitude: number; longitude: number };
+const usable = (s: LatLng) => Number.isFinite(s.latitude) && Number.isFinite(s.longitude);
 
-/** The drawing's size; the corner box scales it (same as web's snapshot). */
-export const MINI_W = 320;
-export const MINI_H = 240;
-const PADDING = 36;
-/** No closer than web's snapshot zoom 11: one stop, or a stop's neighbours, still show some ground. */
-const MAX_SCALE = 512 * 2 ** 11;
-const MAX_LAT = 85.0511;
-
-const mercX = (lng: number) => (lng + 180) / 360;
-const mercY = (lat: number) => {
-  const r = (Math.max(-MAX_LAT, Math.min(MAX_LAT, lat)) * Math.PI) / 180;
-  return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2;
-};
-
-/**
- * Each stop's place in the MINI_W × MINI_H drawing, in stop order: Web
- * Mercator, framed to the stops' bounds with web's padding and zoom cap.
- * A route over the antimeridian takes the short way. Exported for the tests.
- */
-export function miniMapPoints(stops: readonly Stop[]): { x: number; y: number }[] {
-  const valid = stops.filter((s) => Number.isFinite(s.latitude) && Number.isFinite(s.longitude));
-  if (valid.length === 0) return [];
-  let prev = valid[0].longitude;
-  const world = valid.map((s) => {
-    let lng = s.longitude;
-    while (lng - prev > 180) lng -= 360;
-    while (lng - prev < -180) lng += 360;
-    prev = lng;
-    return { x: mercX(lng), y: mercY(s.latitude) };
-  });
-  const xs = world.map((p) => p.x);
-  const ys = world.map((p) => p.y);
-  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const scale = Math.min((MINI_W - 2 * PADDING) / (maxX - minX || 1e-12), (MINI_H - 2 * PADDING) / (maxY - minY || 1e-12), MAX_SCALE);
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  return world.map((p) => ({ x: MINI_W / 2 + (p.x - cx) * scale, y: MINI_H / 2 + (p.y - cy) * scale }));
-}
-
-export const TripMiniMap = memo(function TripMiniMap({ stops }: { stops: readonly Stop[] }) {
+export const TripMiniMap = memo(function TripMiniMap({ stops }: { stops: readonly LatLng[] }) {
   const { scheme, tokens } = useColorTheme();
-  const points = useMemo(() => miniMapPoints(stops), [stops]);
-  if (points.length === 0) return null;
-  // Web's greens: the bright one on dark, the deeper one on light.
+  const dark = scheme === "dark";
+  const route = useMemo(() => stops.filter(usable), [stops]);
+  const isRoute = route.length >= 2;
+  const key = isRoute ? snapshotKey(route, dark) : null;
+  const [state, setState] = useState<{ key: string | null; snap: TripSnapshot | null }>(() => ({
+    key,
+    snap: key ? peekTripSnapshot(key) ?? null : null,
+  }));
+
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    const ready = peekTripSnapshot(key);
+    if (ready) {
+      setState({ key, snap: ready });
+      return;
+    }
+    setState({ key, snap: null });
+    // A failed picture leaves the corner empty: the state is already null.
+    tripSnapshot(route, dark).then(
+      (snap) => { if (live) setState({ key, snap }); },
+      () => {},
+    );
+    return () => { live = false; };
+    // `route` follows `key`: the key is the stops and the theme.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  const snap = state.key === key ? state.snap : null;
+  if (!isRoute || !snap) return null;
+  // Web's greens: the bright one on the dark map, the deeper one on the pale light map.
   const green = tokens.brandText;
-  const dot = scheme === "dark" ? tokens.foreground : tokens.background;
-  const line = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+  const line = snap.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
   return (
     <View
       testID="trip-mini-map"
@@ -72,13 +67,12 @@ export const TripMiniMap = memo(function TripMiniMap({ stops }: { stops: readonl
       }}
     >
       <View style={{ flex: 1, overflow: "hidden", borderRadius: 10 }}>
-        <Svg width="100%" height="100%" viewBox={`0 0 ${MINI_W} ${MINI_H}`} preserveAspectRatio="none">
-          {points.length > 1 ? (
-            <Polyline testID="trip-mini-map-line" points={line} fill="none" stroke={green} strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" />
-          ) : null}
-          {points.map((p, i) => (
+        <ExpoImage testID="trip-mini-map-picture" source={{ uri: snap.uri }} style={{ flex: 1 }} contentFit="cover" accessible={false} />
+        <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" viewBox={`0 0 ${MINI_W} ${MINI_H}`} preserveAspectRatio="none">
+          <Polyline testID="trip-mini-map-line" points={line} fill="none" stroke={green} strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" />
+          {snap.points.map((p, i) => (
             // rtl-ok: map, a stop's place on the map; maps never mirror
-            <Circle key={i} testID="trip-mini-map-stop" cx={p.x} cy={p.y} r={10} fill={dot} stroke={green} strokeWidth={6} />
+            <Circle key={i} testID="trip-mini-map-stop" cx={p.x} cy={p.y} r={10} fill="#ffffff" stroke={green} strokeWidth={6} />
           ))}
         </Svg>
       </View>

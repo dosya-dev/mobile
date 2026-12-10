@@ -8,7 +8,7 @@ jest.mock("../../../modules/dosya-background-upload", () => {
     cancel: jest.fn(async () => {}), stagingUsage: jest.fn(async () => ({ bytes: 0, files: 0 })), removeStaged: jest.fn(async () => {}),
     sweepStaging: jest.fn(async () => {}), addListener: jest.fn(() => ({ remove() {} })),
   };
-  return { __native: n, backgroundUploadNative: () => n, STAGING_MAX_BYTES: 500 * 1024 * 1024, STAGING_MAX_FILES: 200 };
+  return { __native: n, backgroundUploadNative: () => n, STAGING_MAX_BYTES: 500 * 1024 * 1024, STAGING_MAX_FILES: 200, VIDEO_SLOT_MAX_FILES: 2, VIDEO_SLOT_MAX_BYTES: 2 * 1024 * 1024 * 1024 };
 });
 jest.mock("../ledger", () => ({
   listPlannable: jest.fn(async () => [] as unknown[]), markQueued: jest.fn(async () => {}), setStatus: jest.fn(async () => {}),
@@ -40,6 +40,7 @@ import {
   backgroundTransportAvailable, sweepStagedOrphans, releaseStagedLarge, __resetTransportState,
 } from "./backgroundTransport";
 import { useUploadBlock } from "@/upload/uploadBlock";
+import { usePacing } from "@/upload/pacing";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { useBackupSettings, DEFAULT_BACKUP_SETTINGS } from "../settings";
 import { checkFingerprints } from "../api";
@@ -179,13 +180,52 @@ describe("queueNextBatch", () => {
     expect(out.queued).toBe(1);
   });
 
-  it("routes a staged file over 50 MB to the caller's large-file path instead of a job", async () => {
+  it("hands an ordinary phone video (60 MB) to iOS as a background job, not to the in-process path", async () => {
+    // The in-process uploader only runs while the app is open; a video sent
+    // there waited for the next app visit.
     ledger.listPlannable.mockResolvedValueOnce([{ workspace_id: "w1", local_id: "v", filename: "v.mov", created_at: 1, attempts: 0 }]);
     native.stage.mockResolvedValueOnce({ staged: [{ localId: "v", kind: "original", path: "/s/v.mov", size: 60 * 1024 * 1024, filename: "v.mov", mime: "video/quicktime" }], failed: [] });
+    api.initBatch.mockResolvedValueOnce({ uploads: [{ client_ref: "v", session_id: "upl_v", url: "https://r2/v", headers: {}, expires_at: 1 }], refused: [] });
+    const out = await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
+    expect(out.large).toEqual([]);
+    expect(out.queued).toBe(1);
+    expect(api.initBatch).toHaveBeenCalledWith("w1", [expect.objectContaining({ client_ref: "v", file_size: 60 * 1024 * 1024 })]);
+  });
+
+  it("plans around videos while the video slot is full, and normally otherwise", async () => {
+    native.stagingUsage.mockResolvedValueOnce({ bytes: 0, files: 2, bigFiles: 2, bigBytes: 300 * 1024 * 1024 });
+    await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
+    expect(ledger.listPlannable).toHaveBeenLastCalledWith("w1", expect.any(Number), 5, { excludeVideos: true });
+    native.stagingUsage.mockResolvedValueOnce({ bytes: 0, files: 1, bigFiles: 1, bigBytes: 2 * 1024 * 1024 * 1024 });
+    await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
+    expect(ledger.listPlannable).toHaveBeenLastCalledWith("w1", expect.any(Number), 5, { excludeVideos: true });
+    // An older binary reports no slot at all.
+    native.stagingUsage.mockResolvedValueOnce({ bytes: 0, files: 0 });
+    await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
+    expect(ledger.listPlannable).toHaveBeenLastCalledWith("w1", expect.any(Number), 5, { excludeVideos: false });
+  });
+
+  it("lets photos past a video that is waiting for the video slot: busy neither halts the batch nor charges a try", async () => {
+    ledger.listPlannable.mockResolvedValueOnce([row("v", "v.mov", 1), row("p", "p.jpg", 2)]);
+    native.stage.mockResolvedValueOnce({
+      staged: [{ localId: "p", kind: "original", path: "/s/p.jpg", size: 10, filename: "p.jpg", mime: "image/jpeg" }],
+      failed: [{ localId: "v", kind: "original", reason: "busy" }],
+    });
+    api.initBatch.mockResolvedValueOnce({ uploads: [{ client_ref: "p", session_id: "upl_p", url: "https://r2/p", headers: {}, expires_at: 1 }], refused: [] });
+    const out = await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
+    expect(out.queued).toBe(1);
+    expect(out.unreadable).toBe(0);
+    expect(ledger.bumpAttempts).not.toHaveBeenCalled();
+    expect(ledger.setStatus).not.toHaveBeenCalledWith("w1", "v", expect.anything(), expect.anything());
+  });
+
+  it("routes a staged file over 4 GiB to the caller's large-file path instead of a job", async () => {
+    ledger.listPlannable.mockResolvedValueOnce([{ workspace_id: "w1", local_id: "v", filename: "v.mov", created_at: 1, attempts: 0 }]);
+    native.stage.mockResolvedValueOnce({ staged: [{ localId: "v", kind: "original", path: "/s/v.mov", size: 5 * 1024 * 1024 * 1024, filename: "v.mov", mime: "video/quicktime" }], failed: [] });
     const out = await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
     // `mime` rides along: the caller uploads with the type the native export
     // reported rather than guessing from the filename.
-    expect(out.large).toEqual([{ localId: "v", path: "/s/v.mov", size: 60 * 1024 * 1024, filename: "v.mov", mime: "video/quicktime", createdAt: 1 }]);
+    expect(out.large).toEqual([{ localId: "v", path: "/s/v.mov", size: 5 * 1024 * 1024 * 1024, filename: "v.mov", mime: "video/quicktime", createdAt: 1 }]);
     expect(api.initBatch).not.toHaveBeenCalled();
   });
 
@@ -379,7 +419,7 @@ describe("queueNextBatch", () => {
     native.stage.mockResolvedValueOnce({
       staged: [
         { localId: "s", kind: "original", path: "/s/s.jpg", size: 10, filename: "s.jpg", mime: "image/jpeg" },
-        { localId: "v", kind: "original", path: "/s/v.mov", size: 60 * 1024 * 1024, filename: "v.mov", mime: "video/quicktime" },
+        { localId: "v", kind: "original", path: "/s/v.mov", size: 5 * 1024 * 1024 * 1024, filename: "v.mov", mime: "video/quicktime" },
       ], failed: [],
     });
     api.initBatch.mockRejectedValueOnce(new DirectUnavailableError());
@@ -437,7 +477,7 @@ describe("queueNextBatch", () => {
     native.stage.mockResolvedValueOnce({
       staged: [
         { localId: "s", kind: "original", path: "/s/s.jpg", size: 10, filename: "s.jpg", mime: "image/jpeg" },
-        { localId: "v", kind: "original", path: "/s/v.mov", size: 60 * 1024 * 1024, filename: "v.mov", mime: "video/quicktime" },
+        { localId: "v", kind: "original", path: "/s/v.mov", size: 5 * 1024 * 1024 * 1024, filename: "v.mov", mime: "video/quicktime" },
       ], failed: [],
     });
     api.initBatch.mockRejectedValueOnce(new Error("Network request failed"));
@@ -451,7 +491,7 @@ describe("queueNextBatch", () => {
     native.stage.mockResolvedValueOnce({
       staged: [
         { localId: "a", kind: "original", path: "/s/a.mov", size: 10, filename: "a.mov", mime: "video/quicktime" },
-        { localId: "big", kind: "original", path: "/s/big.mov", size: 60 * 1024 * 1024, filename: "big.mov", mime: "video/quicktime" },
+        { localId: "big", kind: "original", path: "/s/big.mov", size: 5 * 1024 * 1024 * 1024, filename: "big.mov", mime: "video/quicktime" },
       ], failed: [],
     });
     api.initBatch.mockResolvedValueOnce({ uploads: [{ client_ref: "a", session_id: "u1", url: "https://r2/a", headers: {}, expires_at: 1 }], refused: [] });
@@ -490,7 +530,7 @@ describe("queueNextBatch", () => {
     const w2 = await queueNextBatch("w2", { deadlineMs: Number.POSITIVE_INFINITY });
 
     expect(ledger.listPlannable).toHaveBeenCalledTimes(2);
-    expect(ledger.listPlannable).toHaveBeenLastCalledWith("w2", expect.any(Number), expect.any(Number));
+    expect(ledger.listPlannable).toHaveBeenLastCalledWith("w2", expect.any(Number), expect.any(Number), { excludeVideos: false });
     expect(w2.exhausted).toBe(true); // w2's own empty ledger, not w1's result
     releaseW1();
     await w1;
@@ -962,7 +1002,7 @@ describe("sweepStagedOrphans", () => {
 
   it("keeps a large staged copy the caller still owns, and takes it once released", async () => {
     ledger.listPlannable.mockResolvedValueOnce([row("big", "big.mov", 1)]);
-    native.stage.mockResolvedValueOnce({ staged: [{ localId: "big", kind: "original", path: "/s/big.mov", size: 60 * 1024 * 1024, filename: "big.mov", mime: "video/quicktime" }], failed: [] });
+    native.stage.mockResolvedValueOnce({ staged: [{ localId: "big", kind: "original", path: "/s/big.mov", size: 5 * 1024 * 1024 * 1024, filename: "big.mov", mime: "video/quicktime" }], failed: [] });
     const out = await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
     expect(out.large.map((l) => l.path)).toEqual(["/s/big.mov"]);
 

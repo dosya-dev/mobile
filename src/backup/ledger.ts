@@ -262,16 +262,29 @@ export async function seedAssets(workspaceId: string, assets: { local_id: string
  * the back makes every batch spend its slots on assets that have not been
  * tried yet, and retires the stuck ones at the attempt cap.
  */
-export async function listPlannable(workspaceId: string, limit: number, maxAttempts: number): Promise<LedgerRow[]> {
+export async function listPlannable(
+  workspaceId: string, limit: number, maxAttempts: number,
+  opts: { excludeVideos?: boolean } = {},
+): Promise<LedgerRow[]> {
   await openLedger();
   const d = await db();
+  // With the video slot full the native side refuses every video as "busy",
+  // and a run of videos at the head of the date order would then fill the
+  // whole batch with refusals while the photos behind them waited. A Live
+  // Photo's motion half (`#video`) is a few MB and is never refused.
+  const videoFilter = opts.excludeVideos
+    ? `AND (local_id LIKE '%#video' OR NOT (${VIDEO_EXTENSIONS.map(() => "lower(filename) LIKE ?").join(" OR ")}))`
+    : "";
   return await d.getAllAsync<LedgerRow>(
     `SELECT * FROM backup_assets
-      WHERE workspace_id = ? AND status = 'pending' AND attempts < ?
+      WHERE workspace_id = ? AND status = 'pending' AND attempts < ? ${videoFilter}
       ORDER BY attempts ASC, created_at ASC, local_id ASC LIMIT ?`,
-    workspaceId, maxAttempts, limit,
+    workspaceId, maxAttempts, ...(opts.excludeVideos ? VIDEO_EXTENSIONS.map((e) => `%.${e}`) : []), limit,
   );
 }
+
+/** Same list as BackgroundUploadStore.videoExtensions on the native side. */
+const VIDEO_EXTENSIONS = ["mov", "mp4", "m4v", "3gp", "avi", "mkv", "hevc"];
 
 /**
  * Charges a failed try to a row that must STAY plannable.

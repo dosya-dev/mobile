@@ -43,6 +43,7 @@ jest.mock("@/backup/policy", () => {
   return { ...actual, readPolicyInputs: jest.fn(async () => ({ connected: true, onWifi: false, charging: true, batteryPercent: 90 })) };
 });
 jest.mock("@/backup/orchestrator", () => ({
+  whenRunIdle: jest.fn(async () => {}),
   runBackup: jest.fn(async () => ({})),
   stopBackup: jest.fn(),
   clearManualStop: jest.fn(),

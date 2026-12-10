@@ -6,7 +6,7 @@ import { useBackupSettings, resolveBackupDestinations, setLastRunAt } from "./se
 import { assetPasses } from "./filters";
 import { readPolicyInputs, shouldRunBackup } from "./policy";
 import { isAutoWorkHeld } from "@/perf/heatHold";
-import { runBackup, isManuallyStopped, clearManualStop } from "./orchestrator";
+import { runBackup, isManuallyStopped, clearManualStop, whenRunIdle } from "./orchestrator";
 import { settleFinishedJobs, reconcileQueuedRows, queuedJobCount, sweepStagedOrphans } from "./transport/backgroundTransport";
 import { useBackupRun } from "./runState";
 import { flushPendingBackupService } from "./foregroundService";
@@ -149,6 +149,59 @@ function hasLiveBackupUploads(): boolean {
 }
 
 /**
+ * Lets iOS suspend the app again after a background relaunch. The native side
+ * holds the relaunch open (up to 25 s) so the next batch can be queued inside
+ * it; without this call it waits out the whole cap. Never throws.
+ */
+function releaseRelaunchWindow(): void {
+  const native = backgroundUploadNative();
+  if (!native?.finishRelaunch) return; // Android, Expo Go, or a binary older than this bundle
+  void native.finishRelaunch().catch(() => {});
+}
+
+/**
+ * Backup work in progress that a relaunch window must outlive. Every path
+ * that can run inside one (a job event, the launch pass, the periodic task)
+ * holds it, and the window is released only when the LAST of them ends.
+ * Releasing from whichever finished first let iOS suspend the app while
+ * another path was still staging: a job event whose run returned at once
+ * (a run was already in flight) would close the window on that run.
+ */
+let relaunchHolds = 0;
+
+async function holdingRelaunch<T>(fn: () => Promise<T>): Promise<T> {
+  relaunchHolds += 1;
+  try {
+    return await fn();
+  } finally {
+    relaunchHolds -= 1;
+    // And not while ANY run is in flight, whoever started it (see whenRunIdle).
+    if (relaunchHolds === 0) {
+      void whenRunIdle().then(() => { if (relaunchHolds === 0) releaseRelaunchWindow(); });
+    }
+  }
+}
+
+/** Room left after staging for fingerprinting, the dedup check, init-batch
+ * and the enqueue itself - all of which run past the staging deadline. */
+const POST_STAGING_MARGIN_MS = 8_000;
+
+/**
+ * A staging deadline that fits the relaunch window, if one is open: the
+ * window was counted from when iOS relaunched the app, so JS boot and the
+ * settle have already spent part of it. Outside a window (or on an older
+ * binary that cannot say), `fallbackMs` from now.
+ */
+async function stagingDeadline(fallbackMs: number): Promise<number> {
+  const native = backgroundUploadNative();
+  const remaining = native?.relaunchWindowRemainingMs
+    ? await native.relaunchWindowRemainingMs().catch(() => -1)
+    : -1;
+  if (remaining < 0) return Date.now() + fallbackMs;
+  return Date.now() + Math.max(0, Math.min(fallbackMs, remaining - POST_STAGING_MARGIN_MS));
+}
+
+/**
  * iOS relaunches the app for a few seconds when background uploads finish.
  * Record what finished, queue the next batch inside that window, and take the
  * run-state card down once nothing is queued.
@@ -161,11 +214,13 @@ export function startBackgroundUploadEvents(): () => void {
   const native = backgroundUploadNative();
   if (!native) return () => {}; // Android / Expo Go: no background transport at all
   const sub = native.addListener("onJobFinished", () => {
-    void serializeSettle(async () => {
+    // Held from the moment the event arrives, not when its turn in the settle
+    // chain comes, so a queued link keeps the window open too.
+    void holdingRelaunch(() => serializeSettle(async () => {
       await settleAndReconcile();
       // A short budget: the relaunch window is seconds, and staging that
       // overruns it is killed mid-export.
-      await runBackupIfAllowed(undefined, { deadlineMs: Date.now() + 20_000 });
+      await runBackupIfAllowed(undefined, { deadlineMs: await stagingDeadline(20_000) });
       // The card comes down only when nothing is left ANYWHERE: an in-process
       // run (a manual backup, or a workspace the transport cannot serve) keeps
       // its own items in the upload store, and taking its card down would
@@ -173,7 +228,7 @@ export function startBackgroundUploadEvents(): () => void {
       const remaining = await queuedJobCount();
       useBackupRun.getState().setBackgroundJobs(remaining);
       if (remaining === 0 && !hasLiveBackupUploads()) useBackupRun.getState().idle();
-    }).catch(() => {});
+    })).catch(() => {});
   });
   return () => sub.remove();
 }
@@ -186,23 +241,32 @@ let taskDefined = false;
 export function defineBackupTask(): void {
   if (taskDefined) return;
   taskDefined = true;
-  TaskManager.defineTask(BACKUP_TASK, async () => {
+  TaskManager.defineTask(BACKUP_TASK, () => holdingRelaunch(async () => {
     // Headless: no React tree has booted the language, and the run may post a
     // local notification. Never rejects.
     await ensureI18n();
     try {
+      // The OS budget for this slot, counted from when the slot started.
+      // Staging exports iCloud originals, so a run with no deadline would
+      // still be exporting when the task is killed.
+      const deadlineMs = Date.now() + 120_000;
       // First: the results of the jobs the LAST slot queued. Planning before
       // settling would read a ledger still full of rows whose uploads have
       // already finished, and would stage against a full staging directory.
       await settleBackgroundUploads();
-      // The OS budget for this slot. Staging exports iCloud originals, so a
-      // run with no deadline would still be exporting when the task is killed.
-      await runBackupIfAllowed(undefined, { deadlineMs: Date.now() + 120_000 });
+      // A cold start for this slot also runs the launch pass, which in the
+      // background stages for only 15 s. Only one run can be in flight, so
+      // without this wait the slot's own run could find the launch pass
+      // running, return at once, and leave the rest of the slot unused.
+      // Bounded: a launch pass started in the foreground has no deadline, and
+      // one resumed here could otherwise hold the whole slot.
+      await Promise.race([launchPass, new Promise((r) => setTimeout(r, 20_000))]);
+      await runBackupIfAllowed(undefined, { deadlineMs });
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch {
       return BackgroundTask.BackgroundTaskResult.Failed;
     }
-  });
+  }));
 }
 
 export async function registerBackupTask(): Promise<void> {
@@ -287,6 +351,40 @@ export async function runOptInBackup(): Promise<RunOutcome> {
   // Plan against what is actually left: iOS may have finished jobs meanwhile.
   await settleBackgroundUploads();
   return runBackupIfAllowed();
+}
+
+/**
+ * The pass a signed-in launch runs: `runOptInBackup`, plus what a launch into
+ * the BACKGROUND needs.
+ *
+ * iOS relaunches a closed app when its background uploads finish. On that
+ * cold start the `onJobFinished` events fire before any listener exists, so
+ * this pass is the only thing that queues the next batch - and it has to fit
+ * inside the relaunch window, which the native side holds open only until
+ * `releaseRelaunchWindow` (or its 25 s cap). Hence a staging deadline short
+ * enough to leave room for JS boot and the session restore that came first.
+ */
+export function runLaunchBackup(): Promise<void> {
+  const pass = holdingRelaunch(launchBackupPass);
+  launchPass = pass;
+  return pass;
+}
+
+/** The launch pass while it runs (never rejects). The periodic task waits on
+ * it; see defineBackupTask. */
+let launchPass: Promise<void> = Promise.resolve();
+
+async function launchBackupPass(): Promise<void> {
+  // "background" only: "inactive" is a foreground app behind Face ID, Control
+  // Center or a call, which keeps the open-ended catch-up.
+  const inBackground = AppState.currentState === "background";
+  try {
+    clearManualStop();
+    await settleBackgroundUploads();
+    await runBackupIfAllowed(undefined, inBackground ? { deadlineMs: await stagingDeadline(15_000) } : {});
+  } catch {
+    // The next trigger plans again.
+  }
 }
 
 /**

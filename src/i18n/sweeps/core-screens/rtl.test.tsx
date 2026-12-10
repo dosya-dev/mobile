@@ -278,7 +278,8 @@ jest.mock("@/backup/policy", () => ({
   ...jest.requireActual("@/backup/policy"),
   readPolicyInputs: jest.fn(async () => ({ connected: true, onWifi: false, charging: true, batteryPercent: 90 })),
 }));
-jest.mock("@/backup/orchestrator", () => ({ runBackup: jest.fn(async () => ({})), stopBackup: jest.fn(), clearManualStop: jest.fn(), isManuallyStopped: jest.fn(() => false) }));
+jest.mock("@/backup/orchestrator", () => ({
+  whenRunIdle: jest.fn(async () => {}), runBackup: jest.fn(async () => ({})), stopBackup: jest.fn(), clearManualStop: jest.fn(), isManuallyStopped: jest.fn(() => false) }));
 jest.mock("@/backup/history", () => ({
   getBackupHistory: jest.fn(async () => [
     { id: "run_1", workspace_name: "Personal", uploaded: 3, deduped: 1, skipped_large: 0, failed: 2, at: 1710000500 },

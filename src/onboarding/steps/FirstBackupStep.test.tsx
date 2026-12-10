@@ -16,6 +16,7 @@ jest.mock("@/backup/settings", () => ({
   ),
 }));
 jest.mock("@/backup/orchestrator", () => ({
+  whenRunIdle: jest.fn(async () => {}),
   runBackup: jest.fn(async () => ({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0, unreadable: 0, skippedLarge: 0 })),
   clearManualStop: jest.fn(),
 }));
