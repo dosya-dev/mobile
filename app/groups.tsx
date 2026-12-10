@@ -3,7 +3,7 @@ import { ActivityIndicator, FlatList, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
-import { ErrorText } from "@/ui/ErrorText";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import { Screen } from "@/ui/Screen";
 import { Button } from "@/ui/Button";
 import { PromptDialog } from "@/ui/PromptDialog";
@@ -73,10 +73,19 @@ export default function GroupsScreen() {
         {!activeId || isLoading ? (
           <View testID="groups-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError ? (
-          <View className="flex-1 items-center justify-center">
-            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("groups.error.couldnTLoadYourGroups")}</ErrorText>
-            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
-          </View>
+          <ErrorState testID="groups-error" inset={false} onRetry={() => void refetch()} />
+        ) : (data ?? []).length === 0 ? (
+          // The explainer and the New group button become the empty state
+          // itself, so the screen does not say the same thing twice.
+          <EmptyState
+            testID="groups-empty"
+            inset={false}
+            icon="albums-outline"
+            cards="files"
+            title={t("groups.description.noGroupsYet")}
+            body={t("groups.description.groupsAreYourOwnTheyCollectFoldersAndFilesAcrossThisWorkspaceAndNobody")}
+            primary={{ label: t("groups.action.newGroup"), onPress: () => setCreating(true), testID: "groups-new" }}
+          />
         ) : (
           <>
             <Text className="mb-3 text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>
@@ -88,11 +97,6 @@ export default function GroupsScreen() {
             <FlatList
               data={data ?? []}
               keyExtractor={(g) => g.id}
-              ListEmptyComponent={
-                <View className="items-center py-10">
-                  <Text className="text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t("groups.description.noGroupsYet")}</Text>
-                </View>
-              }
               renderItem={({ item }) => (
                 <View
                   testID={`group-${item.id}`}

@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, View } from "
 import { Stack, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
-import { ErrorText } from "@/ui/ErrorText";
+import { EmptyState, ErrorState, InlineEmptyState } from "@/ui/EmptyState";
 import { Screen } from "@/ui/Screen";
 import { Section } from "@/ui/Section";
 import { SettingsRow } from "@/ui/SettingsRow";
@@ -85,10 +85,7 @@ export default function WorkspaceSettingsScreen() {
         {!activeId || isLoading ? (
           <View testID="ws-settings-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError || !data ? (
-          <View className="flex-1 items-center justify-center">
-            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("workspace-settings.error.couldnTLoadWorkspaceSettings")}</ErrorText>
-            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
-          </View>
+          <ErrorState testID="ws-settings-error" inset={false} onRetry={() => void refetch()} />
         ) : (
           <ScrollView showsVerticalScrollIndicator={false}>
             <InfoSection data={data} />
@@ -338,7 +335,7 @@ function SecuritySection({ data }: { data: WorkspaceDetail }) {
 function RolesSection({ workspaceId, myRoleId }: { workspaceId: string; myRoleId: string }) {
   const t = useT();
   const router = useRouter();
-  const { data } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["roles", workspaceId],
     queryFn: () => getRoles(workspaceId),
   });
@@ -358,8 +355,25 @@ function RolesSection({ workspaceId, myRoleId }: { workspaceId: string; myRoleId
           />
         );
       })}
-      {(data?.roles ?? []).length === 0 ? (
-        <SettingsRow label={t("workspace-settings.label.noRoles")} description={t("workspace-settings.error.rolesCouldnTBeLoadedForThisWorkspace")} />
+      {/* Loading, then a failed read with Try again, then (never in practice:
+          the builtins always exist) no roles. It used to say "couldn't be
+          loaded" while the roles were still on their way. */}
+      {isLoading ? (
+        <View testID="roles-loading" className="items-center py-4"><ActivityIndicator /></View>
+      ) : isError ? (
+        <View className="p-3">
+          <InlineEmptyState
+            testID="roles-error"
+            error
+            icon="people-outline"
+            cards="rows"
+            title={t("common.error.weCouldntLoadThis")}
+            body={t("workspace-settings.error.rolesCouldnTBeLoadedForThisWorkspace")}
+            action={{ label: t("common.action.tryAgain"), onPress: () => void refetch(), testID: "roles-retry" }}
+          />
+        </View>
+      ) : (data?.roles ?? []).length === 0 ? (
+        <SettingsRow testID="roles-empty" label={t("workspace-settings.label.noRoles")} />
       ) : null}
       {/* The list above was a dead end: roles could be read here but edited
           nowhere on the phone. The editor lives in the web app, so say so and
@@ -395,7 +409,7 @@ function TransferSheet({ workspaceId, onClose }: { workspaceId: string; onClose:
   const router = useRouter();
   const qc = useQueryClient();
   const { tokens } = useColorTheme();
-  const { data } = useQuery({ queryKey: ["team", workspaceId], queryFn: () => getTeam(workspaceId) });
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ["team", workspaceId], queryFn: () => getTeam(workspaceId) });
   const sheetPad = useSheetBottomPad();
   const [busy, setBusy] = useState(false);
 
@@ -430,10 +444,21 @@ function TransferSheet({ workspaceId, onClose }: { workspaceId: string; onClose:
           <Text className="px-4 pb-1 pt-3 text-[10px] uppercase text-muted-foreground" style={{ fontFamily: fonts.medium }}>
             {t("workspace-settings.label.transferOwnershipTo")}
           </Text>
-          {others.length === 0 ? (
-            <Text className="px-4 py-6 text-center text-muted-foreground" style={{ fontFamily: fonts.regular }}>
-              {t("workspace-settings.action.inviteSomeoneFirstThereSNoOneToTransferTo")}
-            </Text>
+          {isLoading ? (
+            <View testID="transfer-loading" className="items-center py-8"><ActivityIndicator /></View>
+          ) : isError ? (
+            <ErrorState testID="transfer-error" compact inset={false} onRetry={() => void refetch()} />
+          ) : others.length === 0 ? (
+            <EmptyState
+              testID="transfer-empty"
+              compact
+              inset={false}
+              icon="person-add-outline"
+              cards="rows"
+              title={t("workspace-settings.empty.thereSNoOneToHandItTo")}
+              body={t("workspace-settings.description.inviteSomeoneToThisWorkspaceFirstThenComeBackHere")}
+              primary={{ label: t("common.action.invite"), onPress: () => { onClose(); router.push("/teams"); }, testID: "transfer-invite" }}
+            />
           ) : (
             others.map((m) => (
               <Pressable

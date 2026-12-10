@@ -133,6 +133,11 @@ describe("CalendarView", () => {
     expect(screen.queryByText("Team standup")).toBeNull();
     fireEvent.changeText(screen.getByTestId("calendar-search"), "zzz");
     expect(screen.getByTestId("calendar-empty")).toBeTruthy();
+    expect(screen.getByTestId("calendar-empty-title")).toHaveTextContent("No events match “zzz”");
+    // Clear search is the way back.
+    fireEvent.press(screen.getByTestId("calendar-empty-clear"));
+    expect(screen.getByText("Dentist")).toBeTruthy();
+    expect(screen.queryByTestId("calendar-empty")).toBeNull();
   });
 
   it("switches to a month grid with prev and next, and to the source", () => {

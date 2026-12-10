@@ -18,6 +18,7 @@ import { toUploadDrafts } from "@/share-intent/copy";
 import { discardSharedFiles } from "@/share-intent/incoming";
 import type { SharedFile } from "@/share-intent/types";
 import { useT } from "@/lib/i18n";
+import { FolderPickerEmpty } from "@/files/FolderPickerEmpty";
 
 type Crumb = { id: string | null; name: string };
 
@@ -232,7 +233,7 @@ export default function SaveTo() {
         renderItem={({ item }) => (
           <FolderRow folder={item} onPress={() => setTrail([...trail, { id: item.id, name: item.name }])} />
         )}
-        ListEmptyComponent={<Text className="mt-8 text-center text-muted-foreground">{t("common.label.noSubFolders")}</Text>}
+        ListEmptyComponent={<FolderPickerEmpty query={q} />}
       />
 
       <View className="p-4">

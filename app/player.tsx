@@ -18,6 +18,7 @@ import { fmtDuration, queueStats } from "@/player/queueStats";
 import { useSeekBarA11y } from "@/ui/seekBarA11y";
 import type { PlayerTrack } from "@/player/types";
 import { IconButton } from "@/ui/IconButton";
+import { EmptyState } from "@/ui/EmptyState";
 
 function fmt(s: number): string {
   const m = Math.floor(s / 60);
@@ -107,9 +108,13 @@ export default function PlayerScreen() {
         <View className="px-6 pt-6">
           <BackButton onPress={() => router.back()} color={tokens.foreground} />
         </View>
-        <View className="flex-1 items-center justify-center">
-          <Text className="text-muted-foreground">{t("audio.description.nothingPlaying")}</Text>
-        </View>
+        <EmptyState
+          testID="player-empty"
+          icon="musical-notes"
+          cards="rows"
+          title={t("audio.empty.nothingPlaying")}
+          body={t("audio.description.playASongOrAnyAudioFileAndItShowsUpHere")}
+        />
       </SafeAreaView>
     );
   }

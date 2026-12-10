@@ -8,6 +8,7 @@ import { OrbitButton, ORBIT_SIZE } from "./OrbitButton";
 import { OrbitSheet } from "./OrbitSheet";
 import { useTabBarHolds } from "./tabBarHold";
 import { useTabBarState } from "./tabBarState";
+import { useOrbitSheetRequest } from "./orbitSheetRequest";
 
 /**
  * The bottom of the app: a full-width bar of labelled tabs, split in two by
@@ -99,6 +100,15 @@ export function OrbitBarView({ items }: { items: OrbitBarItem[] }) {
   const { tokens } = useColorTheme();
   const insets = useSafeAreaInsets();
   const [sheetOpen, setSheetOpen] = useState(false);
+  // A screen asked for the sheet (the empty folder's Add files). Only a new
+  // request opens it; the mount-time count is not one.
+  const requests = useOrbitSheetRequest((r) => r.requests);
+  const [seenRequests, setSeenRequests] = useState(requests);
+  useEffect(() => {
+    if (requests === seenRequests) return;
+    setSeenRequests(requests);
+    setSheetOpen(true);
+  }, [requests, seenRequests]);
 
   // The selected tab's indicator. `secondary` was the old one and it all but
   // vanished on `card` (#f4f4f4 on white); a tint of the foreground ink holds

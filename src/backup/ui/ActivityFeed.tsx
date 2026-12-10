@@ -12,6 +12,7 @@ import type { BackupPhase } from "@/backup/runState";
 import type { BackupRunRecord } from "@/backup/history";
 import type { UploadItem } from "@/upload/types";
 import { itemErrorText } from "@/upload/uploadError";
+import { InlineEmptyState } from "@/ui/EmptyState";
 function historySubline(r: BackupRunRecord): string {
   if (r.uploaded === 0 && r.deduped === 0 && r.failed === 0) return t("backup.status.nothingNew");
   // One message: each language joins the parts its own way, and the deduped
@@ -114,11 +115,19 @@ export function ActivityFeed({
           ) : null}
         </View>
       ) : null}
+      {history.length === 0 ? (
+        <View testID="backup-history">
+          <InlineEmptyState
+            testID="backup-history-empty"
+            icon="cloud-upload-outline"
+            cards="photos"
+            title={t("backup.empty.noBackupsYet")}
+            body={t("backup.description.eachBackupShowsUpHereWithWhatItUploaded")}
+          />
+        </View>
+      ) : (
       <View testID="backup-history" className="rounded-2xl border border-border bg-card">
-        {history.length === 0 ? (
-          <Text className="p-4 text-center text-sm text-muted-foreground">{t("backup.description.noBackupsYet")}</Text>
-        ) : (
-          shown.map((r, i) => (
+        {shown.map((r, i) => (
             <View key={r.id} className={`px-4 py-3 ${i === shown.length - 1 ? "" : "border-b border-border"}`}>
               <View className="flex-row items-center gap-2">
                 <Icon
@@ -132,9 +141,9 @@ export function ActivityFeed({
               </View>
               <Text className="mt-0.5 ps-6 text-xs text-muted-foreground">{historySubline(r)}</Text>
             </View>
-          ))
-        )}
+        ))}
       </View>
+      )}
       <ListPager pager={pager} testID="backup-history-pager" what="backups" />
     </View>
   );

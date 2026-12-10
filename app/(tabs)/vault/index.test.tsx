@@ -273,10 +273,43 @@ describe("Vault screen: the Spaces view", () => {
     resetVault({ status: "unlocked", hasIdentity: true });
     render(<VaultScreen />);
 
-    await waitFor(() => expect(screen.getByText("No Spaces yet in this workspace.")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("No Spaces yet")).toBeTruthy());
     expect(screen.getByText("My Spaces")).toBeTruthy();
-    // Nothing is shared, so that section is not there at all.
-    expect(screen.queryByText("Shared with me")).toBeNull();
+    // Nothing is shared: the section stays, as a compact empty card.
+    expect(screen.getByText("Shared with me")).toBeTruthy();
+    expect(screen.getByTestId("vault-shared-empty")).toBeTruthy();
+    expect(screen.getByText("Nothing shared with you yet")).toBeTruthy();
+  });
+
+  it("the empty My Spaces card opens the New Space dialog", async () => {
+    resetVault({ status: "unlocked", hasIdentity: true });
+    render(<VaultScreen />);
+
+    await waitFor(() => expect(screen.getByTestId("vault-spaces-empty")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("vault-spaces-empty-action"));
+    await waitFor(() => expect(screen.getByTestId("prompt-input")).toBeTruthy());
+  });
+
+  it("a failed check for Spaces shows the error card, and Try again checks again", async () => {
+    resetVault({ status: "unlocked", hasIdentity: true });
+    render(<VaultScreen />);
+    await waitFor(() => expect(engine.calls.filter((c) => c === "listMyWorkspaces")).toHaveLength(1));
+    // The store's message for a failed check (set here so the mount's identity check cannot race it away).
+    act(() => useVault.setState({ error: "Couldn't check for Spaces." }));
+
+    await waitFor(() => expect(screen.getByTestId("vault-error")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("vault-error-action"));
+    await waitFor(() => expect(screen.queryByTestId("vault-error")).toBeNull());
+    expect(engine.calls.filter((c) => c === "listMyWorkspaces")).toHaveLength(2);
+  });
+
+  it("any other Vault error shows the card without a Try again", async () => {
+    resetVault({ status: "unlocked", hasIdentity: true });
+    render(<VaultScreen />);
+    await waitFor(() => expect(engine.calls.filter((c) => c === "listMyWorkspaces")).toHaveLength(1));
+    act(() => useVault.setState({ error: "Couldn't create the Space." }));
+    await waitFor(() => expect(screen.getByTestId("vault-error")).toBeTruthy());
+    expect(screen.queryByTestId("vault-error-action")).toBeNull();
   });
 
   it("keeps another workspace's Spaces out of My Spaces", async () => {
@@ -287,12 +320,13 @@ describe("Vault screen: the Spaces view", () => {
     expect(screen.queryByTestId("space-row-ws-2")).toBeNull();
   });
 
-  it("adds a Shared with me section only once something is actually shared", async () => {
+  it("lists shared Spaces under Shared with me, without the empty card", async () => {
     resetVault({ status: "unlocked", hasIdentity: true, spaces: [space({ id: "ws-9", name: "Team photos", shared: true, selfFounded: false })] });
     render(<VaultScreen />);
 
     await waitFor(() => expect(screen.getByText("Shared with me")).toBeTruthy());
     expect(screen.getByTestId("space-row-ws-9")).toBeTruthy();
+    expect(screen.queryByTestId("vault-shared-empty")).toBeNull();
   });
 
   it("creates a Space and opens it at its root", async () => {

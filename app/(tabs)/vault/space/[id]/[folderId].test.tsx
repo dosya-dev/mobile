@@ -190,7 +190,30 @@ describe("Vault folder browser", () => {
     engine = fakeEngine({ listFolder: async () => [] });
     resetVault();
     render(<SpaceFolderScreen />);
-    await waitFor(() => expect(screen.getByText("This Space is empty. Add photos or files with the + button.")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("This Space is empty")).toBeTruthy());
+  });
+
+  it("an empty Space offers Add to this Space, which opens the add sheet", async () => {
+    engine = fakeEngine({ listFolder: async () => [] });
+    resetVault();
+    render(<SpaceFolderScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-folder-empty")).toBeTruthy());
+    expect(screen.getByText("Files you add are encrypted on this phone before they upload.")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("vault-folder-empty-add"));
+    expect(screen.getByText("Upload a file")).toBeTruthy();
+  });
+
+  it("a failed listing shows the error state, not \"empty\", and Try again lists again", async () => {
+    let fail = true;
+    engine = fakeEngine({ listFolder: async () => { if (fail) throw new Error("offline"); return []; } });
+    resetVault();
+    render(<SpaceFolderScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-folder-error")).toBeTruthy());
+    expect(screen.queryByTestId("vault-folder-empty")).toBeNull();
+    expect(screen.getByText("Couldn't load this folder.")).toBeTruthy();
+    fail = false;
+    fireEvent.press(screen.getByTestId("vault-folder-error-retry"));
+    await waitFor(() => expect(screen.getByTestId("vault-folder-empty")).toBeTruthy());
   });
 
   it("walks into a subfolder with the same route", async () => {
@@ -434,7 +457,7 @@ describe("Vault folder browser", () => {
     render(<SpaceFolderScreen />);
 
     expect(screen.getByTestId("vault-unlock-pass")).toBeTruthy();
-    expect(screen.queryByText("This Space is empty. Add photos or files with the + button.")).toBeNull();
+    expect(screen.queryByText("This Space is empty")).toBeNull();
     expect(engine.calls).toEqual([]);
 
     await act(async () => { await useVault.getState().unlock("p"); });

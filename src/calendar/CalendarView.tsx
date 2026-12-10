@@ -22,6 +22,7 @@ import {
   type ParsedCalendar,
 } from "./calendarRead";
 import { IconButton } from "@/ui/IconButton";
+import { EmptyState } from "@/ui/EmptyState";
 
 /**
  * A .ics shown as a calendar instead of BEGIN:VEVENT text, on its own route.
@@ -324,9 +325,17 @@ function CalendarBrowser({ parsed, text, fileName, source, canExport }: Calendar
               keyboardShouldPersistTaps="handled"
               contentContainerClassName="pb-6"
               ListEmptyComponent={
-                <Text testID="calendar-empty" className="mt-10 px-6 text-center text-sm text-muted-foreground">
-                  {t("common.empty.noEventsMatchQuery", { query: query.trim() })}
-                </Text>
+                // The agenda only empties under a search: a calendar file with
+                // no events never reaches this view (readCalendar returns null).
+                <EmptyState
+                  testID="calendar-empty"
+                  compact
+                  icon="calendar-outline"
+                  cards="rows"
+                  title={t("common.empty.noEventsMatchQuery", { query: query.trim() })}
+                  body={t("common.description.checkTheSpellingOrTryOtherWords")}
+                  primary={{ label: t("common.action.clearSearch"), onPress: () => setQuery(""), testID: "calendar-empty-clear" }}
+                />
               }
               renderItem={({ item }) =>
                 item.kind === "month"

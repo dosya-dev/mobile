@@ -7,6 +7,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import type { SearchHit } from "./bridge";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { inputStartAlign } from "@/lib/direction";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 const DEBOUNCE_MS = 300;
 const MIN_CHARS = 2;
@@ -105,14 +106,30 @@ export function SearchSheet(props: {
             {showIdle ? (
               <Text className="px-1 py-3 text-[13px] text-muted-foreground">{t("reader.description.typeAtLeastTwoLetters")}</Text>
             ) : showError ? (
-              <Text testID="search-error" className="px-1 py-3 text-[13px] text-destructive">{props.error}</Text>
+              // The engine's message is a raw script error, not copy; Try
+              // again runs the same search once more.
+              <ErrorState
+                testID="search-error"
+                compact
+                inset={false}
+                title={t("search.error.weCouldntSearchRightNow")}
+                onRetry={() => props.onQuery(trimmed)}
+              />
             ) : props.searching ? (
               <View className="flex-row items-center gap-2 px-1 py-3">
                 <ActivityIndicator testID="search-indicator" size="small" color={tokens.foreground} />
                 <Text className="text-[13px] text-muted-foreground">{t("reader.description.searching")}</Text>
               </View>
             ) : showEmpty ? (
-              <Text className="px-1 py-3 text-[13px] text-muted-foreground">{t("reader.description.noResultsForTrimmed", { trimmed })}</Text>
+              <EmptyState
+                testID="search-empty"
+                compact
+                inset={false}
+                icon="book-outline"
+                cards="rows"
+                title={t("search.empty.noResultsForQuery", { query: trimmed })}
+                body={t("common.description.checkTheSpellingOrTryOtherWords")}
+              />
             ) : (
               <FlatList
                 data={props.hits}

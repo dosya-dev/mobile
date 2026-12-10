@@ -160,6 +160,40 @@ describe("Music screen", () => {
     expect(mockPush).toHaveBeenCalledWith({ pathname: "/music/albums/[key]", params: { key: "k1" } });
   });
 
+  it("a failed Playlists read shows the error state, not the empty copy, and Try again re-reads", async () => {
+    mockParams = { tab: "playlists" };
+    mockLists.mockRejectedValueOnce(new Error("boom")).mockResolvedValue([]);
+    renderScreen();
+    expect(await screen.findByTestId("music-error")).toBeTruthy();
+    expect(screen.queryByText("No playlists yet")).toBeNull();
+    fireEvent.press(screen.getByTestId("music-error-retry"));
+    expect(await screen.findByTestId("music-playlists-empty")).toBeTruthy();
+    expect(mockLists.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("no playlists: the empty state with New playlist as the next step", async () => {
+    mockParams = { tab: "playlists" };
+    renderScreen();
+    expect(await screen.findByText("No playlists yet")).toBeTruthy();
+    expect(screen.getByTestId("music-new-empty")).toBeTruthy();
+  });
+
+  it("Listen now with nothing played says so with a line of help", async () => {
+    renderScreen();
+    expect(await screen.findByTestId("music-recent-empty")).toBeTruthy();
+    expect(screen.getByText("Songs and playlists you play show up here.")).toBeTruthy();
+  });
+
+  it("a failed Songs read shows the error state with Try again", async () => {
+    mockParams = { tab: "songs" };
+    mockLib.mockRejectedValueOnce(new Error("boom")).mockResolvedValue({ view: "songs", items: [song("a")], next_cursor: null, total: 1, truncated: false });
+    renderScreen();
+    expect(await screen.findByTestId("music-songs-error")).toBeTruthy();
+    expect(screen.queryByText("No songs found")).toBeNull();
+    fireEvent.press(screen.getByTestId("music-songs-error-retry"));
+    expect(await screen.findByTestId("music-song-a")).toBeTruthy();
+  });
+
   it("library shows off state on 404", async () => {
     mockState = "off";
     renderScreen();

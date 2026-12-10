@@ -1,5 +1,5 @@
 import { Dimensions, StyleSheet } from "react-native";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoriesStrip } from "./MemoriesStrip";
 import { getMemories } from "../api";
@@ -19,7 +19,6 @@ function renderStrip() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { gcTime: 0 } } });
   return render(<QueryClientProvider client={qc}><MemoriesStrip wsId="w1" /></QueryClientProvider>);
 }
-const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 beforeEach(() => jest.clearAllMocks());
 afterEach(() => jest.restoreAllMocks());
@@ -36,22 +35,43 @@ describe("MemoriesStrip", () => {
     expect(mockPush).toHaveBeenCalledWith({ pathname: "/album/memory/[key]", params: { key: "trip:1749722400-1749895200" } });
   });
 
-  it.each([
-    ["no cards", () => mockGet.mockResolvedValue({ memories_off: false, cards: [] })],
-    ["Memories turned off", () => mockGet.mockResolvedValue({ memories_off: true, cards: CARDS })],
-    ["a failed read (429)", () => mockGet.mockRejectedValue(new Error("429"))],
-  ])("draws nothing with %s", async (_n, arrange) => {
-    arrange();
+  it("says there are no memories today in a compact card, with nothing to press", async () => {
+    mockGet.mockResolvedValue({ memories_off: false, cards: [] });
     renderStrip();
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    await flush();
+    expect(await screen.findByTestId("memories-empty")).toBeTruthy();
+    expect(screen.getByText("No memories today")).toBeTruthy();
+    expect(screen.getByText("Photos from this day in past years land here. Check back tomorrow.")).toBeTruthy();
     expect(screen.queryByTestId("memories-strip")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says Memories are off, and Turn on opens the settings", async () => {
+    mockGet.mockResolvedValue({ memories_off: true, cards: CARDS });
+    renderStrip();
+    expect(await screen.findByTestId("memories-off")).toBeTruthy();
+    expect(screen.queryByTestId("memories-strip")).toBeNull();
+    fireEvent.press(screen.getByRole("button", { name: "Turn on" }));
+    expect(mockPush).toHaveBeenCalledWith("/album/memories-settings");
+  });
+
+  it("says a failed read (429) failed, never 'no memories', and Try again reads again", async () => {
+    mockGet.mockRejectedValue(new Error("429"));
+    renderStrip();
+    expect(await screen.findByTestId("memories-error")).toBeTruthy();
+    expect(screen.getByText("Couldn't load memories")).toBeTruthy();
+    expect(screen.queryByText("No memories today")).toBeNull();
+    expect(screen.getByTestId("empty-state-badge", { includeHiddenElements: true })).toBeTruthy();
+    mockGet.mockResolvedValue({ memories_off: false, cards: CARDS });
+    fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByTestId("memories-strip")).toBeTruthy();
+    expect(mockGet).toHaveBeenCalledTimes(2);
   });
 
   it("draws nothing while loading", () => {
     mockGet.mockReturnValue(new Promise(() => {}));
     renderStrip();
     expect(screen.queryByTestId("memories-strip")).toBeNull();
+    expect(screen.queryByTestId("memories-state")).toBeNull();
   });
 
   it.each([
@@ -64,5 +84,14 @@ describe("MemoriesStrip", () => {
     renderStrip();
     const card = await screen.findByTestId("memory-card-otd:2023-12-09");
     expect(StyleSheet.flatten(card.props.style)).toEqual(expect.objectContaining(size));
+  });
+
+  it("keeps the row to its cards' height and gives each card a plain size", async () => {
+    mockGet.mockResolvedValue({ memories_off: false, cards: CARDS });
+    renderStrip();
+    const card = await screen.findByTestId("memory-card-otd:2023-12-09");
+    // A style function is dropped by NativeWind next to a className.
+    expect(typeof card.props.style).not.toBe("function");
+    expect(StyleSheet.flatten(screen.getByTestId("memories-strip-row").props.style)).toEqual(expect.objectContaining({ flexGrow: 0 }));
   });
 });

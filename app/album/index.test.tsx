@@ -218,6 +218,26 @@ describe("Album screen", () => {
     expect(mockAlbums).toHaveBeenCalledWith("w1");
   });
 
+  it("a failed Albums read shows the error state, not the empty copy, and Try again re-reads", async () => {
+    mockAlbums.mockRejectedValueOnce(new Error("boom")).mockResolvedValue([]);
+    renderScreen();
+    fireEvent.press(screen.getByTestId("album-tab-albums"));
+    expect(await screen.findByTestId("album-list-error")).toBeTruthy();
+    expect(screen.queryByTestId("album-list-empty")).toBeNull();
+    fireEvent.press(screen.getByTestId("album-list-error-retry"));
+    expect(await screen.findByTestId("album-list-empty")).toBeTruthy();
+  });
+
+  it("a failed Places read shows the error state with Try again", async () => {
+    mockTrips.mockRejectedValueOnce(new Error("boom"));
+    renderScreen();
+    fireEvent.press(screen.getByTestId("album-tab-places"));
+    expect(await screen.findByTestId("places-error")).toBeTruthy();
+    expect(screen.queryByText("No places yet")).toBeNull();
+    fireEvent.press(screen.getByTestId("places-error-retry"));
+    expect(await screen.findByTestId("places-empty")).toBeTruthy();
+  });
+
   it("Albums offers New album only to a role that may create folders", async () => {
     mockCan.create_folders = false;
     const view = renderScreen();

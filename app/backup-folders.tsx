@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Platform, ScrollView, View } from "react-native";
+import { Linking, Platform, ScrollView, View } from "react-native";
 import { Stack } from "expo-router";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
@@ -10,6 +10,7 @@ import { listBackupAlbums, type BackupAlbum } from "@/backup/scanner";
 import { ensureAlbumDefaults } from "@/backup/albumDefaults";
 import { useBackupSettings } from "@/backup/settings";
 import { useT } from "@/lib/i18n";
+import { EmptyState } from "@/ui/EmptyState";
 
 /**
  * Per-folder switches for what the backup covers.
@@ -35,8 +36,9 @@ export default function BackupFolders() {
     void (async () => {
       // Camera bucket ids need permission plus an album query, so a fresh
       // install resolves its defaults here rather than at hydrate time.
-      await ensureAlbumDefaults();
-      const list = await listBackupAlbums();
+      // A refused or failed library read lists no folders, the case the empty
+      // state below explains; it used to leave "Reading your library" forever.
+      const list = await ensureAlbumDefaults().then(() => listBackupAlbums()).catch(() => [] as BackupAlbum[]);
       if (!alive) return;
       setAlbums(list);
       // Seeing this screen is what the one-time card on the Backup tab was
@@ -74,7 +76,7 @@ export default function BackupFolders() {
     <>
       <Stack.Screen options={{ headerShown: true, title: t("backup.heading.deviceFolders") }} />
       <Screen underNativeHeader title={t("backup.heading.deviceFolders")}>
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24, flexGrow: 1 }}>
           <Text className="mb-4 text-sm text-muted-foreground">
             {Platform.OS === "android"
               ? t("backup.description.otherAppsSavePhotosAndVideosToThisDeviceTooChatMediaScreenshotsAnd")
@@ -93,9 +95,15 @@ export default function BackupFolders() {
           {albums == null ? (
             <Text testID="albums-loading" className="text-sm text-muted-foreground">{t("backup.description.readingYourLibrary")}</Text>
           ) : albums.length === 0 ? (
-            <Text testID="no-albums" className="text-sm text-muted-foreground">
-              {t("backup.description.noFoldersFoundAllowPhotoAccessToChooseWhatGetsBackedUp")}
-            </Text>
+            <EmptyState
+              testID="no-albums"
+              inset={false}
+              icon="folder-open-outline"
+              cards="photos"
+              title={t("backup.empty.noFoldersFound")}
+              body={t("backup.description.allowPhotoAccessToChooseWhatGetsBackedUp")}
+              primary={{ label: t("onboarding.action.openSettings"), onPress: () => void Linking.openSettings(), testID: "no-albums-settings" }}
+            />
           ) : (
             <>
               <View className="rounded-lg border border-border bg-card">

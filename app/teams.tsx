@@ -23,6 +23,7 @@ import { ActionSheet } from "@/ui/ActionSheet";
 import { Icon } from "@/ui/Icon";
 import { Pressable } from "react-native";
 import { IconButton } from "@/ui/IconButton";
+import { ErrorState, InlineEmptyState } from "@/ui/EmptyState";
 
 function errMessage(t: T, e: unknown): string {
   return e instanceof Error ? e.message : t("common.error.somethingWentWrongTryAgain");
@@ -141,13 +142,14 @@ export default function TeamsScreen() {
         {!activeId || isLoading ? (
           <View testID="team-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError ? (
-          <View className="flex-1 items-center justify-center">
-            {/* Listing members needs view_team_members; a limited role legitimately can't. */}
-            <Text className="mb-3 text-center text-destructive" style={{ fontFamily: fonts.regular }}>
-              {t("team.error.couldnTLoadMembersYourRoleMayNotAllowViewingThem")}
-            </Text>
-            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
-          </View>
+          // Listing members needs view_team_members; a limited role legitimately can't.
+          <ErrorState
+            testID="team-error"
+            inset={false}
+            title={t("team.error.weCouldntLoadTheMembers")}
+            body={t("team.description.yourRoleMayNotAllowSeeingThemOrTheConnectionDropped")}
+            onRetry={() => void refetch()}
+          />
         ) : (
           <>
             {/* Inviting needs invite_members; without it the card's only outcome was a 403 toast. */}
@@ -198,15 +200,13 @@ export default function TeamsScreen() {
             <Text className="mb-2 text-xs uppercase text-muted-foreground" style={{ fontFamily: fonts.medium }}>
               {t("common.label.members")}
             </Text>
+            {(data?.members ?? []).length === 0 ? (
+              <InlineEmptyState testID="team-empty" icon="people-outline" cards="rows" title={t("team.label.noMembers")} />
+            ) : (
             <View className="overflow-hidden rounded-lg border border-border bg-card">
               <FlatList
                 data={data?.members ?? []}
                 keyExtractor={(m) => m.membership_id}
-                ListEmptyComponent={
-                  <View className="items-center py-6">
-                    <Text className="text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t("team.label.noMembers")}</Text>
-                  </View>
-                }
                 renderItem={({ item, index }) => (
                   <View
                     testID={`member-${item.membership_id}`}
@@ -268,6 +268,7 @@ export default function TeamsScreen() {
                 )}
               />
             </View>
+            )}
           </>
         )}
 

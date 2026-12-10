@@ -60,6 +60,16 @@ describe("NotificationsScreen", () => {
     mockList.mockResolvedValue({ items: [], nextBefore: null });
     renderScreen();
     await waitFor(() => expect(screen.getByTestId("inbox-empty")).toBeTruthy());
+    expect(screen.getByText("You're all caught up")).toBeTruthy();
+  });
+
+  it("says a failed read failed - never 'all caught up' - and Try again reads again", async () => {
+    mockList.mockRejectedValueOnce(new Error("offline"));
+    renderScreen();
+    expect(await screen.findByText("We couldn't load your notifications")).toBeTruthy();
+    expect(screen.queryByTestId("inbox-empty")).toBeNull();
+    fireEvent.press(screen.getByTestId("inbox-error-retry"));
+    await waitFor(() => expect(screen.getByTestId("notification-a")).toBeTruthy());
   });
 
   it("marks a row read on tap and clears its unread marker", async () => {

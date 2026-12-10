@@ -337,7 +337,8 @@ it("shows a search error inline in the sheet without tearing down the reader, an
   act(() => {
     (mockWebviewProps.onMessage as (e: unknown) => void)(pageMessage({ type: "searchError", gen: 1, message: "Search failed." }));
   });
-  getByText("Search failed.");
+  // The sheet shows its own error state (the engine's message is not copy).
+  getByTestId("search-error");
   // The reader must stay on the reading surface - a search failure is never
   // allowed to swap the whole screen to the terminal error fallback.
   expect(queryByText("This book didn’t open")).toBeNull();
@@ -347,7 +348,7 @@ it("shows a search error inline in the sheet without tearing down the reader, an
   mockInjected.length = 0;
   fireEvent.changeText(getByTestId("search-input"), "whale song");
   act(() => { jest.advanceTimersByTime(300); });
-  expect(queryByText("Search failed.")).toBeNull();
+  expect(queryByTestId("search-error")).toBeNull();
   jest.useRealTimers();
 });
 

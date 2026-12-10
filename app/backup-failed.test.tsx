@@ -118,6 +118,8 @@ describe("BackupFailed", () => {
   it("says so when nothing has failed", async () => {
     render(<BackupFailed />);
     expect(await screen.findByTestId("no-failures")).toBeTruthy();
+    expect(screen.getByTestId("no-failures-title")).toHaveTextContent("Nothing has failed");
+    expect(screen.getByTestId("no-failures-body")).toHaveTextContent("Every item in this workspace either finished or is still queued.");
   });
 
   it("shows nothing to retry without an active workspace", async () => {

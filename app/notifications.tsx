@@ -8,6 +8,7 @@ import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { toast } from "@/ui/toast";
 import { rtlLine, useT } from "@/lib/i18n";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import {
   listNotifications, markNotificationRead, markAllNotificationsRead, dismissNotification,
 } from "@/notifications/api";
@@ -286,13 +287,21 @@ export default function NotificationsScreen() {
             </Pressable>
           );
         }}
+        contentContainerStyle={{ flexGrow: 1 }}
         ListEmptyComponent={
-          q.isLoading ? (
+          q.isError ? (
+            // A failed read is not "all caught up".
+            <ErrorState testID="inbox-error" title={t("notifications.error.weCouldntLoadYourNotifications")} onRetry={() => void q.refetch()} />
+          ) : !q.data ? (
             <View className="mt-10 items-center"><ActivityIndicator color={tokens.primary} /></View>
           ) : (
-            <Text className="mt-10 text-center text-muted-foreground" testID="inbox-empty">
-              {t("notifications.description.youReAllCaughtUp")}
-            </Text>
+            <EmptyState
+              testID="inbox-empty"
+              icon="notifications-outline"
+              cards="rows"
+              title={t("notifications.empty.youReAllCaughtUp")}
+              body={t("notifications.description.newNotificationsFromYourWorkspacesShowUpHere")}
+            />
           )
         }
         ListFooterComponent={

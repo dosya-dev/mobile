@@ -103,7 +103,28 @@ describe("viewing", () => {
   it("shows a retry affordance when the fetch fails", async () => {
     global.fetch = jest.fn(async () => ({ ok: false, status: 500, text: async () => "" })) as never;
     render(<ContactsRoute />);
-    await waitFor(() => expect(screen.getByTestId("retry-contacts")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("contacts-error-retry")).toBeTruthy());
+    // Try again loads again, and the cards arrive.
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => VCF })) as never;
+    fireEvent.press(screen.getByTestId("contacts-error-retry"));
+    await ready();
+  });
+
+  it("a file with no contacts says so and offers Add contact", async () => {
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => "" })) as never;
+    render(<ContactsRoute />);
+    await waitFor(() => expect(screen.getByTestId("contacts-empty")).toBeTruthy());
+    expect(screen.getByTestId("contacts-empty-title")).toHaveTextContent("No contacts in this file");
+    fireEvent.press(screen.getByTestId("contacts-empty-add"));
+    await ready();
+  });
+
+  it("a locked file with no contacts offers no Add", async () => {
+    mockFile = { ...mockFile, lock_mode: "view_only" };
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => "" })) as never;
+    render(<ContactsRoute />);
+    await waitFor(() => expect(screen.getByTestId("contacts-empty")).toBeTruthy());
+    expect(screen.queryByTestId("contacts-empty-add")).toBeNull();
   });
 
   it("bounces a password-locked file back to the detail screen", async () => {
@@ -142,6 +163,10 @@ describe("searching", () => {
     await ready();
     fireEvent.changeText(screen.getByTestId("contact-search"), "babbage");
     await waitFor(() => expect(screen.getByTestId("contacts-empty")).toBeTruthy());
+    expect(screen.getByTestId("contacts-empty-title")).toHaveTextContent("No results for “babbage”");
+    // Clear search is the way back from a missed search.
+    fireEvent.press(screen.getByTestId("contacts-empty-clear"));
+    await waitFor(() => expect(screen.getByText("Ada Lovelace")).toBeTruthy());
   });
 
   it("clears the query", async () => {

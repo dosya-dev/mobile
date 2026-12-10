@@ -28,6 +28,7 @@ import { targetLabel, useUploadTarget } from "./uploadTargetStore";
 import { itemErrorText } from "@/upload/uploadError";
 import { localDigits } from "@/lib/format-locale";
 import { IconButton } from "@/ui/IconButton";
+import { EmptyState } from "@/ui/EmptyState";
 /**
  * Everything the orbit button stands for, spelled out.
  *
@@ -211,12 +212,14 @@ export function OrbitSheet(props: { visible: boolean; onClose: () => void }) {
             {/* A viewer with nothing moving and nothing playing would otherwise
                 open an empty card and be told nothing at all. */}
             {!busy && !track && !showSources ? (
-              <View testID="orbit-sheet-empty" className="px-4 pb-6 pt-2">
-                <Text className="text-[15px] text-foreground">{t("navigation.label.nothingToAddHere")}</Text>
-                <Text className="mt-1 text-xs text-muted-foreground">
-                  {t("navigation.description.youHaveReadOnlyAccessToThisWorkspace")}
-                </Text>
-              </View>
+              <EmptyState
+                testID="orbit-sheet-empty"
+                compact
+                icon="eye-outline"
+                cards="files"
+                title={t("navigation.label.nothingToAddHere")}
+                body={t("navigation.description.youHaveReadOnlyAccessToThisWorkspace")}
+              />
             ) : null}
           </ScrollView>
         </View>

@@ -229,6 +229,8 @@ const NOT_NAMED_BY_LITERAL_GROUPS = {
       "native-files.label.nameWasNotSavedToDosyaDev",
       "native-files.label.openTheDosyaDevAppToSignIn",
       "native-files.label.theUploadFailedSaveItAgainFromTheApp",
+      // The Files extension's "No results" (gen-extension-strings.mjs); the app search says "No results for …".
+      "search.empty.noResults",
     ],
   },
   purpose: {
@@ -275,7 +277,7 @@ maybe("mobile i18n coverage gate", () => {
       .map((e) => e.key)
       .filter((k) => !scan.literals.has(k) && !(k in NOT_NAMED_BY_LITERAL));
     expect(unused).toEqual([]);
-    expect(Object.keys(NOT_NAMED_BY_LITERAL)).toHaveLength(54);
+    expect(Object.keys(NOT_NAMED_BY_LITERAL)).toHaveLength(55);
     for (const [k, reason] of Object.entries(NOT_NAMED_BY_LITERAL)) {
       expect(catalogKeys.has(k)).toBe(true); // a stale allow-list entry is a bug
       expect(reason.length).toBeGreaterThan(10);

@@ -16,6 +16,7 @@ import { unpin } from "@/offline/pins";
 import { offlineListing } from "@/offline/read";
 import { loadPinSummaries, pinStatusLine, summaryFor, type PinSummary } from "@/offline/ui/pinStatus";
 import type { PinRow } from "@/offline/types";
+import { EmptyState } from "@/ui/EmptyState";
 
 /**
  * Everything kept on this phone, and the one place that always opens it.
@@ -157,15 +158,14 @@ function OfflinePins() {
           );
         }}
         ListEmptyComponent={
-          <View testID="offline-empty" className="flex-1 items-center justify-center px-8 py-16">
-            <Icon name="arrow-down-circle" size={32} color={tokens.mutedForeground} />
-            <Text className="mt-3 text-center text-base text-foreground" style={{ fontFamily: fonts.medium }}>
-              {t("offline.empty.nothingIsAvailableOfflineYet")}
-            </Text>
-            <Text className="mt-1 text-center text-xs text-muted-foreground">
-              {t("offline.description.openTheMenuOnAFileOrFolderAndChooseMakeAvailableOffline")}
-            </Text>
-          </View>
+          <EmptyState
+            testID="offline-empty"
+            icon="arrow-down-circle"
+            cards="files"
+            title={t("offline.empty.nothingIsAvailableOfflineYet")}
+            body={t("offline.description.openTheMenuOnAFileOrFolderAndChooseMakeAvailableOffline")}
+            primary={{ label: t("upload.action.goToMyFiles"), onPress: () => router.navigate("/(tabs)/(files)") }}
+          />
         }
       />
     </SafeAreaView>
@@ -220,10 +220,27 @@ function OfflineFolder({ folderId, workspaceId, name }: { folderId: string; work
               </Pressable>
             )
             : <FileRow file={item.item} onPress={() => openFile(router, item.item.id)} />}
+          contentContainerStyle={{ flexGrow: 1 }}
           ListEmptyComponent={
-            <Text testID="offline-folder-empty" className="mt-8 px-8 text-center text-muted-foreground">
-              {page === null ? t("offline.description.thisFolderIsNoLongerOnThisPhone") :t("files.description.thisFolderIsEmpty")}
-            </Text>
+            page === null ? (
+              // Read from the phone only, so this is not a connection problem:
+              // the folder's offline copy is gone.
+              <EmptyState
+                testID="offline-folder-empty"
+                icon="cloud-offline-outline"
+                cards="files"
+                title={t("offline.empty.thisFolderIsNoLongerOnThisPhone")}
+                body={t("offline.description.toKeepACopyHereAgainChooseMakeAvailableOfflineInItsMenu")}
+              />
+            ) : (
+              <EmptyState
+                testID="offline-folder-empty"
+                icon="folder-open-outline"
+                cards="files"
+                title={t("files.description.thisFolderIsEmpty")}
+                body={t("offline.description.itWasEmptyTheLastTimeWeCheckedForChanges")}
+              />
+            )
           }
         />
       )}

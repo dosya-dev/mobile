@@ -4,10 +4,11 @@ import { useOfflineStore } from "@/offline/offlineStore";
 import type { PinRow } from "@/offline/types";
 
 const mockPush = jest.fn();
+const mockNavigate = jest.fn();
 const mockParams = { value: {} as Record<string, string> };
 jest.mock("expo-router", () => ({
   Stack: { Screen: () => null },
-  useRouter: () => ({ push: mockPush }),
+  useRouter: () => ({ push: mockPush, navigate: mockNavigate }),
   useLocalSearchParams: () => mockParams.value,
 }));
 jest.mock("@/lib/keychain", () => ({ getItem: jest.fn(async () => null), setItem: jest.fn(async () => {}), deleteItem: jest.fn(async () => {}) }));
@@ -43,6 +44,9 @@ describe("Offline screen", () => {
     render(<OfflineScreen />);
     expect(screen.getByText("Nothing is available offline yet")).toBeTruthy();
     expect(screen.getByText("Open the menu on a file or folder and choose Make available offline.")).toBeTruthy();
+    // The next step: go and find something to keep.
+    fireEvent.press(screen.getByTestId("offline-empty-primary"));
+    expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(files)");
   });
 
   it("each pin shows its name, saved size and status line", async () => {
@@ -125,6 +129,15 @@ describe("Offline screen", () => {
   it("a folder no longer kept on the phone says so", async () => {
     mockParams.value = { folderId: "d1", workspaceId: "w1", name: "Holiday" };
     render(<OfflineScreen />);
-    expect(await screen.findByText("This folder is no longer on this phone.")).toBeTruthy();
+    expect(await screen.findByText("This folder is no longer on this phone")).toBeTruthy();
+    expect(screen.getByTestId("offline-folder-empty-body")).toHaveTextContent(/Make available offline/);
+  });
+
+  it("an empty folder kept on the phone says it is empty, not gone", async () => {
+    mockParams.value = { folderId: "d1", workspaceId: "w1", name: "Holiday" };
+    offlineListing.mockResolvedValueOnce({ folders: [], files: [], breadcrumbs: [], pagination: { page: 1, per_page: 1, total_files: 0, total_pages: 1 } });
+    render(<OfflineScreen />);
+    expect(await screen.findByText("This folder is empty")).toBeTruthy();
+    expect(screen.queryByText("This folder is no longer on this phone")).toBeNull();
   });
 });

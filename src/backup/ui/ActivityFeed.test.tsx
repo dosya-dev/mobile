@@ -133,6 +133,6 @@ describe("ActivityFeed", () => {
 
   it("shows the empty state when there is nothing at all", () => {
     render(<ActivityFeed phase="idle" items={[]} history={[]} />);
-    expect(screen.getByText("No backups yet.")).toBeTruthy();
+    expect(screen.getByText("No backups yet")).toBeTruthy();
   });
 });

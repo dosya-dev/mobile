@@ -15,13 +15,15 @@ import { SongRow } from "./SongRow";
  * plays every song loaded so far from the tapped one.
  */
 export function SongList({
-  wsId, params, sourceName, header, emptyTitle,
+  wsId, params, sourceName, header, emptyTitle, emptyBody,
 }: {
   wsId: string;
   params: Omit<LibraryParams, "view" | "cursor" | "limit">;
   sourceName: string;
   header?: ReactElement | null;
   emptyTitle: string;
+  /** The line under the empty heading. */
+  emptyBody?: string;
 }) {
   const t = useT();
   const { tokens } = useColorTheme();
@@ -39,7 +41,15 @@ export function SongList({
     return <View className="flex-1 items-center justify-center"><ActivityIndicator accessibilityLabel={t("common.status.loading")} /></View>;
   }
   if (lib.isError) {
-    return <MusicEmpty icon="alert-circle-outline" title={t("common.error.somethingWentWrong")} />;
+    return (
+      <MusicEmpty
+        testID="music-songs-error"
+        icon="alert-circle-outline"
+        title={t("music.error.weCouldntLoadYourSongs")}
+        description={t("music.description.yourSongsAreStillHere")}
+        onRetry={() => void lib.refetch()}
+      />
+    );
   }
   return (
     <FlatList
@@ -48,7 +58,7 @@ export function SongList({
       keyExtractor={(s) => s.file_id}
       renderItem={({ item }) => <SongRow song={item} onPress={() => play(item.file_id)} />}
       ListHeaderComponent={header}
-      ListEmptyComponent={<MusicEmpty title={emptyTitle} />}
+      ListEmptyComponent={<MusicEmpty testID="music-songs-empty" compact={!!header} title={emptyTitle} description={emptyBody} />}
       ListFooterComponent={lib.isFetchingNextPage ? <ActivityIndicator className="py-4" /> : null}
       onEndReached={() => { if (lib.hasNextPage && !lib.isFetchingNextPage) void lib.fetchNextPage(); }}
       onEndReachedThreshold={0.6}

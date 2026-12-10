@@ -8,8 +8,8 @@ import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Image as ExpoImage } from "expo-image";
 import { Stack } from "expo-router";
-import { Button } from "@/ui/Button";
-import { Icon } from "@/ui/Icon";
+import { Icon, type IconName } from "@/ui/Icon";
+import { ErrorState, InlineEmptyState } from "@/ui/EmptyState";
 import { SettingsRow } from "@/ui/SettingsRow";
 import { Text } from "@/ui/Text";
 import { toast } from "@/ui/toast";
@@ -23,12 +23,13 @@ import { coverSource } from "@/album/components/AlbumCard";
 import { AlbumEmpty } from "@/album/components/TimelineGrid";
 import { memoryKeyLabel } from "@/album/memories/memoryTitle";
 
-function Section({ title, empty, children }: { title: string; empty: boolean; children: ReactNode }) {
+/** A list of hidden things; with nothing in it, a quiet inline card says so. */
+function Section({ title, empty, icon, testID, children }: { title: string; empty: boolean; icon: IconName; testID: string; children: ReactNode }) {
   const t = useT();
   return (
     <View className="gap-1 px-4 pt-6">
       <Text accessibilityRole="header" className="pb-1 text-[13px] text-muted-foreground" style={{ fontFamily: fonts.medium }}>{title}</Text>
-      {empty ? <Text className="text-sm text-muted-foreground">{t("album.memories.noneHidden")}</Text> : children}
+      {empty ? <InlineEmptyState testID={`${testID}-empty`} icon={icon} title={t("album.memories.noneHidden")} /> : children}
     </View>
   );
 }
@@ -90,9 +91,14 @@ export default function MemoriesSettingsScreen() {
     body = isForbidden(prefs.error) ? (
       <Text testID="memories-no-access" className="px-4 pt-6 text-sm leading-5 text-muted-foreground">{t("album.memories.settingsNoAccess")}</Text>
     ) : (
-      <AlbumEmpty testID="memories-settings-error" icon="alert-circle-outline" title={t("album.memories.settingsError")}>
-        <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void prefs.refetch()} />
-      </AlbumEmpty>
+      <ErrorState
+        testID="memories-settings-error"
+        icon="sparkles"
+        cards="photos"
+        title={t("album.memories.settingsErrorTitle")}
+        body={t("album.memories.errorBody")}
+        onRetry={() => void prefs.refetch()}
+      />
     );
   } else {
     const p = prefs.data;
@@ -108,7 +114,7 @@ export default function MemoriesSettingsScreen() {
           />
         </View>
 
-        <Section title={t("album.memories.hiddenMemories")} empty={p.dismissed.length === 0}>
+        <Section title={t("album.memories.hiddenMemories")} empty={p.dismissed.length === 0} icon="sparkles" testID="hidden-memories">
           <View testID="hidden-memories">
             {p.dismissed.map((d) => (
               <HiddenRow key={d.key} testID={`show-again-${d.key}`} label={memoryKeyLabel(d.key)} busy={busy} onShow={() => run(writes.undismiss.mutateAsync(d.key))} />
@@ -116,7 +122,7 @@ export default function MemoriesSettingsScreen() {
           </View>
         </Section>
 
-        <Section title={t("album.memories.hiddenDays")} empty={p.hidden_days.length === 0}>
+        <Section title={t("album.memories.hiddenDays")} empty={p.hidden_days.length === 0} icon="calendar-outline" testID="hidden-days">
           <View testID="hidden-days">
             {p.hidden_days.map((md) => (
               <HiddenRow key={md} testID={`show-again-day:${md}`} label={memoryKeyLabel(`day:${md}`)} busy={busy} onShow={() => run(writes.undismiss.mutateAsync(`day:${md}`))} />
@@ -124,7 +130,7 @@ export default function MemoriesSettingsScreen() {
           </View>
         </Section>
 
-        <Section title={t("album.memories.hiddenPhotos")} empty={p.hidden_files.length === 0}>
+        <Section title={t("album.memories.hiddenPhotos")} empty={p.hidden_files.length === 0} icon="image-outline" testID="hidden-photos">
           <View testID="hidden-photos" className="flex-row flex-wrap gap-3 pt-1">
             {p.hidden_files.map((f) => (
               <View key={f.id} className="w-[30%] gap-2">

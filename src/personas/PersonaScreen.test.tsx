@@ -191,6 +191,8 @@ it("says so when the persona is gone, and shows the empty line when it has no ph
   expect(screen.getByText("No photos of this person to show.")).toBeTruthy();
   render(<Host pid="nobody" />);
   expect(await screen.findByText("This persona is no longer here.")).toBeTruthy();
+  fireEvent.press(screen.getByTestId("persona-gone-primary"));
+  expect(mockRouter.back).toHaveBeenCalledTimes(1);
 });
 
 describe("helpers", () => {

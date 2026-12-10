@@ -11,8 +11,8 @@ import { useT } from "@/lib/i18n";
 import type { LibrarySong } from "../api";
 import { useMusicLibrary } from "../hooks";
 import { selectAllModel } from "../selectAll";
-import { ListCover } from "./ListCover";
-import { MusicEmpty } from "./MusicEmpty";
+import { ListCover, artworkHint } from "./ListCover";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 /** Songs not in the list, once each (the cursor is an offset, so a row can repeat on the next page). */
 function addableOf(rows: LibrarySong[], existingIds: ReadonlySet<string>): string[] {
@@ -187,7 +187,7 @@ export function AddSongsSheet({
                   className="min-h-[56px] flex-row items-center gap-3 px-4 py-1.5"
                   style={{ opacity: inList ? 0.5 : 1 }}
                 >
-                  <ListCover fileIds={[item.file_id]} size={44} radius={8} />
+                  <ListCover fileIds={[item.file_id]} size={44} radius={8} hasArtwork={artworkHint(item)} />
                   <View className="min-w-0 flex-1">
                     <Text className="text-[15px] text-foreground" style={{ fontFamily: fonts.medium }} numberOfLines={1}>{title}</Text>
                     <Text className="text-[13px] text-muted-foreground" numberOfLines={1}>{inList ? t("music.label.alreadyAdded") : item.artist || item.album_artist || ""}</Text>
@@ -197,7 +197,18 @@ export function AddSongsSheet({
               );
             }}
             ListHeaderComponent={selectAllRow}
-            ListEmptyComponent={<MusicEmpty title={t("music.empty.noSongsFound")} />}
+            ListEmptyComponent={lib.isError ? (
+              <ErrorState compact testID="add-songs-error" icon="musical-notes" title={t("music.error.weCouldntLoadYourSongs")} onRetry={() => void lib.refetch()} />
+            ) : (
+              <EmptyState
+                compact
+                testID="add-songs-empty"
+                icon="musical-notes"
+                cards="rows"
+                title={t("music.empty.noSongsFound")}
+                body={q.trim() ? t("common.description.checkTheSpellingOrTryOtherWords") : undefined}
+              />
+            )}
             onEndReached={() => { if (lib.hasNextPage && !lib.isFetchingNextPage) void lib.fetchNextPage(); }}
             onEndReachedThreshold={0.6}
             contentContainerStyle={{ paddingBottom: 16, flexGrow: 1 }}

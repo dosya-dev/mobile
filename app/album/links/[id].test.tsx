@@ -69,6 +69,65 @@ describe("Link activity", () => {
     expect(mockApi).toHaveBeenCalledWith("/api/albums/alb_1/links/sl_1/comments?workspace_id=w1&file_id=any");
   });
 
+  it("no comments yet: the compact empty state with a line of help", async () => {
+    const base = mockApi.getMockImplementation()!;
+    mockApi.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path.startsWith("/api/albums/alb_1/links/sl_1/comments?")) return { ok: true, comments: [], older_cursor: null };
+      return base(path, ...rest);
+    });
+    renderScreen();
+    expect(await screen.findByTestId("link-activity-no-comments")).toBeTruthy();
+    expect(screen.getByText("No comments yet")).toBeTruthy();
+    expect(screen.getByText("When people comment on the shared album, their comments show up here.")).toBeTruthy();
+  });
+
+  it("failed comments show the error state, not \"No comments yet\", and Try again re-reads", async () => {
+    const base = mockApi.getMockImplementation()!;
+    let fail = true;
+    mockApi.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path.startsWith("/api/albums/alb_1/links/sl_1/comments?") && fail) throw new Error("boom");
+      return base(path, ...rest);
+    });
+    renderScreen();
+    expect(await screen.findByTestId("link-activity-comments-error")).toBeTruthy();
+    expect(screen.queryByText("No comments yet")).toBeNull();
+    fail = false;
+    fireEvent.press(screen.getByTestId("link-activity-comments-error-retry"));
+    expect(await screen.findByTestId("link-comment-body-c1")).toBeTruthy();
+  });
+
+  it("an album never shared by link says so", async () => {
+    const base = mockApi.getMockImplementation()!;
+    mockApi.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path.startsWith("/api/albums/alb_1/links?")) return { ok: true, links: [] };
+      return base(path, ...rest);
+    });
+    renderScreen();
+    expect(await screen.findByTestId("link-activity-empty")).toBeTruthy();
+    expect(screen.getByText("No links yet")).toBeTruthy();
+  });
+
+  it("a failed read shows the error state and Try again reads both again", async () => {
+    const base = mockApi.getMockImplementation()!;
+    let fail = true;
+    mockApi.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path.startsWith("/api/albums/alb_1/links?") && fail) throw new Error("boom");
+      return base(path, ...rest);
+    });
+    renderScreen();
+    expect(await screen.findByTestId("link-activity-error")).toBeTruthy();
+    fail = false;
+    fireEvent.press(screen.getByTestId("link-activity-error-retry"));
+    expect(await screen.findByTestId("link-comment-body-c1")).toBeTruthy();
+  });
+
+  it("with album links switched off: a calm note, no retry", async () => {
+    mockLinksOn = false;
+    renderScreen();
+    expect(await screen.findByTestId("link-activity-off")).toBeTruthy();
+    expect(screen.queryByText("Try again")).toBeNull();
+  });
+
   it("opens on the link a notification names (?link=)", async () => {
     mockParams = { id: "alb_1", link: "sl_2" };
     const other = { ...link, id: "sl_2", live: false, created_at: 0 };

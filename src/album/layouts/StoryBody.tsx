@@ -15,7 +15,6 @@ import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useRouter } from "expo-router";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { toast } from "@/ui/toast";
@@ -36,7 +35,7 @@ import { mergeLibraryPages } from "@/library/grouping";
 import type { LibraryItem, LibrarySort } from "@/library/api";
 import { useAlbumCaptions, useSetAlbumCaption } from "@/album/hooks";
 import { LAYOUT_LABEL_KEY, storyDayKey } from "@/album/layout";
-import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 import type { AlbumBodyProps } from "./types";
 
 export const CAPTION_MAX = 280;
@@ -245,9 +244,7 @@ export function StoryBody({ wsId, albumId, album, canEdit, selecting, selected, 
     return underHeader(
       <>
         {header}
-        <AlbumEmpty testID="story-error" icon="alert-circle-outline" title={t("album.error.weCouldNotLoadThis")}>
-          <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void q.refetch()} />
-        </AlbumEmpty>
+        <ErrorState testID="story-error" icon="images-outline" cards="photos" body={t("album.memories.errorBody")} onRetry={() => void q.refetch()} />
       </>,
     );
   }

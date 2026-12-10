@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import WorkspacesScreen from "./workspaces";
 import { useWorkspaces } from "@/files/hooks";
 
@@ -25,4 +25,14 @@ it("shows the empty state", () => {
   mockUseWorkspaces.mockReturnValue({ data: [], isLoading: false, isError: false, refetch: jest.fn() });
   render(<WorkspacesScreen />);
   expect(screen.getByText("No workspaces")).toBeTruthy();
+});
+
+it("a failed load is an error with Try again, never the empty copy", () => {
+  const refetch = jest.fn();
+  mockUseWorkspaces.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+  render(<WorkspacesScreen />);
+  expect(screen.getByTestId("ws-error")).toBeTruthy();
+  expect(screen.queryByText("No workspaces")).toBeNull();
+  fireEvent.press(screen.getByTestId("ws-error-retry"));
+  expect(refetch).toHaveBeenCalledTimes(1);
 });

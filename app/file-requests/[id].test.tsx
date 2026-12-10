@@ -91,10 +91,43 @@ describe("request detail", () => {
   });
 
   it("distinguishes a failed load from an empty request", async () => {
-    mockUploads.mockRejectedValue(new Error("offline"));
+    mockUploads.mockRejectedValueOnce(new Error("offline"));
     renderScreen();
     await waitFor(() => expect(screen.getByTestId("detail-error")).toBeTruthy());
-    expect(screen.getByTestId("detail-retry")).toBeTruthy();
+    expect(screen.getByTestId("detail-error-title")).toHaveTextContent("We couldn't load this request");
+    expect(screen.queryByTestId("uploads-empty")).toBeNull();
+    // Try again refetches, and the request comes back.
+    fireEvent.press(screen.getByTestId("detail-error-retry"));
+    await waitFor(() => expect(screen.getByTestId("detail-link")).toBeTruthy());
+    expect(mockUploads).toHaveBeenCalledTimes(2);
+  });
+
+  it("nothing uploaded and nobody invited are inline cards with their own lines", async () => {
+    mockUploads.mockResolvedValue({ request: request(), uploads: [] });
+    mockRecipients.mockResolvedValue([]);
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("uploads-empty")).toBeTruthy());
+    expect(screen.getByTestId("uploads-empty-title")).toHaveTextContent("Nothing uploaded yet");
+    expect(screen.getByTestId("uploads-empty-action")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("recipients-empty")).toBeTruthy());
+    expect(screen.getByTestId("recipients-empty-body")).toHaveTextContent("The link works on its own, without inviting anyone.");
+  });
+
+  it("a closed request offers no Share on its empty uploads card", async () => {
+    mockUploads.mockResolvedValue({ request: request({ is_revoked: 1 }), uploads: [] });
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("uploads-empty")).toBeTruthy());
+    expect(screen.queryByTestId("uploads-empty-action")).toBeNull();
+  });
+
+  it("a failed recipients read says so with Try again, not 'nobody invited'", async () => {
+    mockRecipients.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([recipient()]);
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("recipients-error")).toBeTruthy());
+    expect(screen.queryByTestId("recipients-empty")).toBeNull();
+    fireEvent.press(screen.getByTestId("recipients-retry"));
+    await waitFor(() => expect(screen.getByTestId("recipient-rcp_1")).toBeTruthy());
+    expect(mockRecipients).toHaveBeenCalledTimes(2);
   });
 });
 

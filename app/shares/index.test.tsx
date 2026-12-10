@@ -274,5 +274,28 @@ describe("MySharesScreen", () => {
       openTab();
       expect(screen.getByText("Nothing shared with you")).toBeTruthy();
     });
+
+    it("says a failed read failed, not 'Nothing shared with you', and Try again refetches", () => {
+      mockShares([]);
+      const refetch = jest.fn();
+      jest.spyOn(shareHooks, "useSharedWithMe").mockReturnValue({ data: undefined, isLoading: false, isError: true, isRefetching: false, refetch } as never);
+      render(wrap(<MySharesScreen />));
+      openTab();
+      expect(screen.getByText("We couldn't load links shared with you")).toBeTruthy();
+      expect(screen.queryByText("Nothing shared with you")).toBeNull();
+      fireEvent.press(screen.getByTestId("with-me-error-retry"));
+      expect(refetch).toHaveBeenCalled();
+    });
+  });
+
+  it("says a failed read of your links failed, not 'Nothing shared yet', and Try again refetches", () => {
+    const refetch = jest.fn();
+    jest.spyOn(shareHooks, "useMyShares").mockReturnValue({ data: undefined, isLoading: false, isError: true, isRefetching: false, refetch } as never);
+    render(wrap(<MySharesScreen />));
+    expect(screen.getByText("We couldn't load your links")).toBeTruthy();
+    expect(screen.getByText("They still work for the people you sent them to. Try again in a moment.")).toBeTruthy();
+    expect(screen.queryByText("Nothing shared yet")).toBeNull();
+    fireEvent.press(screen.getByTestId("shares-error-retry"));
+    expect(refetch).toHaveBeenCalled();
   });
 });

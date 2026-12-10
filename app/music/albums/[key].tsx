@@ -26,7 +26,7 @@ export default function TagAlbumScreen() {
       ) : state === "off" || !wsId ? (
         <MusicEmpty testID="music-off" title={t("music.empty.musicIsNotAvailableInThisWorkspace")} />
       ) : (
-        <SongList wsId={wsId} params={{ album: key }} sourceName={title} emptyTitle={t("music.empty.albumNotFound")} />
+        <SongList wsId={wsId} params={{ album: key }} sourceName={title} emptyTitle={t("music.empty.albumNotFound")} emptyBody={t("music.description.theSongsMayHaveNewTagsOrWereDeleted")} />
       )}
     </SafeAreaView>
   );

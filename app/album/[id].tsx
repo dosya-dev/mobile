@@ -19,7 +19,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { ApiError } from "@/api/errors";
 import { ActionSheet, type SheetAction } from "@/ui/ActionSheet";
-import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { IconButton } from "@/ui/IconButton";
 import { Text } from "@/ui/Text";
@@ -38,7 +37,8 @@ import { AddPhotosSheet } from "@/album/components/AddPhotosSheet";
 import { ChangeKindSheet } from "@/album/components/ChangeKindSheet";
 import { MembersSheet } from "@/album/components/MembersSheet";
 import { AlbumEmpty, SelectionBar, useSelection } from "@/album/components/TimelineGrid";
-import { layoutOf } from "@/album/layout";
+import { ErrorState } from "@/ui/EmptyState";
+import { LAYOUT_LABEL_KEY, layoutOf } from "@/album/layout";
 import { GalleryBody } from "@/album/layouts/GalleryBody";
 import { BoardBody } from "@/album/layouts/BoardBody";
 import { StoryBody } from "@/album/layouts/StoryBody";
@@ -80,7 +80,10 @@ export default function AlbumDetailScreen() {
   const nowSec = Math.floor(Date.now() / 1000);
   const linkPaused = detail?.home_folder.state === "trashed"
     && linkList.some((l) => !l.revoked && (l.expires_at == null || l.expires_at > nowSec));
+  // Change kind sits in the menu, named, with the current kind beside it: a
+  // bare layout icon in the header next to Share read as two mystery buttons.
   const moreActions: SheetAction[] = [
+    ...(editor && detail ? [{ label: t("album.action.changeKind"), icon: "grid-outline" as const, detail: t(LAYOUT_LABEL_KEY[layoutOf(detail.album)]), onPress: () => setChanging(true) }] : []),
     ...(canShareLink ? [{ label: t("album.links.share"), icon: "link-outline" as const, onPress: () => setLinkSheet(true) }] : []),
     ...(canSeeActivity ? [{ label: t("album.links.activity"), icon: "chatbubble-ellipses-outline" as const, onPress: () => router.push({ pathname: "/album/links/[id]", params: { id: albumId } }) }] : []),
   ];
@@ -95,9 +98,7 @@ export default function AlbumDetailScreen() {
     body = gone ? (
       <AlbumEmpty testID="album-gone" icon="images-outline" title={t("album.empty.thisAlbumIsGoneOrNotSharedWithYou")} />
     ) : (
-      <AlbumEmpty testID="album-detail-error" icon="alert-circle-outline" title={t("album.error.weCouldNotLoadThis")}>
-        <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void q.refetch()} />
-      </AlbumEmpty>
+      <ErrorState testID="album-detail-error" icon="images-outline" cards="photos" body={t("album.memories.errorBody")} onRetry={() => void q.refetch()} />
     );
   } else {
     const layout = layoutOf(detail.album);
@@ -161,7 +162,13 @@ export default function AlbumDetailScreen() {
           onCover={layout === "story" ? setStoryCover : undefined}
           onPastCover={layout === "story" ? setPastCover : undefined}
           empty={
-            <AlbumEmpty testID="album-detail-empty" icon="images-outline" title={t("album.empty.thisAlbumIsEmpty")} description={t("album.description.gatherPhotosFromAnyFolderTheyStayWhereTheyAre")} />
+            <AlbumEmpty
+              testID="album-detail-empty"
+              icon="images-outline"
+              fill={false}
+              title={t("album.empty.thisAlbumIsEmpty")}
+              description={t("album.description.gatherPhotosFromAnyFolderTheyStayWhereTheyAre")}
+            />
           }
         />
         {sel.selecting ? (
@@ -197,22 +204,13 @@ export default function AlbumDetailScreen() {
             ? () => (
               <View className="flex-row items-center">
                 {editor ? (
-                  <>
-                    <IconButton
-                      testID="album-change-kind"
-                      accessibilityLabel={t("album.action.changeKind")}
-                      icon="grid-outline"
-                      color={iconColor}
-                      onPress={() => setChanging(true)}
-                    />
-                    <IconButton
-                      testID="album-share"
-                      accessibilityLabel={t("album.heading.whoCanSeeIt")}
-                      icon="person-add-outline"
-                      color={iconColor}
-                      onPress={() => setSharing(true)}
-                    />
-                  </>
+                  <IconButton
+                    testID="album-share"
+                    accessibilityLabel={t("album.heading.whoCanSeeIt")}
+                    icon="person-add-outline"
+                    color={iconColor}
+                    onPress={() => setSharing(true)}
+                  />
                 ) : null}
                 {moreActions.length > 0 ? (
                   <IconButton

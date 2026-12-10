@@ -8,6 +8,7 @@ import { fonts } from "@/theme/fonts";
 import { useWorkspaces } from "@/files/hooks";
 import { roleLabel, workspaceIconUrl, timeAgo } from "@/files/workspace-format";
 import { useT } from "@/lib/i18n";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 const FALLBACK_COLOR = "#22c55e";
 
@@ -25,18 +26,9 @@ export default function WorkspacesScreen() {
             <ActivityIndicator />
           </View>
         ) : isError ? (
-          <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>
-              {t("workspaces.error.couldnTLoadWorkspaces")}
-            </Text>
-            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>
-              {t("common.retry")}
-            </Text>
-          </View>
+          <ErrorState testID="ws-error" inset={false} onRetry={() => void refetch()} />
         ) : (data?.length ?? 0) === 0 ? (
-          <View className="flex-1 items-center justify-center">
-            <Text className="text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t("workspaces.label.noWorkspaces")}</Text>
-          </View>
+          <EmptyState testID="ws-empty" inset={false} icon="business" cards="rows" title={t("workspaces.label.noWorkspaces")} />
         ) : (
           <View className="overflow-hidden rounded-lg border border-border bg-card">
             <FlatList

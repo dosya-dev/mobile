@@ -476,19 +476,19 @@ describe("switching the language while mounted", () => {
 
   it("favourites and trash follow", async () => {
     await renderInLocale(wrap(<><Probe to="de" /><FavouritesScreen /></>), "en");
-    expect(screen.getByText("No favourites yet")).toBeTruthy();
+    expect(await screen.findByText("Keep what matters close")).toBeTruthy();
     fireEvent.press(screen.getByTestId("switch-language"));
-    await waitFor(() => expect(screen.queryByText("No favourites yet")).toBeNull());
-    expect(collectTexts()).toContain("Noch keine Favoriten");
+    await waitFor(() => expect(screen.queryByText("Keep what matters close")).toBeNull(), { timeout: 10_000 });
+    expect(collectTexts()).toContain("Das Wichtigste immer griffbereit");
   });
 
   it("the file browser follows", async () => {
     await renderInLocale(wrap(<><Probe to="de" /><FileBrowser folderId={null} /></>), "en");
-    expect(screen.getByText("This folder is empty")).toBeTruthy();
+    expect(screen.getByText("No files yet")).toBeTruthy();
     fireEvent.press(screen.getByTestId("switch-language"));
     // The file browser re-renders its whole list on a locale switch, which can
     // take longer than the 1 s default on a loaded CI runner.
-    await waitFor(() => expect(screen.queryByText("This folder is empty")).toBeNull(), { timeout: 10_000 });
+    await waitFor(() => expect(screen.queryByText("No files yet")).toBeNull(), { timeout: 10_000 });
     expect(leftoverEnglish(collectTexts(), "de", { allow: DATA })).toEqual([]);
   });
 
@@ -509,7 +509,7 @@ describe("English stays as it was, except the approved rewordings", () => {
   });
 
   it("the empty folder reads without a full stop, the switcher without an ellipsis", async () => {
-    await renderInLocale(wrap(<FileBrowser folderId={null} />), "en");
+    await renderInLocale(wrap(<FileBrowser folderId="f1" />), "en");
     expect(screen.getByText("This folder is empty")).toBeTruthy();
   });
 

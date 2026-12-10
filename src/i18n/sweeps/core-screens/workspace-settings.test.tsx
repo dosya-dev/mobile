@@ -114,7 +114,7 @@ describe.each(SWEEP_LOCALES)("Workspace settings in %s", (locale) => {
     r.unmount();
     mockDetail.mockRejectedValue(new Error("x"));
     const failed = await renderInLocale(withQuery(<WorkspaceSettingsScreen />), locale);
-    await waitFor(() => expect(screen.getByText(t("workspace-settings.error.couldnTLoadWorkspaceSettings"))).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(t("common.error.weCouldntLoadThis"))).toBeTruthy());
     expect(failed.leftover()).toEqual([]);
   });
 });

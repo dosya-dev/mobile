@@ -58,3 +58,28 @@ it("hides revoke-all when this is the only device", () => {
   render(<SessionsScreen />);
   expect(screen.queryByTestId("revoke-all")).toBeNull();
 });
+
+it("welcomes the only device with the empty state and keeps its row under it", () => {
+  mockSessions.mockReturnValue({
+    data: [DATA[1]], isLoading: false, isError: false, refetch: jest.fn(), isRefetching: false,
+  });
+  render(<SessionsScreen />);
+  expect(screen.getByText("Only this device is signed in")).toBeTruthy();
+  expect(screen.getByText("When you sign in on a computer, a tablet or the web, it shows up here and you can sign it out.")).toBeTruthy();
+  expect(screen.getByTestId("session-mtk_1")).toBeTruthy();
+});
+
+it("keeps the plain list when other devices are signed in", () => {
+  render(<SessionsScreen />);
+  expect(screen.queryByTestId("sessions-empty")).toBeNull();
+});
+
+it("shows the error state, not the empty copy, when the read fails, and Try again refetches", () => {
+  const refetch = jest.fn();
+  mockSessions.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch, isRefetching: false });
+  render(<SessionsScreen />);
+  expect(screen.getByText("We couldn't load your devices")).toBeTruthy();
+  expect(screen.queryByText("Only this device is signed in")).toBeNull();
+  fireEvent.press(screen.getByTestId("sessions-error-retry"));
+  expect(refetch).toHaveBeenCalled();
+});

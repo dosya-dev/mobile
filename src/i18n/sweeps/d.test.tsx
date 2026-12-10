@@ -450,7 +450,7 @@ describe("file contacts in Turkish", () => {
     // "Jane Doe" has no FN: the fallback comes from N, and a nameless card from the catalog.
     fireEvent.changeText(screen.getByTestId("contact-search"), "zzz");
     expect(screen.getByTestId("contact-count").props.children).toBe(t("contacts.label.shownOfTotalContacts", { shown: 0, total: 3 }));
-    expect(screen.getByTestId("contacts-empty").props.children).toBe(t("contacts.description.noContactsMatchThatSearch"));
+    expect(screen.getByTestId("contacts-empty-title").props.children).toBe(t("search.empty.noResultsForQuery", { query: "zzz" }));
     expect(view.leftover()).toEqual([]);
     fireEvent.changeText(screen.getByTestId("contact-search"), "");
 
@@ -505,9 +505,9 @@ describe("file contacts in Turkish", () => {
     mockFile = vcfFile();
     global.fetch = jest.fn(async () => ({ ok: false, status: 503, text: async () => "" })) as never;
     const view = await renderTr(<FileContactsRoute />);
-    await waitFor(() => expect(screen.getByTestId("retry-contacts")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("contacts-error-retry")).toBeTruthy());
     expect(collectTexts()).toEqual(expect.arrayContaining([
-      t("contacts.error.couldnTLoadContactsStatus", { status: "503" }), t("common.retry"),
+      t("common.error.weCouldntLoadThis"), t("contacts.error.couldnTLoadContactsStatus", { status: "503" }), t("common.action.tryAgain"),
     ]));
     expect(view.leftover()).toEqual([]);
   });
@@ -516,7 +516,8 @@ describe("file contacts in Turkish", () => {
     mockFile = undefined;
     mockFileError = true;
     await renderTr(<FileContactsRoute />);
-    expect(collectTexts()).toContain(t("common.error.couldnTLoadFile"));
+    expect(collectTexts()).toContain(t("common.error.weCouldntLoadThis"));
+    expect(screen.getByTestId("contacts-file-error-retry")).toBeTruthy();
   });
 
   it("every count is a plural in Polish for 1, 3 and 5", async () => {
@@ -592,16 +593,16 @@ describe("archive in Turkish", () => {
 
     mockApiRequest.mockResolvedValue(archiveIndex({ entries: [], totalEntries: 0 }));
     const empty = await renderTr(<ArchiveRoute />);
-    await waitFor(() => expect(collectTexts()).toContain(t("common.description.thereIsNothingInsideThisArchive")));
+    await waitFor(() => expect(collectTexts()).toContain(t("archive.empty.thisArchiveIsEmpty")));
     expect(empty.leftover()).toEqual([]);
   });
 
   it("every failure kind has translated text, and the server sentence for a disk image rides along", async () => {
     const { ApiError } = require("@/api/errors");
-    const cases: [string, unknown, "archive.error.thisFileIsnTAValidZip" | "archive.error.thisArchiveIsTooLargeToListDownloadItToOpenItsContents" | "archive.error.thisArchiveCouldNotBeOpened"][] = [
+    const cases: [string, unknown, "archive.error.thisFileIsnTAValidZip" | "archive.error.thisArchiveIsTooLargeToListDownloadItToOpenItsContents" | "common.error.weCouldntLoadThis"][] = [
       ["photos.zip", new ApiError("bad", 422), "archive.error.thisFileIsnTAValidZip"],
       ["photos.zip", new ApiError("big", 413), "archive.error.thisArchiveIsTooLargeToListDownloadItToOpenItsContents"],
-      ["photos.zip", new ApiError("boom", 500), "archive.error.thisArchiveCouldNotBeOpened"],
+      ["photos.zip", new ApiError("boom", 500), "common.error.weCouldntLoadThis"],
     ];
     for (const [name, err, expected] of cases) {
       mockParams = { id: "f1", name };

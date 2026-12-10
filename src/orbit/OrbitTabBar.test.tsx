@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { StyleSheet, Text } from "react-native";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { OrbitTabBar } from "./OrbitTabBar";
 import { useUploadTarget } from "./uploadTargetStore";
+import { useOrbitSheetRequest } from "./orbitSheetRequest";
 import { useTabBarHolds } from "./tabBarHold";
 import { useDownloadStore } from "@/files/downloadStore";
 import { useUploadStore } from "@/upload/store";
@@ -172,5 +173,16 @@ describe("the sheet", () => {
 
     fireEvent.press(screen.getByTestId("orbit-sheet-scrim", { includeHiddenElements: true }));
     expect(screen.queryByTestId("orbit-sheet-sources")).toBeNull();
+  });
+
+  it("opens when a screen asks for it (an empty folder's Add files), not on mount", () => {
+    useOrbitSheetRequest.setState({ requests: 3 });
+    render(<OrbitTabBar {...props()} />);
+    expect(screen.queryByTestId("orbit-sheet-sources")).toBeNull();
+    act(() => useOrbitSheetRequest.getState().request());
+    expect(screen.getByTestId("orbit-sheet-sources")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("orbit-sheet-scrim", { includeHiddenElements: true }));
+    expect(screen.queryByTestId("orbit-sheet-sources")).toBeNull();
+    useOrbitSheetRequest.setState({ requests: 0 });
   });
 });

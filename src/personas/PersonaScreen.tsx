@@ -21,6 +21,7 @@ import { ActivityIndicator, FlatList, Modal, Pressable, View } from "react-nativ
 import { useRouter } from "expo-router";
 import type { PersonasEngine } from "@dosya-dev/personas-engine";
 import { ActionSheet, type SheetAction } from "@/ui/ActionSheet";
+import { EmptyState } from "@/ui/EmptyState";
 import { Button } from "@/ui/Button";
 import { Icon, type IconName } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
@@ -130,7 +131,6 @@ export interface PersonaViewProps {
 export function PersonaView({ wsId, personaId, engine, status }: PersonaViewProps) {
   const t = useT();
   const router = useRouter();
-  const { tokens } = useColorTheme();
   const setViewerList = useViewerList((s) => s.setViewerList);
   const [count, setCount] = useState(PAGE);
   const [renaming, setRenaming] = useState(false);
@@ -170,10 +170,16 @@ export function PersonaView({ wsId, personaId, engine, status }: PersonaViewProp
 
   if (page.state === "gone") {
     return (
-      <Centered>
-        <Icon name="people-outline" size={32} color={tokens.mutedForeground} />
-        <Text className="mt-3 text-center text-sm text-muted-foreground" testID="persona-gone" accessibilityLiveRegion="polite">{t("personas.error.personaIsNoLongerHere")}</Text>
-      </Centered>
+      <View className="flex-1" accessibilityLiveRegion="polite">
+        <EmptyState
+          testID="persona-gone"
+          icon="people-outline"
+          cards="photos"
+          title={t("personas.error.personaIsNoLongerHere")}
+          body={t("personas.description.theyMayHaveBeenMergedOrRemoved")}
+          primary={{ label: t("common.action.goBack"), onPress: () => { if (router.canGoBack()) router.back(); else router.replace("/personas"); } }}
+        />
+      </View>
     );
   }
 
@@ -266,7 +272,7 @@ export function PersonaView({ wsId, personaId, engine, status }: PersonaViewProp
         keyExtractor={(r) => r.key}
         ListHeaderComponent={header}
         ListEmptyComponent={rows
-          ? <Text className="mt-6 px-5 text-sm text-muted-foreground" testID="persona-empty">{t("personas.description.noPhotosToShow")}</Text>
+          ? <EmptyState testID="persona-empty" compact icon="images-outline" cards="photos" title={t("personas.description.noPhotosToShow")} />
           : <View className="py-10"><ActivityIndicator accessibilityLabel={t("common.status.loading")} /></View>}
         ListFooterComponent={<View className="h-10" />}
         onEndReached={() => { if (page.more) setCount((c) => c + PAGE); }}
@@ -305,10 +311,6 @@ export function PersonaView({ wsId, personaId, engine, status }: PersonaViewProp
       <RemoveConfirm visible={removeOpen} name={name} busy={removing} onCancel={() => { if (!removing) setRemoveOpen(false); }} onConfirm={() => void remove()} />
     </View>
   );
-}
-
-function Centered({ children }: { children: React.ReactNode }) {
-  return <View className="flex-1 items-center justify-center px-8">{children}</View>;
 }
 
 function OutlineButton({ testID, icon, label, accessibilityLabel, destructive, onPress }: {

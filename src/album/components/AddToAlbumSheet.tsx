@@ -10,6 +10,7 @@ import { toast } from "@/ui/toast";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import { useT } from "@/lib/i18n";
 import { usePermissions } from "@/workspace/usePermissions";
 import { canAddToAlbum } from "../api";
@@ -42,6 +43,10 @@ export function AddToAlbumSheet({ visible, wsId, fileIds, onClose, onAdded }: {
   // An album is a folder: no New album for a role that may not create folders.
   const canCreate = usePermissions().can("create_folders");
   const targets = (albums.data ?? []).filter((a) => canAddToAlbum(a.access));
+  // Nothing to add to yet (and not naming a new one): the empty-state picture
+  // with New album as the next step. A failed read says so instead.
+  const failed = albums.isError && !naming;
+  const empty = !albums.isLoading && !albums.isError && targets.length === 0 && !naming;
 
   const close = () => {
     setNaming(false);
@@ -75,6 +80,30 @@ export function AddToAlbumSheet({ visible, wsId, fileIds, onClose, onAdded }: {
               {t("album.action.addToAlbum")}
             </Text>
           </SheetHandle>
+          {failed ? (
+            <View className="px-3"><ErrorState
+              testID="add-to-album-error"
+              compact
+              inset={false}
+              cards="photos"
+              title={t("album.error.weCouldntLoadYourAlbums")}
+              onRetry={() => void albums.refetch()}
+            /></View>
+          ) : empty ? (
+            <View className="px-3"><EmptyState
+              testID="add-to-album-empty"
+              compact
+              inset={false}
+              icon="images-outline"
+              cards="photos"
+              title={t("album.empty.noAlbumsYet")}
+              body={canCreate
+                ? t("album.description.makeYourFirstOneAndThePhotosGoStraightIn", { count: fileIds.length })
+                : t("album.description.thereIsNoAlbumYouCanAddToYet")}
+              primary={canCreate ? { label: t("album.label.newAlbum"), onPress: () => setNaming(true), testID: "add-to-album-new" } : undefined}
+              secondary={{ label: t("album.action.notNow"), onPress: close }}
+            /></View>
+          ) : (
           <ScrollView className="max-h-96" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             {!canCreate ? null : naming ? (
               <View className="gap-3 px-3 pb-3">
@@ -125,6 +154,7 @@ export function AddToAlbumSheet({ visible, wsId, fileIds, onClose, onAdded }: {
               </Pressable>
             ))}
           </ScrollView>
+          )}
         </View>
       </KeyboardAvoidingView>
     </Modal>

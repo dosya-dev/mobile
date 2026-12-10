@@ -6,19 +6,25 @@ import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
 import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 import { monthKey, type PhotoIndexEntry } from "./format.generated";
 import { PhotoSections, monthLabel, photoDateLabel, type PhotoGroup } from "./ui";
 
 /**
  * "Add photos" for a Vault album: the Space's photo index as a month grid in
- * pick mode, without the photos already in the album.
+ * pick mode, without the photos already in the album. A failed index read
+ * (`error`) shows the failed-load state with Try again (`onRetry`), never
+ * "no photos".
  */
-export function AddVaultPhotosSheet({ visible, spaceId, entries, exclude, busy, onClose, onAdd }: {
+export function AddVaultPhotosSheet({ visible, spaceId, entries, exclude, busy, error, onRetry, onClose, onAdd }: {
   visible: boolean;
   spaceId: string;
   entries: PhotoIndexEntry[];
   exclude: ReadonlySet<string>;
   busy: boolean;
+  /** The Space's photo index failed to load. */
+  error?: boolean;
+  onRetry?(): void;
   onClose(): void;
   onAdd(fileIds: string[]): void;
 }) {
@@ -83,7 +89,16 @@ export function AddVaultPhotosSheet({ visible, spaceId, entries, exclude, busy, 
             selected={picked}
             labelFor={photoDateLabel}
             onPress={(e) => toggle(e.fileId)}
-            empty={<AlbumEmpty icon="images-outline" title={t("vault.album.noPhotos")} description={t("vault.album.noPhotosHint")} />}
+            empty={
+              error && onRetry ? (
+                <ErrorState testID="vault-add-photos-error" compact icon="images-outline" cards="photos" title={t("vault.album.loadErrorTitle")} body={t("vault.description.yourFilesAreStillEncryptedAndSafe")} onRetry={onRetry} />
+              ) : entries.length > 0 ? (
+                // Every photo in the Space is already in this album.
+                <AlbumEmpty testID="vault-add-photos-all-in" icon="images-outline" compact title={t("vault.album.allPhotosAlreadyInAlbum")} />
+              ) : (
+                <AlbumEmpty testID="vault-add-photos-empty" icon="images-outline" compact title={t("vault.album.noPhotos")} description={t("vault.album.noPhotosHint")} />
+              )
+            }
           />
         </SafeAreaView>
       </SafeAreaProvider>

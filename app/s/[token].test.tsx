@@ -175,4 +175,33 @@ describe("ShareView", () => {
     await waitFor(() => expect(screen.getByText("Download all")).toBeTruthy());
     expect(screen.queryByTestId("save-to-dosya")).toBeNull();
   });
+
+  it("a network failure offers Try again, which opens the link again", async () => {
+    const open = jest.spyOn(shareApi, "openShare")
+      .mockRejectedValueOnce(new Error("Network request failed"))
+      .mockResolvedValueOnce(payload());
+    render(<ShareView />);
+    await waitFor(() => expect(screen.getByTestId("share-error")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("share-error-retry"));
+    await waitFor(() => expect(screen.getByTestId("download-shared")).toBeTruthy());
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("a revoked link has no Try again: opening it again changes nothing", async () => {
+    mockOpen(httpError(410, "This link has been revoked"));
+    render(<ShareView />);
+    await waitFor(() => expect(screen.getByTestId("share-gone")).toBeTruthy());
+    expect(screen.queryByTestId("share-error-retry")).toBeNull();
+  });
+
+  it("an empty shared folder shows the empty state with its own line", async () => {
+    mockOpen(payload({
+      isFolder: true, file: null, files: [],
+      folder: { root_id: "r", root_name: "Root", current_id: "r", current_name: "Root", breadcrumb: [], subfolders: [] },
+    }));
+    render(<ShareView />);
+    await waitFor(() => expect(screen.getByTestId("shared-folder-empty")).toBeTruthy());
+    expect(screen.getByTestId("shared-folder-empty-title")).toHaveTextContent("This folder is empty");
+    expect(screen.getByTestId("shared-folder-empty-body")).toHaveTextContent("The person who shared it hasn't put anything in it yet.");
+  });
 });

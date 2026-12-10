@@ -361,7 +361,7 @@ describe("workspace screens", () => {
     mockDetail.mockRejectedValue(new Error("x"));
     const r = await renderInLocale(withQuery(<WorkspaceSettingsScreen />), "tr");
     const t = await tr();
-    await waitFor(() => expect(screen.getByText(t("workspace-settings.error.couldnTLoadWorkspaceSettings"))).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(t("common.error.weCouldntLoadThis"))).toBeTruthy());
     expect(r.leftover()).toEqual([]);
   });
 
@@ -441,7 +441,8 @@ describe("workspace screens", () => {
     render(<WorkspaceDashboardScreen />);
     expect(screen.getByText("8.0 GB free of 10.0 GB")).toBeTruthy();
     expect(screen.getByText("20% of your total space used")).toBeTruthy();
-    expect(screen.getByText("You don't own any workspaces yet.")).toBeTruthy();
+    expect(screen.getByText("You don't own a workspace yet")).toBeTruthy();
+    expect(screen.getByText("Workspaces you create use your storage and show up here.")).toBeTruthy();
     expect(screen.getByText("Where your space comes from")).toBeTruthy();
   });
 

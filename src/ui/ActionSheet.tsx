@@ -9,6 +9,8 @@ import { useT } from "@/lib/i18n";
 export interface SheetAction {
   label: string;
   icon?: IconName;
+  /** A short value shown at the row's end, such as the current setting ("Gallery"). */
+  detail?: string;
   destructive?: boolean;
   onPress: () => void;
 }
@@ -45,13 +47,14 @@ export function ActionSheet({ visible, onClose, actions }: { visible: boolean; o
               <Pressable
                 key={a.label}
                 accessibilityRole="button"
-                accessibilityLabel={a.label}
+                accessibilityLabel={a.detail ? `${a.label}, ${a.detail}` : a.label}
                 accessibilityHint={a.destructive ? t("common.accessibility.destructiveAction") : undefined}
                 onPress={() => { onClose(); after.queue(a.onPress); }}
                 className="flex-row items-center gap-3 px-4 py-4"
               >
                 {a.icon ? <Icon name={a.icon} size={22} color={a.destructive ? tokens.destructive : tokens.foreground} /> : null}
-                <Text className={"text-base " + (a.destructive ? "text-destructive" : "text-foreground")}>{a.label}</Text>
+                <Text className={"flex-1 text-base " + (a.destructive ? "text-destructive" : "text-foreground")}>{a.label}</Text>
+                {a.detail ? <Text className="text-base text-muted-foreground" numberOfLines={1}>{a.detail}</Text> : null}
               </Pressable>
             ))}
           </ScrollView>

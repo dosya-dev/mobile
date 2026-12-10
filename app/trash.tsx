@@ -21,6 +21,7 @@ import type { FileItem, FileListPage, FolderItem } from "@/files/types";
 import { rtlLine, useT } from "@/lib/i18n";
 import { byteCount } from "@/lib/format-locale";
 import { IconButton } from "@/ui/IconButton";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 type Pending =
   | { kind: "file"; file: FileItem }
@@ -338,9 +339,23 @@ export default function TrashScreen() {
             </View>
           );
         }}
+        contentContainerStyle={{ flexGrow: 1 }}
         ListEmptyComponent={
-          q.isLoading ? <ActivityIndicator className="mt-8" color={tokens.primary} /> : (
-            <Text className="text-center text-muted-foreground mt-8">{t("trash.label.trashIsEmpty")}</Text>
+          q.isError ? (
+            <ErrorState testID="trash-error" title={t("trash.error.weCouldntLoadTheTrash")} onRetry={() => void q.refetch()} />
+          ) : !q.data ? (
+            <ActivityIndicator className="mt-8" color={tokens.primary} />
+          ) : folderId ? (
+            // Inside a trashed folder that has nothing left in it.
+            <EmptyState testID="trash-empty" icon="folder-open-outline" cards="files" title={t("files.description.thisFolderIsEmpty")} />
+          ) : (
+            <EmptyState
+              testID="trash-empty"
+              icon="trash-outline"
+              cards="files"
+              title={t("trash.label.trashIsEmpty")}
+              body={t("trash.description.filesYouDeleteComeHereFirst")}
+            />
           )
         }
         ListFooterComponent={q.isFetchingNextPage ? <View className="py-4"><ActivityIndicator color={tokens.primary} /></View> : null}

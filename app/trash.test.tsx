@@ -252,3 +252,29 @@ describe("TrashScreen permanent delete", () => {
     await waitFor(() => expect(screen.queryByTestId("purging")).toBeNull());
   });
 });
+
+describe("TrashScreen empty and error states", () => {
+  it("says the trash is empty, with what the trash is for", async () => {
+    mockGetTrash.mockResolvedValue(page([], []));
+    renderScreen();
+    expect(await screen.findByText("Trash is empty")).toBeTruthy();
+    expect(screen.getByText("Files you delete come here first, so you can put them back if you change your mind.")).toBeTruthy();
+    expect(screen.queryByTestId("empty-trash")).toBeNull();
+  });
+
+  it("says a trashed folder with nothing left is empty", async () => {
+    mockParams = { folderId: "d1", name: "September" };
+    mockGetTrash.mockResolvedValue(page([], []));
+    renderScreen();
+    expect(await screen.findByText("This folder is empty")).toBeTruthy();
+  });
+
+  it("shows the error state, not 'Trash is empty', when the read fails, and Try again reads again", async () => {
+    mockGetTrash.mockRejectedValueOnce(new Error("offline"));
+    renderScreen();
+    expect(await screen.findByText("We couldn't load the trash")).toBeTruthy();
+    expect(screen.queryByText("Trash is empty")).toBeNull();
+    fireEvent.press(screen.getByTestId("trash-error-retry"));
+    expect(await screen.findByText("September")).toBeTruthy();
+  });
+});

@@ -5,7 +5,7 @@ import { Icon } from "@/ui/Icon";
 import * as FileSystem from "expo-file-system/legacy";
 import { useQueryClient } from "@tanstack/react-query";
 import { Text } from "@/ui/Text";
-import { ErrorText } from "@/ui/ErrorText";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import { Button } from "@/ui/Button";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { toast } from "@/ui/toast";
@@ -183,7 +183,7 @@ function ContactCard(props: {
 export default function ContactsRoute() {
   const t = useT();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data: file, isLoading, isError } = useFile(id);
+  const { data: file, isLoading, isError, refetch } = useFile(id);
   const queryClient = useQueryClient();
   const { tokens } = useColorTheme();
   const activeWsId = useWorkspaceStore((s) => s.activeId);
@@ -261,6 +261,13 @@ export default function ContactsRoute() {
     [views, query],
   );
 
+  /** A new card at the end, opened for editing, with any search cleared so it is visible. */
+  const addContact = () => {
+    edit((d) => addCard(d, t("contacts.action.newContact")));
+    setEditingCard(views.length);
+    setQuery("");
+  };
+
   const onSave = async () => {
     if (!doc || !file || !activeWsId) return;
     setSaving(true);
@@ -310,18 +317,17 @@ export default function ContactsRoute() {
 
   if (isError || !file) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <Text className="text-destructive">{t("common.error.couldnTLoadFile")}</Text>
+      <View className="flex-1 bg-background">
+        <ErrorState testID="contacts-file-error" onRetry={() => void refetch()} />
       </View>
     );
   }
 
   if (phase === "error") {
     return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background px-8">
+      <View className="flex-1 bg-background">
         <Stack.Screen options={{ headerShown: true, title: file.name }} />
-        <ErrorText className="text-center text-destructive">{errorMessage}</ErrorText>
-        <View className="w-40"><Button title={t("common.retry")} onPress={load} testID="retry-contacts" /></View>
+        <ErrorState testID="contacts-error" body={errorMessage || undefined} onRetry={() => void load()} />
       </View>
     );
   }
@@ -359,11 +365,7 @@ export default function ContactsRoute() {
             <Pressable
               testID="contact-add"
               hitSlop={8}
-              onPress={() => {
-                edit((d) => addCard(d, t("contacts.action.newContact")));
-                setEditingCard(views.length);
-                setQuery("");
-              }}
+              onPress={addContact}
               accessibilityRole="button"
               accessibilityLabel={t("contacts.action.addContact")}
             >
@@ -376,12 +378,30 @@ export default function ContactsRoute() {
       <FlatList
         data={visible}
         keyExtractor={(item) => String(item.index)}
-        contentContainerClassName="p-4"
+        contentContainerClassName="flex-grow p-4"
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
-          <Text testID="contacts-empty" className="mt-8 text-center text-muted-foreground">
-            {views.length === 0 ? t("contacts.description.noContactsInThisFile") : t("contacts.description.noContactsMatchThatSearch")}
-          </Text>
+          views.length === 0 ? (
+            <EmptyState
+              testID="contacts-empty"
+              inset={false}
+              icon="people-outline"
+              cards="rows"
+              title={t("contacts.empty.noContactsInThisFile")}
+              body={editable ? t("contacts.description.addTheFirstOneThenSaveToKeepItInThisFile") : undefined}
+              primary={editable ? { label: t("contacts.action.addContact"), onPress: addContact, testID: "contacts-empty-add" } : undefined}
+            />
+          ) : (
+            <EmptyState
+              testID="contacts-empty"
+              inset={false}
+              icon="search"
+              cards="rows"
+              title={t("search.empty.noResultsForQuery", { query: query.trim() })}
+              body={t("common.description.checkTheSpellingOrTryOtherWords")}
+              primary={{ label: t("common.action.clearSearch"), onPress: () => setQuery(""), testID: "contacts-empty-clear" }}
+            />
+          )
         }
         renderItem={({ item }) => (
           <ContactCard

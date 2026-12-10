@@ -1,7 +1,7 @@
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import { Text } from "@/ui/Text";
-import { ErrorText } from "@/ui/ErrorText";
+import { ErrorState, InlineEmptyState } from "@/ui/EmptyState";
 import { Screen } from "@/ui/Screen";
 import { Section } from "@/ui/Section";
 import { Avatar } from "@/ui/Avatar";
@@ -40,10 +40,7 @@ export default function WorkspaceDashboardScreen() {
         {isLoading ? (
           <View className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : isError || !data ? (
-          <View className="flex-1 items-center justify-center">
-            <ErrorText className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>{t("dashboard.error.couldnTLoadYourDashboard")}</ErrorText>
-            <Text accessibilityRole="button" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
-          </View>
+          <ErrorState testID="dashboard-error" inset={false} onRetry={() => void refetch()} />
         ) : (
           <DashboardBody data={data} onOpen={openWorkspace} />
         )}
@@ -117,7 +114,15 @@ function DashboardBody({ data, onOpen }: { data: WorkspaceDashboardData; onOpen:
       {/* Workspaces you own */}
       <Section title={t("dashboard.heading.workspacesYouOwn")}>
         {owned.length === 0 ? (
-          <Text className="p-4 text-center text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>{t("dashboard.description.youDonTOwnAnyWorkspacesYet")}</Text>
+          <View className="p-3">
+            <InlineEmptyState
+              testID="dashboard-owned-empty"
+              icon="business"
+              cards="rows"
+              title={t("dashboard.empty.youDonTOwnAWorkspaceYet")}
+              body={t("dashboard.description.workspacesYouCreateUseYourStorageAndShowUpHere")}
+            />
+          </View>
         ) : owned.map((ws, i) => {
           const color = WS_SEGMENT_COLORS[i % WS_SEGMENT_COLORS.length];
           return (

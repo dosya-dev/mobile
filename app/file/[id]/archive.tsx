@@ -32,6 +32,7 @@ import { ArchiveList } from "@/archive/ArchiveList";
 import { planFolderSave, MAX_FOLDER_SAVE_FILES } from "@/archive/archiveSave";
 import { useArchiveSaveStore, type ArchiveSaveJob } from "@/archive/archiveSaveStore";
 import { IconButton } from "@/ui/IconButton";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 /** The body of `GET /api/files/:id/archive`. */
 interface ArchiveIndex {
@@ -112,6 +113,10 @@ export default function ArchiveRoute() {
     setError(null);
   }
 
+  // Bumped by Try again on a failed request, to run the fetch below once more.
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => { setError(null); setAttempt((n) => n + 1); };
+
   useEffect(() => {
     let cancelled = false;
     apiRequest<ArchiveIndex>(`/api/files/${id}/archive${version ? `?version=${version}` : ""}`)
@@ -135,7 +140,7 @@ export default function ArchiveRoute() {
     return () => {
       cancelled = true;
     };
-  }, [id, version]);
+  }, [id, version, attempt]);
 
   const tree = useMemo(() => (index ? buildArchiveTree(index.entries) : []), [index]);
 
@@ -315,22 +320,27 @@ export default function ArchiveRoute() {
         </View>
       )}
 
-      {error ? (
-        <View testID="archive-error" className="flex-1 items-center justify-center gap-2 px-8">
-          <Icon name="alert-circle-outline" size={28} color={tokens.mutedForeground} />
-          <Text className="text-center text-sm" style={{ color: tokens.mutedForeground }}>
-            {error.kind === "disk"
-              ? t("archive.description.thisFileIsnTAValidDiskImageHasErrorSelectTrueServerErrorOther", {
-                  hasError: error.serverMessage ? "true" : "false",
-                  serverError: error.serverMessage,
-                }).trim()
-              : error.kind === "zip"
-                ? t("archive.error.thisFileIsnTAValidZip")
-                : error.kind === "tooLarge"
-                  ? t("archive.error.thisArchiveIsTooLargeToListDownloadItToOpenItsContents")
-                  : t("archive.error.thisArchiveCouldNotBeOpened")}
-          </Text>
-        </View>
+      {error?.kind === "failed" ? (
+        // A request problem: the one failure where trying again can help.
+        <ErrorState testID="archive-error" onRetry={retry} />
+      ) : error ? (
+        // The file itself: not a zip, not a disk image we read, or too large
+        // to list. Trying again changes nothing, so there is no button.
+        <EmptyState
+          testID="archive-error"
+          error
+          icon="archive-outline"
+          cards="files"
+          title={t("archive.error.weCanTOpenThisArchive")}
+          body={error.kind === "disk"
+            ? t("archive.description.thisFileIsnTAValidDiskImageHasErrorSelectTrueServerErrorOther", {
+                hasError: error.serverMessage ? "true" : "false",
+                serverError: error.serverMessage,
+              }).trim()
+            : error.kind === "zip"
+              ? t("archive.error.thisFileIsnTAValidZip")
+              : t("archive.error.thisArchiveIsTooLargeToListDownloadItToOpenItsContents")}
+        />
       ) : !index ? (
         <View testID="archive-loading" className="flex-1 items-center justify-center">
           <ActivityIndicator color={tokens.mutedForeground} />
@@ -341,11 +351,12 @@ export default function ArchiveRoute() {
         // control or bidi characters - see archiveTree.ts) reports a non-zero
         // count and still has no row, and a folder can be empty while the
         // archive around it is not. Both used to draw a blank list.
-        <View className="flex-1 items-center justify-center px-8">
-          <Text className="text-center text-sm" style={{ color: tokens.mutedForeground }}>
-            {path.length === 0 ? t("common.description.thereIsNothingInsideThisArchive") : t("archive.description.thereIsNothingInThisFolder")}
-          </Text>
-        </View>
+        <EmptyState
+          testID="archive-empty"
+          icon={path.length === 0 ? "archive-outline" : "folder-open-outline"}
+          cards="files"
+          title={path.length === 0 ? t("archive.empty.thisArchiveIsEmpty") : t("files.description.thisFolderIsEmpty")}
+        />
       ) : (
         <>
           <ArchiveList nodes={currentNodes} onOpenDir={onOpenDir} onOpenFile={onOpenFile} onSave={onSaveNode} />

@@ -47,3 +47,30 @@ describe("RatingCard", () => {
     expect(screen.toJSON()).toBeNull();
   });
 });
+
+describe("ConversationList", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { useSupportChat } = require("./store") as typeof import("./store");
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ConversationList } = require("./parts") as typeof import("./parts");
+  afterEach(() => useSupportChat.getState().__reset());
+
+  it("says there are no conversations yet", () => {
+    const loadHistory = jest.fn(async () => {});
+    useSupportChat.setState({ history: [], historyFailed: false, loadHistory });
+    render(<ConversationList visible onClose={jest.fn()} />);
+    expect(screen.getByText("No conversations yet")).toBeTruthy();
+    expect(screen.getByText("Your chats with us show up here, so you can read them again later.")).toBeTruthy();
+    expect(loadHistory).toHaveBeenCalled();
+  });
+
+  it("says a failed read failed, not 'No conversations yet', and Try again reads again", () => {
+    const loadHistory = jest.fn(async () => {});
+    useSupportChat.setState({ history: [], historyFailed: true, loadHistory });
+    render(<ConversationList visible onClose={jest.fn()} />);
+    expect(screen.getByText("We couldn't load your conversations")).toBeTruthy();
+    expect(screen.queryByText("No conversations yet")).toBeNull();
+    fireEvent.press(screen.getByTestId("support-history-error-retry"));
+    expect(loadHistory).toHaveBeenCalledTimes(2);
+  });
+});

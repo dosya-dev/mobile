@@ -10,6 +10,7 @@ import { useT } from "@/lib/i18n";
 import { useVault } from "@/vault/store";
 import { UnlockCard } from "@/vault/ui/UnlockCard";
 import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 import { useAlbumVaultEnabled } from "@/vault/album/enabled";
 import { monthKey, type PhotoIndexEntry } from "@/vault/album/format.generated";
 import { useVaultAlbumSession, useVaultBackfill, useVaultIndex, useVaultTrips, type BackfillState } from "@/vault/album/hooks";
@@ -111,7 +112,7 @@ export default function VaultPhotosScreen() {
   const header = (
     <View>
       <PreparingBar state={backfill} />
-      {index.isError ? <ErrorText testID="vault-photos-error" className="px-4 py-3 text-sm text-destructive">{t("vault.album.loadError")}</ErrorText> : null}
+      {index.isError && index.data ? <ErrorText testID="vault-photos-stale" className="px-4 py-3 text-sm text-destructive">{t("vault.album.loadError")}</ErrorText> : null}
       {trips.length > 0 ? (
         <View className="pt-3">
           <Text accessibilityRole="header" className="px-4 pb-2 text-[15px] text-foreground" style={{ fontFamily: fonts.bold }}>{t("vault.album.trips")}</Text>
@@ -144,6 +145,9 @@ export default function VaultPhotosScreen() {
       <Stack.Screen options={{ headerShown: true, title: t("vault.album.photos") }} />
       {!enabled ? <VaultAlbumUnavailable t={t} /> : index.isLoading ? (
         <View className="flex-1 items-center justify-center"><ActivityIndicator color={tokens.mutedForeground} /></View>
+      ) : index.isError && !index.data ? (
+        // Nothing read: a failed load, never "no photos".
+        <ErrorState testID="vault-photos-error" icon="images-outline" cards="photos" title={t("vault.album.loadErrorTitle")} body={t("vault.description.yourFilesAreStillEncryptedAndSafe")} onRetry={() => void index.refetch()} />
       ) : (
         <PhotoSections
           testID="vault-photos-grid"
@@ -152,7 +156,7 @@ export default function VaultPhotosScreen() {
           header={header}
           labelFor={(e) => t("vault.album.openPhoto", { name: photoDateLabel(e) })}
           onPress={(e) => void openVaultPhoto(router, id, e)}
-          empty={index.isError ? null : <AlbumEmpty testID="vault-photos-empty" icon="images-outline" title={t("vault.album.noPhotos")} description={t("vault.album.noPhotosHint")} />}
+          empty={<AlbumEmpty testID="vault-photos-empty" icon="images-outline" title={t("vault.album.noPhotos")} description={t("vault.album.noPhotosHint")} />}
         />
       )}
     </View>

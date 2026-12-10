@@ -13,6 +13,7 @@ import { useAfterDismiss } from "@/ui/afterDismiss";
 import { rtlLine, useT } from "@/lib/i18n";
 import { formatShortDate } from "@/lib/format-locale";
 import { fonts } from "@/theme/fonts";
+import { InlineEmptyState } from "@/ui/EmptyState";
 import {
   createPasskeyCredential, isPasskeyCancelled, isPasskeySupported, passkeyFailureMessage,
 } from "@/auth/passkey";
@@ -97,19 +98,22 @@ export function PasskeysSection() {
       {isLoading ? (
         <View testID="passkeys-loading" className="items-center py-4"><ActivityIndicator /></View>
       ) : isError || !data ? (
-        <View className="px-4 py-4">
-          <Text className="mb-2 text-sm text-destructive" style={{ fontFamily: fonts.regular }}>
-            {t("security.error.weCouldNotLoadYourPasskeys")}
-          </Text>
-          <Text testID="passkeys-retry" className="text-primary" onPress={() => refetch()} style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
+        <View className="px-4 pb-4 pt-3">
+          <InlineEmptyState
+            testID="passkeys-error"
+            error
+            icon="key-outline"
+            cards="rows"
+            title={t("security.error.weCouldntLoadYourPasskeys")}
+            body={t("common.description.nothingIsLostCheckYourConnectionAndTryAgain")}
+            action={{ label: t("common.action.tryAgain"), onPress: () => void refetch(), testID: "passkeys-retry" }}
+          />
         </View>
       ) : (
         <>
           {passkeys.length === 0 ? (
             <View className="px-4 pt-3">
-              <Text testID="passkeys-empty" className="text-sm text-foreground" style={{ fontFamily: fonts.regular }}>
-                {t("security.status.noPasskeysYet")}
-              </Text>
+              <InlineEmptyState testID="passkeys-empty" icon="key-outline" cards="rows" title={t("security.status.noPasskeysYet")} />
             </View>
           ) : (
             <View className="mt-2">

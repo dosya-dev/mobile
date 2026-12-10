@@ -11,6 +11,7 @@ import { toast } from "@/ui/toast";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
+import { InlineEmptyState } from "@/ui/EmptyState";
 import { useT } from "@/lib/i18n";
 import { getTeam } from "@/workspace/api";
 import type { AlbumMember } from "../api";
@@ -102,6 +103,29 @@ export function MembersSheet({ visible, wsId, workspaceName, albumId, ownerId, m
             </View>
             <View className="mx-5 my-1 h-px bg-border" />
             {team.isLoading ? <ActivityIndicator className="py-4" /> : null}
+            {team.isError ? (
+              <View className="px-5 py-2">
+                <InlineEmptyState
+                  testID="album-members-error"
+                  icon="people-outline"
+                  cards="rows"
+                  error
+                  title={t("album.error.couldntLoadPeople")}
+                  body={t("common.description.nothingIsLostCheckYourConnectionAndTryAgain")}
+                  action={{ label: t("common.action.tryAgain"), onPress: () => void team.refetch() }}
+                />
+              </View>
+            ) : team.isSuccess && people.length === 0 ? (
+              <View className="px-5 py-2">
+                <InlineEmptyState
+                  testID="album-members-empty"
+                  icon="people-outline"
+                  cards="rows"
+                  title={t("album.empty.nobodyElseIsInThisWorkspaceYet")}
+                  body={t("album.description.invitePeopleToTheWorkspaceThenTickThemHere")}
+                />
+              </View>
+            ) : null}
             {people.map((p) => {
               const on = picked.has(p.user_id);
               return (

@@ -182,10 +182,11 @@ function Loading() {
   return <View className="flex-1 items-center justify-center"><ActivityIndicator accessibilityLabel={t("common.status.loading")} /></View>;
 }
 
-function Failed({ error }: { error: unknown }) {
+/** A failed read: Music switched off here (no retry), else the failed-load state with Try again. */
+function Failed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const t = useT();
   if (isMusicNotEnabled(error)) return <MusicEmpty testID="music-off" title={t("music.empty.musicIsNotAvailableInThisWorkspace")} />;
-  return <MusicEmpty icon="alert-circle-outline" title={t("common.error.somethingWentWrong")} />;
+  return <MusicEmpty testID="music-error" icon="alert-circle-outline" title={t("common.error.weCouldntLoadThis")} description={t("music.description.yourSongsAreStillHere")} onRetry={onRetry} />;
 }
 
 /** True once Listen now's counts say the library has no songs (the home read is shared and cached). */
@@ -199,7 +200,7 @@ function SongsTab({ wsId, q, onGetStarted }: { wsId: string; q: string; onGetSta
   if (empty && !q) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   return (
     <View className="flex-1" testID="music-tab-songs">
-      <SongList wsId={wsId} params={q ? { q } : {}} sourceName={t("music.label.songs")} emptyTitle={t("music.empty.noSongsFound")} />
+      <SongList wsId={wsId} params={q ? { q } : {}} sourceName={t("music.label.songs")} emptyTitle={t("music.empty.noSongsFound")} emptyBody={t("common.description.checkTheSpellingOrTryOtherWords")} />
     </View>
   );
 }
@@ -211,7 +212,7 @@ function ListenTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => v
   const home = useMusicHome(wsId);
   const pull = usePullRefresh(() => home.refetch());
   if (home.isLoading) return <Loading />;
-  if (home.isError) return <Failed error={home.error} />;
+  if (home.isError) return <Failed error={home.error} onRetry={() => void home.refetch()} />;
   if (libraryIsEmpty(home.data)) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   const recent = (home.data?.recent ?? []).slice(0, 4);
   const open = (r: MusicRecent) => {
@@ -221,7 +222,7 @@ function ListenTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => v
   return (
     <ScrollView testID="music-listen" contentContainerStyle={{ padding: 16, paddingBottom: 32, flexGrow: 1 }} refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={tokens.primary} />}>
       {recent.length === 0 ? (
-        <MusicEmpty title={t("music.empty.nothingPlayedYet")} />
+        <MusicEmpty testID="music-recent-empty" inset={false} title={t("music.empty.nothingPlayedYet")} description={t("music.description.songsAndPlaylistsYouPlayShowUpHere")} />
       ) : (
         <>
           <Text className="mb-3 text-[18px] text-foreground" style={{ fontFamily: fonts.bold }} accessibilityRole="header">{t("music.heading.jumpBackIn")}</Text>
@@ -256,7 +257,7 @@ function PlaylistsTab({ wsId, onNew, onGetStarted }: { wsId: string; onNew: () =
   const savedIds = useOfflineStore((s) => s.savedFileIds);
   const empty = useLibraryEmpty(wsId);
   if (lists.isLoading) return <Loading />;
-  if (lists.isError) return <Failed error={lists.error} />;
+  if (lists.isError) return <Failed error={lists.error} onRetry={() => void lists.refetch()} />;
   if (empty && (lists.data ?? []).length === 0) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   return (
     <FlatList
@@ -274,11 +275,13 @@ function PlaylistsTab({ wsId, onNew, onGetStarted }: { wsId: string; onNew: () =
         />
       )}
       ListEmptyComponent={
-        <MusicEmpty title={t("music.empty.noPlaylistsYet")} description={t("music.description.noPlaylistsYet")}>
-          <Pressable testID="music-new-empty" accessibilityRole="button" onPress={onNew} className="min-h-[44px] justify-center">
-            <Text style={{ color: tokens.primaryText, fontFamily: fonts.medium }}>{t("music.action.newPlaylist")}</Text>
-          </Pressable>
-        </MusicEmpty>
+        <MusicEmpty
+          testID="music-playlists-empty"
+          icon="list-outline"
+          title={t("music.empty.noPlaylistsYet")}
+          description={t("music.description.noPlaylistsYet")}
+          primary={{ label: t("music.action.newPlaylist"), onPress: onNew, testID: "music-new-empty" }}
+        />
       }
       contentContainerStyle={{ paddingBottom: 32, flexGrow: 1 }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={tokens.primary} />}
@@ -302,8 +305,9 @@ function AlbumsTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => v
   const listPins = useMusicListPins();
   const savedIds = useOfflineStore((s) => s.savedFileIds);
   if (mine.isLoading || tags.isLoading) return <Loading />;
-  if (mine.isError) return <Failed error={mine.error} />;
-  if (tags.isError) return <Failed error={tags.error} />;
+  const retryAlbums = () => { void mine.refetch(); void tags.refetch(); };
+  if (mine.isError) return <Failed error={mine.error} onRetry={retryAlbums} />;
+  if (tags.isError) return <Failed error={tags.error} onRetry={retryAlbums} />;
   const yours = mine.data ?? [];
   if (empty && yours.length === 0) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   return (
@@ -318,7 +322,7 @@ function AlbumsTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => v
       ))}
       <SectionTitle>{t("music.heading.fromYourSongTags")}</SectionTitle>
       {tagAlbums.length === 0 ? (
-        yours.length === 0 ? <MusicEmpty title={t("music.empty.noAlbumsYet")} description={t("music.description.noAlbumsInYourSongTags")} /> : <Text className="px-4 py-2 text-[14px] text-muted-foreground">{t("music.description.noAlbumsInYourSongTags")}</Text>
+        yours.length === 0 ? <MusicEmpty testID="music-albums-empty" icon="albums-outline" compact fill={false} title={t("music.empty.noAlbumsYet")} description={t("music.description.noAlbumsInYourSongTags")} /> : <Text className="px-4 py-2 text-[14px] text-muted-foreground">{t("music.description.noAlbumsInYourSongTags")}</Text>
       ) : (
         tagAlbums.map((a) => (
           <ListRow
@@ -344,7 +348,7 @@ function ArtistsTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => 
   const artists = useMemo(() => lib.data?.pages.flatMap((p) => p.items as TagArtist[]) ?? [], [lib.data]);
   const empty = useLibraryEmpty(wsId);
   if (lib.isLoading) return <Loading />;
-  if (lib.isError) return <Failed error={lib.error} />;
+  if (lib.isError) return <Failed error={lib.error} onRetry={() => void lib.refetch()} />;
   if (empty && artists.length === 0) return <MusicEmptyLibrary onGetStarted={onGetStarted} />;
   return (
     <FlatList
@@ -361,7 +365,7 @@ function ArtistsTab({ wsId, onGetStarted }: { wsId: string; onGetStarted: () => 
           onPress={() => router.push({ pathname: "/music/artists/[key]", params: { key: item.key } })}
         />
       )}
-      ListEmptyComponent={<MusicEmpty title={t("music.empty.noArtistsYet")} />}
+      ListEmptyComponent={<MusicEmpty testID="music-artists-empty" icon="people-outline" title={t("music.empty.noArtistsYet")} description={t("music.description.songsWithAnArtistTagShowUpHere")} />}
       onEndReached={() => { if (lib.hasNextPage && !lib.isFetchingNextPage) void lib.fetchNextPage(); }}
       onEndReachedThreshold={0.6}
       contentContainerStyle={{ paddingBottom: 32, flexGrow: 1 }}

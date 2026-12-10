@@ -212,7 +212,7 @@ describe("the player screen", () => {
   it("is Turkish when nothing is queued", async () => {
     const r = await renderPlayer("tr");
     expect(r.leftover()).toEqual([]);
-    expect(screen.getByText(moduleT("audio.description.nothingPlaying"))).toBeTruthy();
+    expect(screen.getByText(moduleT("audio.empty.nothingPlaying"))).toBeTruthy();
   });
 
   it("is Turkish with a queue, its header and the track sheet", async () => {
@@ -583,7 +583,7 @@ describe("the book reader", () => {
     const s = await renderInLocale(<SearchSheet visible hits={[]} searching={false} error={null} onQuery={jest.fn()} onSelect={jest.fn()} onClose={jest.fn()} onBack={jest.fn()} />, "tr");
     expect(s.leftover()).toEqual([]);
     fireEvent.changeText(screen.getByTestId("search-input"), "zz");
-    await waitFor(() => expect(screen.getByText(moduleT("reader.description.noResultsForTrimmed", { trimmed: "zz" }))).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(moduleT("search.empty.noResultsForQuery", { query: "zz" }))).toBeTruthy());
   });
 
   it("the stage labels, error copy and PDF outline fallback follow the language", async () => {

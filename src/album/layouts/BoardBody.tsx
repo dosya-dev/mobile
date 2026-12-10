@@ -7,7 +7,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { fonts } from "@/theme/fonts";
@@ -23,7 +22,7 @@ import { useLibrary } from "@/library/hooks";
 import { mergeLibraryPages } from "@/library/grouping";
 import type { LibraryItem, LibrarySort } from "@/library/api";
 import { LAYOUT_LABEL_KEY } from "@/album/layout";
-import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 import type { AlbumBodyProps } from "./types";
 
 const GAP = 6;
@@ -89,9 +88,7 @@ export function BoardBody({ wsId, albumId, album, selecting, selected, onToggle,
   }
   if (q.isError) {
     return (
-      <AlbumEmpty testID="board-error" icon="alert-circle-outline" title={t("album.error.weCouldNotLoadThis")}>
-        <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void q.refetch()} />
-      </AlbumEmpty>
+      <ErrorState testID="board-error" icon="images-outline" cards="photos" body={t("album.memories.errorBody")} onRetry={() => void q.refetch()} />
     );
   }
   if (files.length === 0) return empty;

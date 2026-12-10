@@ -226,6 +226,24 @@ describe("memory story", () => {
     expect(mockUndismiss).toHaveBeenCalledWith("w1", "day:02-29");
   });
 
+  it("a read with no photos left is an empty state, not the error", async () => {
+    mockItems.mockResolvedValue({ card: CARD, items: [] });
+    renderStory();
+    expect(await screen.findByTestId("memory-empty")).toBeTruthy();
+    expect(screen.queryByTestId("memory-error")).toBeNull();
+    expect(screen.getByText("No photos left in this memory")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("memory-empty-close"));
+    expect(mockBack).toHaveBeenCalled();
+  });
+
+  it("Try again after a failed read reads the memory again", async () => {
+    mockItems.mockRejectedValueOnce(new Error("429"));
+    renderStory();
+    expect(await screen.findByTestId("memory-error")).toBeTruthy();
+    fireEvent.press(screen.getByText("Try again"));
+    await waitFor(() => expect(mockItems).toHaveBeenCalledTimes(2));
+  });
+
   it("a failed read says so, with Try again", async () => {
     mockItems.mockRejectedValue(new Error("429"));
     renderStory();

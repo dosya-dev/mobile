@@ -24,6 +24,7 @@ import { useT } from "@/lib/i18n";
 import { byteCount } from "@/lib/format-locale";
 import { richText } from "@/lib/rich-text";
 import type { T } from "@/i18n/translator";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 /**
  * What the recipient sees.
@@ -156,7 +157,18 @@ export default function ShareView() {
       {gate === "loading" ? (
         <View className="flex-1 items-center justify-center"><ActivityIndicator /></View>
       ) : gate === "error" ? (
-        <Centered icon="alert-circle-outline" title={errorCopy(t, loadError).title} body={errorCopy(t, loadError).body} tone="destructive" />
+        loadError === "other" ? (
+          // A request problem, so the one error with a way forward: open it again.
+          <ErrorState
+            testID="share-error"
+            title={errorCopy(t, loadError).title}
+            body={errorCopy(t, loadError).body}
+            onRetry={() => void load(pathId)}
+          />
+        ) : (
+          // Turned off, expired or gone: trying again changes nothing.
+          <EmptyState testID="share-gone" error icon="link-outline" cards="files" title={errorCopy(t, loadError).title} body={errorCopy(t, loadError).body} />
+        )
       ) : gate === "recipient" ? (
         <RecipientGate token={token!} onVerified={() => void load(pathId)} />
       ) : gate === "password" ? (
@@ -178,7 +190,7 @@ export default function ShareView() {
           />
         </View>
       ) : (
-        <Centered icon="document-outline" title={t("shared-link.heading.nothingToShow")} body={t("shared-link.description.thisLinkResolvedToNoFiles")} />
+        <EmptyState testID="share-nothing" icon="document-outline" cards="files" title={t("shared-link.heading.nothingToShow")} body={t("shared-link.description.thisLinkResolvedToNoFiles")} />
       )}
 
       {gate === "ready" ? (
@@ -263,17 +275,6 @@ function Chip({ icon, label }: { icon: string; label: string }) {
     <View className="flex-row items-center gap-1 rounded-full border border-border px-2 py-0.5">
       <Icon name={icon as never} size={10} color={tokens.mutedForeground} />
       <Text className="text-[10px] text-muted-foreground">{label}</Text>
-    </View>
-  );
-}
-
-function Centered({ icon, title, body, tone }: { icon: string; title: string; body: string; tone?: "destructive" }) {
-  const { tokens } = useColorTheme();
-  return (
-    <View className="flex-1 items-center justify-center gap-2 px-10">
-      <Icon name={icon as never} size={30} color={tone === "destructive" ? tokens.destructive : tokens.mutedForeground} />
-      <Text className="text-center text-base text-foreground" style={{ fontFamily: fonts.bold }}>{title}</Text>
-      <Text className="text-center text-xs text-muted-foreground">{body}</Text>
     </View>
   );
 }
@@ -426,6 +427,15 @@ function FolderBrowser({ payload, onOpenFolder }: { payload: SharePayload; onOpe
           {folder.breadcrumb.map((b) => b.name).join(" / ") || folder.root_name}
         </Text>
       </View>
+      {folder.subfolders.length === 0 && payload.files.length === 0 ? (
+        <EmptyState
+          testID="shared-folder-empty"
+          icon="folder-open-outline"
+          cards="files"
+          title={t("shared-link.label.thisFolderIsEmpty")}
+          body={t("shared-link.description.thePersonWhoSharedItHasNotPutAnythingInItYet")}
+        />
+      ) : (
       <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
         {folder.subfolders.map((sub) => (
           <Pressable
@@ -451,10 +461,8 @@ function FolderBrowser({ payload, onOpenFolder }: { payload: SharePayload; onOpe
             </View>
           </View>
         ))}
-        {folder.subfolders.length === 0 && payload.files.length === 0 ? (
-          <Text className="py-10 text-center text-xs text-muted-foreground">{t("shared-link.label.thisFolderIsEmpty")}</Text>
-        ) : null}
       </ScrollView>
+      )}
     </View>
   );
 }

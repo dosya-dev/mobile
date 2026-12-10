@@ -125,4 +125,23 @@ describe("TeamsScreen", () => {
     await waitFor(() => expect(mockChange).toHaveBeenCalledWith("m2", "role_c2"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("M2 is now Uploader"));
   });
+
+  it("a failed member list is an error with Try again, and Try again refetches", async () => {
+    mockTeam.mockReset();
+    mockTeam.mockRejectedValueOnce(new Error("forbidden")).mockResolvedValueOnce({ members: [member("m2")] });
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("team-error")).toBeTruthy());
+    expect(screen.getByTestId("team-error-title")).toHaveTextContent("We couldn't load the members");
+    expect(screen.queryByTestId("team-empty")).toBeNull();
+    fireEvent.press(screen.getByTestId("team-error-retry"));
+    await waitFor(() => expect(screen.getByTestId("member-m2")).toBeTruthy());
+    expect(mockTeam).toHaveBeenCalledTimes(2);
+  });
+
+  it("an empty member list shows the inline empty card", async () => {
+    mockTeam.mockResolvedValue({ members: [] });
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("team-empty")).toBeTruthy());
+    expect(screen.getByTestId("team-empty-title")).toHaveTextContent("No members");
+  });
 });

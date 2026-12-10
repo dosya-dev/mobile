@@ -224,12 +224,24 @@ export default function MemoryStoryScreen() {
   let stage;
   if (query.isPending) {
     stage = <ActivityIndicator testID="memory-loading" color="#ffffff" accessibilityLabel={t("common.status.loading")} />;
-  } else if (!query.data || !current) {
+  } else if (!query.data) {
     // The error stage only without photos: a failed re-read keeps the list.
+    // White on the story's black, so the shared EmptyState (theme colours) is not used here.
     stage = (
       <View testID="memory-error" className="items-center gap-3 px-8">
         <Text className="text-center text-sm text-white" style={{ fontFamily: fonts.medium }}>{t("album.memories.error")}</Text>
         <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void query.refetch()} />
+      </View>
+    );
+  } else if (!current) {
+    // Read fine, but nothing left to show (every photo hidden, moved or deleted): not an error.
+    stage = (
+      <View testID="memory-empty" className="items-center gap-2 px-8">
+        <Text accessibilityRole="header" className="text-center text-lg text-white" style={{ fontFamily: fonts.bold }}>{t("album.memories.noPhotosTitle")}</Text>
+        <Text className="text-center text-sm leading-5 text-white/70">{t("album.memories.noPhotosBody")}</Text>
+        <View className="mt-2">
+          <Button testID="memory-empty-close" title={t("common.close")} variant="ghost" onPress={close} />
+        </View>
       </View>
     );
   } else {

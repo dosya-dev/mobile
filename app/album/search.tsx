@@ -23,7 +23,6 @@ import { FlashList } from "@shopify/flash-list";
 import { Image as ExpoImage } from "expo-image";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import type { PersonasEngine } from "@dosya-dev/personas-engine";
-import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { IconButton } from "@/ui/IconButton";
 import { Text } from "@/ui/Text";
@@ -41,6 +40,7 @@ import { countryName, placeLabel } from "@/album/places";
 import { coverSource } from "@/album/components/AlbumCard";
 import { useAlbumSearchEnabled, useAlbumState, useAlbumWorkspace } from "@/album/useAlbumEnabled";
 import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 import { ContentNote, SEARCH_COLUMNS, SearchTile, rankedCells, searchCellType } from "@/album/components/SearchGrid";
 import type { PhotoRow } from "@/personas/device/engine-host";
 
@@ -435,9 +435,14 @@ function PhotoSearch({ wsId, initial }: { wsId: string; initial: string }) {
     body = <View className="flex-1 items-center justify-center"><ActivityIndicator testID="album-search-loading" accessibilityLabel={t("common.status.loading")} /></View>;
   } else if (phase.kind === "error") {
     body = (
-      <AlbumEmpty testID="album-search-error" icon="alert-circle-outline" title={t("album.search.error")}>
-        <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void run(active.raw)} />
-      </AlbumEmpty>
+      <ErrorState
+        testID="album-search-error"
+        icon="search-outline"
+        cards="photos"
+        title={t("album.search.errorTitle")}
+        body={t("shared-link.description.checkYourConnectionAndTryAgain")}
+        onRetry={() => void run(active.raw)}
+      />
     );
   } else {
     const { places, albums, items, content } = phase.r;
@@ -491,7 +496,13 @@ function PhotoSearch({ wsId, initial }: { wsId: string; initial: string }) {
               </ResultRow>
             ) : null}
             {items.length === 0 && !hasMore ? (
-              <AlbumEmpty testID="album-search-empty" icon="search-outline" title={t("album.search.noResults", { query: active.raw })} />
+              <AlbumEmpty
+                testID="album-search-empty"
+                icon="search-outline"
+                compact
+                title={t("album.search.noResults", { query: active.raw })}
+                description={places.length === 0 && albums.length === 0 ? t("common.description.checkTheSpellingOrTryOtherWords") : undefined}
+              />
             ) : null}
           </View>
         }

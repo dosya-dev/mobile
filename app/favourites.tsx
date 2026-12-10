@@ -1,5 +1,4 @@
-import { FlatList } from "react-native";
-import { Text } from "@/ui/Text";
+import { ActivityIndicator, FlatList, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
@@ -9,6 +8,7 @@ import { getFavourites } from "@/files/api";
 import { FileRow } from "@/files/FileRow";
 import { FolderRow } from "@/files/FolderRow";
 import { useT } from "@/lib/i18n";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 export default function FavouritesScreen() {
   const t = useT();
@@ -29,7 +29,25 @@ export default function FavouritesScreen() {
         renderItem={({ item }) => item.type === "folder"
           ? <FolderRow folder={item.item} onPress={() => router.push(`/folder/${item.item.id}`)} />
           : <FileRow file={item.item} onPress={() => router.push(`/file/${item.item.id}`)} />}
-        ListEmptyComponent={<Text className="text-center text-muted-foreground mt-8">{t("favourites.empty.noFavouritesYet")}</Text>}
+        contentContainerStyle={{ flexGrow: 1 }}
+        ListEmptyComponent={
+          // Loading first (or no workspace yet), then a failed read, then empty:
+          // a failure must never read as "no favourites".
+          q.isError ? (
+            <ErrorState testID="favourites-error" title={t("favourites.error.weCouldntLoadYourFavourites")} onRetry={() => void q.refetch()} />
+          ) : !q.data ? (
+            <View testID="favourites-loading" className="mt-8 items-center"><ActivityIndicator accessibilityLabel={t("common.status.loading")} /></View>
+          ) : (
+            <EmptyState
+              testID="favourites-empty"
+              icon="star-outline"
+              cards="files"
+              title={t("favourites.empty.keepWhatMattersClose")}
+              body={t("favourites.description.openAFilesMenuAndChooseAddToFavourites")}
+              primary={{ label: t("upload.action.goToMyFiles"), onPress: () => router.navigate("/(tabs)/(files)") }}
+            />
+          )
+        }
       />
     </SafeAreaView>
   );

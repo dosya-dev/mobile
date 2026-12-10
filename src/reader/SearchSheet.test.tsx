@@ -71,7 +71,7 @@ it("renders hits and selecting one passes its cfi", () => {
 it("shows the no-results copy when a query has no hits", () => {
   const { getByTestId, getByText } = render(<SearchSheet {...props} hits={[]} searching={false} />);
   fireEvent.changeText(getByTestId("search-input"), "zzz");
-  getByText('No results for "zzz".');
+  getByText("No results for “zzz”");
 });
 
 it("shows the searching indicator while a search is in flight", () => {
@@ -90,23 +90,29 @@ it("fires Done and Menu from the header", () => {
   expect(onBack).toHaveBeenCalledTimes(1);
 });
 
-it("shows an inline error message instead of the hit list or the 'no results' copy", () => {
+it("shows the error state with Try again instead of the hit list or the 'no results' copy", () => {
+  const onQuery = jest.fn();
   const { getByTestId, getByText, queryByText } = render(
-    <SearchSheet {...props} error="Search failed. Try again." hits={[]} searching={false} />,
+    <SearchSheet {...props} onQuery={onQuery} error="TypeError: x is undefined" hits={[]} searching={false} />,
   );
   fireEvent.changeText(getByTestId("search-input"), "zzz");
-  getByText("Search failed. Try again.");
-  expect(queryByText('No results for "zzz".')).toBeNull();
+  getByText("We couldn't search right now");
+  // The engine's raw script error is not copy for the reader.
+  expect(queryByText("TypeError: x is undefined")).toBeNull();
+  onQuery.mockClear();
+  fireEvent.press(getByTestId("search-error-retry"));
+  expect(onQuery).toHaveBeenCalledWith("zzz");
+  expect(queryByText("No results for “zzz”")).toBeNull();
 });
 
 it("resets the query when the sheet closes, so reopening does not show a stale 'No results'", () => {
   const { getByTestId, getByText, queryByText, rerender } = render(<SearchSheet {...props} />);
   fireEvent.changeText(getByTestId("search-input"), "zzz");
-  getByText('No results for "zzz".');
+  getByText("No results for “zzz”");
 
   rerender(<SearchSheet {...props} visible={false} />);
   rerender(<SearchSheet {...props} visible={true} />);
 
-  expect(queryByText('No results for "zzz".')).toBeNull();
+  expect(queryByText("No results for “zzz”")).toBeNull();
   expect(getByTestId("search-input").props.value).toBe("");
 });

@@ -26,6 +26,7 @@ import {
 } from "@/requests/status";
 import { localDigits } from "@/lib/format-locale";
 import { IconButton } from "@/ui/IconButton";
+import { ErrorState, InlineEmptyState } from "@/ui/EmptyState";
 
 /**
  * One file request: the link, what arrived, who was asked, and the controls.
@@ -154,20 +155,7 @@ export default function RequestDetailScreen() {
     return (
       <SafeAreaView className="flex-1 bg-background" edges={["bottom"]}>
         <Stack.Screen options={{ headerShown: true, title: t("file-requests.heading.request") }} />
-        <View className="mt-16 items-center px-8" testID="detail-error">
-          <Icon name="cloud-offline-outline" size={26} color={tokens.mutedForeground} />
-          <Text className="mt-2 text-center text-sm text-muted-foreground">
-            {t("file-requests.error.couldNotLoadThisRequest")}
-          </Text>
-          <Pressable
-            testID="detail-retry"
-            accessibilityRole="button"
-            onPress={() => void uploadsQ.refetch()}
-            className="mt-3 rounded-lg border border-border px-3 py-1.5"
-          >
-            <Text className="text-xs text-foreground">{t("common.retry")}</Text>
-          </Pressable>
-        </View>
+        <ErrorState testID="detail-error" title={t("file-requests.error.weCouldntLoadThisRequest")} onRetry={() => void uploadsQ.refetch()} />
       </SafeAreaView>
     );
   }
@@ -234,9 +222,16 @@ export default function RequestDetailScreen() {
         {/* ── uploads ─────────────────────────────────────────── */}
         <SectionHeading label={t("file-requests.label.uploadsUploadsCount", { uploadsCount: localDigits(uploads.length) })} />
         {uploads.length === 0 ? (
-          <Text testID="uploads-empty" className="px-5 py-3 text-sm text-muted-foreground">
-            {t("file-requests.description.nothingUploadedYet")}
-          </Text>
+          <View className="px-5 py-2">
+            <InlineEmptyState
+              testID="uploads-empty"
+              icon="cloud-upload-outline"
+              cards="files"
+              title={t("file-requests.empty.nothingUploadedYet")}
+              body={t("file-requests.description.filesPeopleSendThroughTheLinkShowUpHere")}
+              action={closed ? undefined : { label: t("common.action.share"), onPress: () => void Share.share({ message: request.url }) }}
+            />
+          </View>
         ) : (
           uploads.map((u: UploadRow) => (
             <View key={u.id} testID={`upload-${u.id}`} className="flex-row items-center gap-3 border-b border-border px-5 py-3">
@@ -270,10 +265,31 @@ export default function RequestDetailScreen() {
           ) : null}
         </View>
 
-        {recipients.length === 0 ? (
-          <Text testID="recipients-empty" className="px-5 py-3 text-sm text-muted-foreground">
-            {t("file-requests.description.nobodyHasBeenInvitedTheLinkWorksOnItsOwn")}
-          </Text>
+        {/* A failed read is not "nobody was invited". */}
+        {recipientsQ.isError ? (
+          <View className="px-5 py-2">
+            <InlineEmptyState
+              testID="recipients-error"
+              error
+              icon="mail-outline"
+              cards="rows"
+              title={t("common.error.weCouldntLoadThis")}
+              body={t("common.description.nothingIsLostCheckYourConnectionAndTryAgain")}
+              action={{ label: t("common.action.tryAgain"), onPress: () => void recipientsQ.refetch(), testID: "recipients-retry" }}
+            />
+          </View>
+        ) : recipientsQ.isLoading ? (
+          <View testID="recipients-loading" className="items-center py-4"><ActivityIndicator color={tokens.primary} /></View>
+        ) : recipients.length === 0 ? (
+          <View className="px-5 py-2">
+            <InlineEmptyState
+              testID="recipients-empty"
+              icon="mail-outline"
+              cards="rows"
+              title={t("file-requests.empty.nobodyInvitedYet")}
+              body={t("file-requests.description.theLinkWorksOnItsOwnWithoutInvitingAnyone")}
+            />
+          </View>
         ) : (
           recipients.map((r) => (
             <RecipientRowView

@@ -102,6 +102,7 @@ import {
   SkipForward,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Square,
   SquareCheck,
   SquareMinus,
@@ -303,6 +304,7 @@ const ICONS = {
   "swap-vertical-outline": ArrowUpDown,
   "tablet-portrait": Tablet,
   "videocam-outline": Video,
+  "sparkles": Sparkles,
 } as const;
 
 export type IconName = keyof typeof ICONS;

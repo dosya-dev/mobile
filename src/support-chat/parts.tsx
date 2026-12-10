@@ -11,6 +11,7 @@ import { DosyaLogo } from "@/ui/brand-icons";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useLocale, useT } from "@/lib/i18n";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import { inputStartAlign } from "@/lib/direction";
 import { chatAttachmentSource, personaAvatarUri } from "./api";
 import { useSupportChat, type ThreadMessage } from "./store";
@@ -205,6 +206,7 @@ export function ConversationList({ visible, onClose }: { visible: boolean; onClo
   const { locale } = useLocale();
   const { tokens } = useColorTheme();
   const history = useSupportChat((s) => s.history);
+  const historyFailed = useSupportChat((s) => s.historyFailed);
   const loadHistory = useSupportChat((s) => s.loadHistory);
   const viewConversation = useSupportChat((s) => s.viewConversation);
   const fmt = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
@@ -221,7 +223,24 @@ export function ConversationList({ visible, onClose }: { visible: boolean; onClo
         <FlatList
           data={history}
           keyExtractor={(c) => c.id}
-          ListEmptyComponent={<Text className="p-6 text-center text-sm text-muted-foreground">{t("support-chat.label.noConversationsYet")}</Text>}
+          contentContainerStyle={{ flexGrow: 1 }}
+          ListEmptyComponent={historyFailed ? (
+            <ErrorState
+              testID="support-history-error"
+              icon="chatbubble-ellipses-outline"
+              cards="rows"
+              title={t("support-chat.error.weCouldntLoadYourConversations")}
+              onRetry={() => void loadHistory()}
+            />
+          ) : (
+            <EmptyState
+              testID="support-history-empty"
+              icon="chatbubble-ellipses-outline"
+              cards="rows"
+              title={t("support-chat.label.noConversationsYet")}
+              body={t("support-chat.description.yourChatsWithUsShowUpHere")}
+            />
+          )}
           renderItem={({ item: c }) => (
             <Pressable
               accessibilityRole="button"

@@ -6,7 +6,6 @@ import { Text } from "@/ui/Text";
 import { Icon } from "@/ui/Icon";
 import { IconButton } from "@/ui/IconButton";
 import { Button } from "@/ui/Button";
-import { ErrorText } from "@/ui/ErrorText";
 import { ActionSheet } from "@/ui/ActionSheet";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { PromptDialog } from "@/ui/PromptDialog";
@@ -16,6 +15,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
 import { LAYOUT_LABEL_KEY } from "@/album/layout";
 import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 import { useVault } from "@/vault/store";
 import { UnlockCard } from "@/vault/ui/UnlockCard";
 import { useAlbumVaultEnabled } from "@/vault/album/enabled";
@@ -134,10 +134,15 @@ export default function VaultAlbumScreen() {
     );
   }
   if (!album) {
+    // A failed read gets Try again; a read that found no such album says it is gone.
     return (
       <View className="flex-1 bg-background">
         {header}
-        <ErrorText testID="vault-album-error" className="px-4 py-6 text-sm text-destructive">{t("vault.album.loadError")}</ErrorText>
+        {albumQ.isError ? (
+          <ErrorState testID="vault-album-error" icon="images-outline" cards="photos" title={t("vault.album.loadErrorTitle")} body={t("vault.description.yourFilesAreStillEncryptedAndSafe")} onRetry={() => void albumQ.refetch()} />
+        ) : (
+          <AlbumEmpty testID="vault-album-gone" icon="images-outline" title={t("album.empty.thisAlbumIsGoneOrNotSharedWithYou")} />
+        )}
       </View>
     );
   }
@@ -188,7 +193,15 @@ export default function VaultAlbumScreen() {
         labelFor={(e) => t("vault.album.openPhoto", { name: photoDateLabel(e) })}
         onPress={onTile}
         onLongPress={onLong}
-        empty={<AlbumEmpty testID="vault-album-empty" icon="images-outline" title={t("vault.album.emptyAlbum")} />}
+        empty={
+          <AlbumEmpty
+            testID="vault-album-empty"
+            icon="images-outline"
+            compact
+            title={t("vault.album.emptyAlbum")}
+            description={t("vault.album.emptyAlbumHint")}
+          />
+        }
       />
 
       {selected ? (
@@ -282,6 +295,8 @@ export default function VaultAlbumScreen() {
             entries={index.data ?? []}
             exclude={inAlbum}
             busy={mutate.isPending}
+            error={index.isError && !index.data}
+            onRetry={() => void index.refetch()}
             onClose={() => setAdding(false)}
             onAdd={(ids) =>
               run({ type: "add", fileIds: ids }, () => {

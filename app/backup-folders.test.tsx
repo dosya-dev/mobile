@@ -96,5 +96,18 @@ describe("BackupFolders", () => {
     mockListBackupAlbums.mockResolvedValue([]);
     render(<BackupFolders />);
     expect(await screen.findByTestId("no-albums")).toBeTruthy();
+    expect(screen.getByTestId("no-albums-title")).toHaveTextContent("No folders found");
+    // Photo access is granted in Settings, so the button goes there.
+    const { Linking } = require("react-native");
+    const open = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
+    fireEvent.press(screen.getByTestId("no-albums-settings"));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("a library read that throws shows the empty state instead of reading forever", async () => {
+    mockListBackupAlbums.mockRejectedValue(new Error("permission denied"));
+    render(<BackupFolders />);
+    expect(await screen.findByTestId("no-albums")).toBeTruthy();
+    expect(screen.queryByTestId("albums-loading")).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { ApiError } from "@/api/errors";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ListScreen from "./[id]";
 import { addItems, deleteMusicList, getLibrary, setMembers, getMusicList, listItems, reorderItems, removeItems, StaleOrderError } from "@/music/api";
@@ -61,6 +62,23 @@ beforeEach(() => {
 });
 
 describe("Playlist and album page", () => {
+  it("a failed read is the error state with Try again, not \"couldn't find\"", async () => {
+    mockGet.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(detail("viewer"));
+    renderIt();
+    expect(await screen.findByTestId("music-list-detail-error")).toBeTruthy();
+    expect(screen.queryByText("We couldn’t find this playlist")).toBeNull();
+    fireEvent.press(screen.getByTestId("music-list-detail-error-retry"));
+    expect(await screen.findByTestId("music-list-songs")).toBeTruthy();
+  });
+
+  it("a 404 says the playlist is gone, without a retry", async () => {
+    mockGet.mockRejectedValue(new ApiError("not found", 404));
+    renderIt();
+    expect(await screen.findByTestId("music-list-missing")).toBeTruthy();
+    expect(screen.getByText("We couldn’t find this playlist")).toBeTruthy();
+    expect(screen.queryByText("Try again")).toBeNull();
+  });
+
   it("viewer sees no edit controls", async () => {
     mockGet.mockResolvedValue(detail("viewer"));
     renderIt();
@@ -199,6 +217,14 @@ describe("Playlist and album page", () => {
     expect(screen.getByText(/3 songs/)).toBeTruthy();
   });
 
+  it("album rows keep their track number and show each song's cover", async () => {
+    mockGet.mockResolvedValue(detail("viewer", "album"));
+    renderIt();
+    const row = await screen.findByTestId("music-item-a");
+    expect(within(row).getByText("1")).toBeTruthy();
+    expect(within(row).queryAllByTestId(/^music-cover/).length).toBeGreaterThan(0);
+  });
+
   describe("Save offline", () => {
     const holds = (ids: string[]) => act(() => { useMusicListPinStore.setState({ byList: ids.length ? { L1: ids } : {} }); });
     const onPhone = (ids: string[]) => act(() => { useOfflineStore.setState({ savedFileIds: new Set(ids) }); });
@@ -281,5 +307,35 @@ describe("Playlist and album page", () => {
       await holds(["a", "b"]);
       expect(screen.getByText("1 song isn’t saved.")).toBeTruthy();
     });
+  });
+});
+
+describe("Playlist empty and error states", () => {
+  it("an empty playlist says so and offers Add songs to an editor", async () => {
+    mockGet.mockResolvedValue(detail("editor"));
+    mockItems.mockResolvedValue({ items: [], hiddenCount: 0 });
+    renderIt();
+    expect(await screen.findByTestId("music-list-empty")).toBeTruthy();
+    expect(screen.getByText("Songs you add to this playlist show up here.")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("music-list-empty-primary"));
+    expect(await screen.findByTestId("add-songs-search")).toBeTruthy();
+  });
+
+  it("a viewer gets no Add songs on an empty playlist", async () => {
+    mockGet.mockResolvedValue(detail("viewer"));
+    mockItems.mockResolvedValue({ items: [], hiddenCount: 0 });
+    renderIt();
+    expect(await screen.findByTestId("music-list-empty")).toBeTruthy();
+    expect(screen.queryByTestId("music-list-empty-primary")).toBeNull();
+  });
+
+  it("failed songs show the error state, not 'No songs yet', and Try again reads again", async () => {
+    mockGet.mockResolvedValue(detail("editor"));
+    mockItems.mockRejectedValueOnce(new Error("offline"));
+    renderIt();
+    expect(await screen.findByText("We couldn't load these songs")).toBeTruthy();
+    expect(screen.queryByTestId("music-list-empty")).toBeNull();
+    fireEvent.press(screen.getByTestId("music-list-error-retry"));
+    expect(await screen.findByText("Song a")).toBeTruthy();
   });
 });

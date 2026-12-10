@@ -41,7 +41,7 @@ beforeEach(() => {
 describe("PlayerScreen", () => {
   it("shows an empty state when nothing is queued", () => {
     const { getByText } = renderIt();
-    expect(getByText("Nothing playing.")).toBeTruthy();
+    expect(getByText("Nothing playing")).toBeTruthy();
   });
 
   it("renders track metadata and wires every control", () => {

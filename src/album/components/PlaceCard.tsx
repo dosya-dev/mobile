@@ -9,11 +9,15 @@ import { useT } from "@/lib/i18n";
 import type { PlaceTrip } from "../api";
 import { tripRange, tripTitle } from "../places";
 import { coverSource } from "./AlbumCard";
+import { TripMiniMap } from "./TripMiniMap";
+
+const NO_STOPS: never[] = [];
 
 /**
  * One trip on the Places tab, drawn like an album card: a square 2×2
  * collage of up to four photos (one photo fills the square, two split it,
  * three put the first on the left), the places, then the dates and count.
+ * The trip's route sits in the square's bottom-end corner, as on web.
  */
 export const PlaceCard = memo(function PlaceCard({ trip, onPress }: { trip: PlaceTrip; onPress: () => void }) {
   const t = useT();
@@ -39,6 +43,8 @@ export const PlaceCard = memo(function PlaceCard({ trip, onPress }: { trip: Plac
         ) : (
           <Collage ids={covers} />
         )}
+        {/* `stops` is absent from a response an older server sent. */}
+        <TripMiniMap stops={trip.stops ?? NO_STOPS} />
       </View>
       <Text className="mt-2 text-[15px] text-foreground" style={{ fontFamily: fonts.bold }} numberOfLines={2}>{title}</Text>
       <Text className="mt-0.5 text-xs text-muted-foreground" numberOfLines={1}>{`${range} · ${count}`}</Text>

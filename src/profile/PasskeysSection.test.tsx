@@ -162,3 +162,20 @@ it("offers a retry when the list cannot load", () => {
   fireEvent.press(screen.getByTestId("passkeys-retry"));
   expect(refetch).toHaveBeenCalled();
 });
+
+it("with no passkeys, shows the inline empty card and still offers Add a passkey", () => {
+  withData("password", []);
+  render(<PasskeysSection />);
+  expect(screen.getByTestId("passkeys-empty-title")).toHaveTextContent("No passkeys yet");
+  expect(screen.getByTestId("passkey-add")).toBeTruthy();
+});
+
+it("a failed load is an inline error with Try again, never the empty copy", () => {
+  const refetch = jest.fn();
+  mockHook.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+  render(<PasskeysSection />);
+  expect(screen.getByTestId("passkeys-error-title")).toHaveTextContent("We couldn't load your passkeys");
+  expect(screen.queryByTestId("passkeys-empty")).toBeNull();
+  fireEvent.press(screen.getByTestId("passkeys-retry"));
+  expect(refetch).toHaveBeenCalledTimes(1);
+});

@@ -24,6 +24,7 @@ import { IconButton } from "@/ui/IconButton";
 import { Icon, type IconName } from "@/ui/Icon";
 import { fonts } from "@/theme/fonts";
 import { useAlbumVaultEnabled } from "@/vault/album/enabled";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import { useVaultAlbumUploads } from "@/vault/album/hooks";
 
 /**
@@ -103,6 +104,17 @@ export default function VaultSpaceFolderScreen() {
       return () => { alive = false; };
     }, [id, folderId, status]),
   );
+
+  /** Try again after a failed open or listing: the same steps as a focus. */
+  const reload = () => {
+    void (async () => {
+      const store = useVault.getState();
+      if (store.activeSpaceId !== id && !(await store.openSpace(id))) return;
+      await useVault.getState().refreshFolder(folderId);
+    })();
+  };
+  // Opening the Space or listing this folder failed (the store's error is one of those two sentences).
+  const loadFailed = entries.length === 0 && (error === t("vault.error.couldnTLoadThisFolder") || error === t("vault.error.couldnTOpenTheSpace"));
 
   /** The plaintext copy the picker made in the app's cache, best effort. */
   const forgetCopy = (uri: string) => {
@@ -224,7 +236,7 @@ export default function VaultSpaceFolderScreen() {
         onDismiss={dismiss}
       />
 
-      {error ? <ErrorText className="px-5 py-3 text-sm text-destructive">{error}</ErrorText> : null}
+      {error && !loadFailed ? <ErrorText className="px-5 py-3 text-sm text-destructive">{error}</ErrorText> : null}
 
       <FlatList
         data={entries}
@@ -257,9 +269,20 @@ export default function VaultSpaceFolderScreen() {
           />
         )}
         ListEmptyComponent={
-          <View testID="vault-folder-empty" className="flex-1 items-center justify-center px-8">
-            <Text className="text-center text-muted-foreground">{t("vault.description.thisSpaceIsEmptyAddPhotosOrFilesWithTheButton")}</Text>
-          </View>
+          loadFailed ? (
+            // The listing (or opening the Space) failed: not "empty". Try again re-opens and re-lists.
+            <ErrorState testID="vault-folder-error" icon="lock-closed-outline" cards="files" title={error ?? undefined} body={t("vault.description.yourFilesAreStillEncryptedAndSafe")} onRetry={reload} />
+          ) : (
+            <EmptyState
+              testID="vault-folder-empty"
+              icon={folderId === "root" ? "lock-closed-outline" : "folder-open-outline"}
+              cards="files"
+              compact={showAlbumRows}
+              title={folderId === "root" ? t("vault.empty.thisSpaceIsEmpty") : t("files.description.thisFolderIsEmpty")}
+              body={t("vault.description.filesYouAddAreEncryptedOnThisPhoneBeforeTheyUpload")}
+              primary={{ label: t("vault.action.addToThisSpace"), onPress: () => setAdding(true), testID: "vault-folder-empty-add" }}
+            />
+          )
         }
       />
 

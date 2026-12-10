@@ -30,6 +30,7 @@ import { personaHref, type PersonaCard } from "@/personas/api";
 import { FaceAvatar } from "@/personas/FaceAvatar";
 import { usePersonasEntry } from "@/personas/hooks";
 import { IconButton } from "@/ui/IconButton";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 const TABS: { key: SearchTab; label: MessageKey }[] = [
   { key: "all", label: "common.label.all" },
@@ -83,6 +84,13 @@ function NameSearch({ wsId, initialQuery }: { wsId: string | null; initialQuery:
   const showSuggestions = q.trim().length >= 2 && people.length > 0;
 
   const rows = searchRows(search.data, tab, sort);
+  const typed = q.trim();
+  // A failed name search says so; it never reads as "no results".
+  const failed = !!typed && search.isError;
+  const noResults = !!typed && !failed && !(showContent && (contentHasHits || contentPending));
+  // The empty state already says we looked inside files, so the content
+  // section's own "no matches" line would only repeat it.
+  const showContentFooter = showContent && !(noResults && content.state === "ok");
   const sortActions: SheetAction[] = SORTS.map((s) => ({
     label: t(s.label),
     icon: sort === s.key ? "checkmark" : "swap-vertical-outline",
@@ -150,10 +158,21 @@ function NameSearch({ wsId, initialQuery }: { wsId: string | null; initialQuery:
               ? <FolderRow folder={item.item} onPress={() => router.push({ pathname: "/folder/[id]", params: { id: item.item.id, name: item.item.name } })} />
               : <FileRow file={item.item} onPress={() => router.push(`/file/${item.item.id}`)} />
           }
-          ListEmptyComponent={q.trim() && !(showContent && (contentHasHits || contentPending))
-            ? <Text className="mt-8 text-center text-muted-foreground">{t("search.empty.noResults")}</Text>
-            : null}
-          ListFooterComponent={showContent
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={failed ? (
+            <ErrorState compact testID="search-error" title={t("search.error.weCouldntSearchRightNow")} onRetry={() => void search.refetch()} />
+          ) : noResults ? (
+            <EmptyState
+              compact
+              testID="search-empty"
+              icon="search-outline"
+              cards="files"
+              title={t("search.empty.noResultsForQuery", { query: isolateInRtl(typed) })}
+              body={showContent ? t("search.description.weLookedAtNamesAndInsideYourFiles") : t("search.description.weLookedAtFileAndFolderNames")}
+              primary={{ label: t("common.action.clearSearch"), onPress: () => setQ("") }}
+            />
+          ) : null}
+          ListFooterComponent={showContentFooter
             ? <ContentResults content={content as Exclude<ContentState, { state: "hidden" }>} onOpen={(f) => router.push(`/file/${f.id}`)} />
             : null}
         />

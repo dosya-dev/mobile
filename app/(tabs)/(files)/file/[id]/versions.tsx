@@ -1,6 +1,6 @@
-import { FlatList, View } from "react-native";
+import { ActivityIndicator, FlatList, View } from "react-native";
 import { Text } from "@/ui/Text";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { getVersions } from "@/files/api";
 import { useFileMutations } from "@/files/mutationHooks";
@@ -9,6 +9,7 @@ import { formatBytes, formatDate } from "@/files/format";
 import { toast } from "@/ui/toast";
 import { rtlLine, useT } from "@/lib/i18n";
 import { localDigits } from "@/lib/format-locale";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 export default function VersionsScreen() {
   const t = useT();
@@ -16,11 +17,47 @@ export default function VersionsScreen() {
   const { id, ut } = useLocalSearchParams<{ id: string; ut?: string }>();
   const q = useQuery({ queryKey: ["versions", id, ut ?? null], queryFn: () => getVersions(id, ut) });
   const mut = useFileMutations();
+  const router = useRouter();
+  const versions = q.data?.versions ?? [];
+  // Only the current copy (or nothing at all): there is nothing to go back to.
+  const noEarlier = !!q.data && versions.filter((v) => v.version_number !== q.data?.current).length === 0;
+  const header = <Stack.Screen options={{ headerShown: true, title: t("files.heading.versionHistory") }} />;
+  if (q.isLoading) {
+    return (
+      <View testID="versions-loading" className="flex-1 items-center justify-center bg-background">
+        {header}
+        <ActivityIndicator accessibilityLabel={t("common.status.loading")} />
+      </View>
+    );
+  }
+  if (q.isError) {
+    return (
+      <View className="flex-1 bg-background">
+        {header}
+        <ErrorState testID="versions-error" title={t("files.error.weCouldntLoadTheVersions")} onRetry={() => void q.refetch()} />
+      </View>
+    );
+  }
+  if (noEarlier) {
+    return (
+      <View className="flex-1 bg-background">
+        {header}
+        <EmptyState
+          testID="versions-empty"
+          icon="time-outline"
+          cards="files"
+          title={t("files.empty.noEarlierVersionsYet")}
+          body={t("files.description.whenYouUploadANewCopyOfThisFileWeKeepTheOldOne")}
+          primary={{ label: t("files.action.backToFile"), onPress: () => router.back() }}
+        />
+      </View>
+    );
+  }
   return (
     <View className="flex-1 bg-background">
-      <Stack.Screen options={{ headerShown: true, title: t("files.heading.versionHistory") }} />
+      {header}
       <FlatList
-        data={q.data?.versions ?? []}
+        data={versions}
         keyExtractor={(v) => v.id}
         renderItem={({ item }) => {
           const isCurrent = item.version_number === q.data?.current;

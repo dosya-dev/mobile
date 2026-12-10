@@ -107,8 +107,11 @@ describe("Memories settings", () => {
     mockPrefs.mockRejectedValue(new Error("boom"));
     renderScreen();
     expect(await screen.findByTestId("memories-settings-error")).toBeTruthy();
-    expect(screen.getByText("We couldn't load your Memories settings. Try again.")).toBeTruthy();
-    expect(screen.getByText("Try again")).toBeTruthy();
+    expect(screen.getByText("We couldn't load your Memories settings")).toBeTruthy();
+    expect(screen.queryByText("Nothing hidden")).toBeNull();
+    const calls = mockPrefs.mock.calls.length;
+    fireEvent.press(screen.getByTestId("memories-settings-error-retry"));
+    await waitFor(() => expect(mockPrefs.mock.calls.length).toBeGreaterThan(calls));
   });
 
   it("does not read the prefs while Memories are not enabled, and says Memories (not Album) are not available", async () => {

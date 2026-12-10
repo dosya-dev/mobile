@@ -443,7 +443,8 @@ describe("library", () => {
     __resetI18nForTests();
     mockLib("photos", { isError: true });
     await renderInLocale(<LibraryBrowser workspaceId="w1" kind="photos" layout="grid" />, "en");
-    expect(screen.getByText("Couldn't load photos.")).toBeTruthy();
+    expect(screen.getByText("We couldn't load this")).toBeTruthy();
+    expect(screen.getByText("Try again")).toBeTruthy();
   });
 
   it("switches language in place while mounted", async () => {
@@ -573,7 +574,7 @@ describe("Vault front screen", () => {
     resetVault({ spaces: [] });
     await renderInLocale(<VaultScreen />, "tr");
     await waitFor(() => expect(screen.getByTestId("vault-new-space")).toBeTruthy());
-    expect(screen.getByText(moduleT("vault.description.noSpacesYetInThisWorkspace"))).toBeTruthy();
+    expect(screen.getByText(moduleT("vault.empty.noSpacesYet"))).toBeTruthy();
     expect(leftover("tr", ["Vault"])).toEqual([]);
     __resetI18nForTests();
 
@@ -726,7 +727,7 @@ describe("Vault Space folder screen", () => {
     mockPickPhotos.mockRejectedValue(new Error("x"));
     await renderInLocale(<VaultSpaceFolderScreen />, "tr");
     await waitFor(() => expect(screen.getByTestId("vault-folder-empty")).toBeTruthy());
-    expect(screen.getByText(moduleT("vault.description.thisSpaceIsEmptyAddPhotosOrFilesWithTheButton"))).toBeTruthy();
+    expect(screen.getByText(moduleT("vault.empty.thisSpaceIsEmpty"))).toBeTruthy();
     expect(leftover("tr")).toEqual([]);
     fireEvent.press(screen.getByTestId("vault-add"));
     fireEvent.press(screen.getByText(moduleT("vault.label.uploadAFile")));

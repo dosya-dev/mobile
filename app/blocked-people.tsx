@@ -9,6 +9,7 @@ import { toast } from "@/ui/toast";
 import { useT } from "@/lib/i18n";
 import { richText } from "@/lib/rich-text";
 import { fonts } from "@/theme/fonts";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import { BLOCKS_KEY, listBlocks, unblockPerson, type BlockedPerson } from "@/moderation/api";
 
 function displayName(p: BlockedPerson): string {
@@ -44,24 +45,25 @@ export default function BlockedPeopleScreen() {
     <>
       <Stack.Screen options={{ headerShown: true, title: t("moderation.heading.blockedPeople") }} />
       <Screen underNativeHeader title={t("moderation.heading.blockedPeople")}>
-        <Text className="mb-3 text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>
-          {t("moderation.description.blockedPeopleExplainer")}
-        </Text>
+        {/* With nobody blocked, the explainer moves into the empty state. */}
+        {people.length > 0 ? (
+          <Text className="mb-3 text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>
+            {t("moderation.description.blockedPeopleExplainer")}
+          </Text>
+        ) : null}
         {q.isLoading ? (
           <View testID="blocked-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
         ) : q.isError ? (
-          <View className="flex-1 items-center justify-center">
-            <Text className="mb-3 text-destructive" style={{ fontFamily: fonts.regular }}>
-              {t("moderation.error.couldNotLoadBlockedPeople")}
-            </Text>
-            <Pressable accessibilityRole="button" testID="blocked-retry" onPress={() => void q.refetch()} hitSlop={8}>
-              <Text className="text-primary" style={{ fontFamily: fonts.medium }}>{t("common.retry")}</Text>
-            </Pressable>
-          </View>
+          <ErrorState testID="blocked-error" inset={false} onRetry={() => void q.refetch()} />
         ) : people.length === 0 ? (
-          <Text testID="blocked-empty" className="mt-10 text-center text-muted-foreground">
-            {t("moderation.empty.youHaventBlockedAnyone")}
-          </Text>
+          <EmptyState
+            testID="blocked-empty"
+            inset={false}
+            icon="ban-outline"
+            cards="rows"
+            title={t("moderation.empty.nobodyIsBlocked")}
+            body={t("moderation.description.blockedPeopleExplainer")}
+          />
         ) : (
           <View className="overflow-hidden rounded-lg border border-border bg-card">
             <FlatList

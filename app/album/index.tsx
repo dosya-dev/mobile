@@ -14,7 +14,6 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useRouter } from "expo-router";
-import { Button } from "@/ui/Button";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { toast } from "@/ui/toast";
@@ -40,6 +39,7 @@ import { PlaceCard } from "@/album/components/PlaceCard";
 import { NewAlbumSheet } from "@/album/components/NewAlbumSheet";
 import { AddToAlbumSheet } from "@/album/components/AddToAlbumSheet";
 import { AlbumEmpty, SelectionBar, TimelineGrid, useSelection } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 
 export default function AlbumScreen() {
   const t = useT();
@@ -210,16 +210,19 @@ function AlbumsTab({ wsId }: { wsId: string }) {
   // An album is a folder: a role that may not create folders gets no New album (the server would refuse).
   const canCreate = usePermissions().can("create_folders");
 
-  const newButton = <Button testID="album-new-button" title={t("album.label.newAlbum")} onPress={() => setNaming(true)} />;
-
   let body;
   if (albums.isLoading) {
     body = <View className="flex-1 items-center justify-center"><ActivityIndicator /></View>;
   } else if (albums.isError) {
     body = (
-      <AlbumEmpty icon="alert-circle-outline" title={t("album.error.weCouldNotLoadThis")}>
-        <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void albums.refetch()} />
-      </AlbumEmpty>
+      <ErrorState
+        testID="album-list-error"
+        icon="albums-outline"
+        cards="photos"
+        title={t("album.error.weCouldntLoadYourAlbums")}
+        body={t("album.memories.errorBody")}
+        onRetry={() => void albums.refetch()}
+      />
     );
   } else {
     body = (
@@ -247,9 +250,14 @@ function AlbumsTab({ wsId }: { wsId: string }) {
           ) : null
         }
         ListEmptyComponent={
-          <AlbumEmpty testID="album-list-empty" icon="albums-outline" title={kind ? t("album.empty.noAlbumsOfKind", { kind }) : t("album.empty.noAlbumsYet")} description={t("album.description.gatherPhotosFromAnyFolderTheyStayWhereTheyAre")}>
-            {canCreate ? newButton : null}
-          </AlbumEmpty>
+          <AlbumEmpty
+            testID="album-list-empty"
+            icon="albums-outline"
+            inset={false}
+            title={kind ? t("album.empty.noAlbumsOfKind", { kind }) : t("album.empty.noAlbumsYet")}
+            description={t("album.description.gatherPhotosFromAnyFolderTheyStayWhereTheyAre")}
+            primary={canCreate ? { label: t("album.label.newAlbum"), onPress: () => setNaming(true), testID: "album-new-button" } : undefined}
+          />
         }
         refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={tokens.primary} />}
       />
@@ -329,9 +337,13 @@ function PlacesTab({ wsId }: { wsId: string }) {
   if (trips.isError) {
     return (
       <View className="flex-1" testID="album-places">
-        <AlbumEmpty icon="alert-circle-outline" title={t("album.error.weCouldNotLoadThis")}>
-          <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void trips.refetch()} />
-        </AlbumEmpty>
+        <ErrorState
+          testID="places-error"
+          icon="location-outline"
+          cards="photos"
+          body={t("album.memories.errorBody")}
+          onRetry={() => void trips.refetch()}
+        />
       </View>
     );
   }
@@ -354,7 +366,7 @@ function PlacesTab({ wsId }: { wsId: string }) {
           )
         }
         ListEmptyComponent={
-          <AlbumEmpty testID="places-empty" icon="location-outline" title={t("album.empty.noPlacesYet")} description={t("album.description.photosAndVideosWithACameraLocationShowUpHere")} />
+          <AlbumEmpty testID="places-empty" icon="location-outline" inset={false} title={t("album.empty.noPlacesYet")} description={t("album.description.photosAndVideosWithACameraLocationShowUpHere")} />
         }
         ListFooterComponent={
           data.length > 0 && truncated ? (
@@ -399,7 +411,7 @@ function ArchiveTab({ wsId }: { wsId: string }) {
         onToggle={sel.toggle}
         viewerTitle={t("album.label.archive")}
         viewerArchiveMode="unarchive"
-        empty={<AlbumEmpty testID="album-archive-empty" icon="archive-outline" title={t("album.empty.nothingArchivedYet")} />}
+        empty={<AlbumEmpty testID="album-archive-empty" icon="archive-outline" fill={false} title={t("album.empty.nothingArchivedYet")} description={t("album.description.photosYouArchiveShowUpHere")} />}
       />
       {sel.selecting ? (
         <SelectionBar

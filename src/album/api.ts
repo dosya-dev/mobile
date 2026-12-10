@@ -182,6 +182,17 @@ export interface PlaceTrip {
   /** Up to four photos for the card's collage. */
   cover_file_ids: string[];
   places: PlaceSummary[];
+  /** The route: every place in the order the trip reached it. Absent on an older server, which then draws no mini-map. */
+  stops?: TripStop[];
+}
+
+/** One stop on a trip's route, as the Places card's mini-map draws it. */
+export interface TripStop {
+  key: string;
+  name: string;
+  count: number;
+  latitude: number;
+  longitude: number;
 }
 
 /** One place's photos and videos inside a trip, in the Library's row shape. */

@@ -144,6 +144,8 @@ interface SupportChatState {
   personaOnline: boolean;
   /** Past and current conversations, newest first (loaded on demand). */
   history: ConversationListItem[];
+  /** The last loadHistory failed; the list shows an error with Try again (not "no conversations"). */
+  historyFailed: boolean;
   /** A history conversation shown read-only, or null for the active one. */
   viewing: string | null;
   historyMessages: ChatMessage[];
@@ -193,6 +195,7 @@ const initial = () => ({
   persona: null as Persona | null,
   personaOnline: false,
   history: [] as ConversationListItem[],
+  historyFailed: false,
   viewing: null as string | null,
   historyMessages: [] as ChatMessage[],
   lastError: null as ConversationError | null,
@@ -550,8 +553,11 @@ export const useSupportChat = create<SupportChatState>((set, get) => {
 
     loadHistory: async () => {
       try {
-        set({ history: await fetchConversations() });
-      } catch { /* the list keeps what it had; the sheet shows its empty state */ }
+        set({ history: await fetchConversations(), historyFailed: false });
+      } catch {
+        // The list keeps what it had; with nothing to show the sheet says the read failed.
+        set({ historyFailed: true });
+      }
     },
 
     viewConversation: async (id) => {

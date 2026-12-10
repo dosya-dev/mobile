@@ -186,3 +186,14 @@ describe("mobile support chat store", () => {
     expect(restErrorCode(new ApiError("Something else", 409))).toBeNull();
   });
 });
+
+describe("loadHistory", () => {
+  it("flags a failed read so the list can say so, and clears it on the next success", async () => {
+    (rest.fetchConversations as jest.Mock).mockRejectedValueOnce(new Error("offline"));
+    await useSupportChat.getState().loadHistory();
+    expect(useSupportChat.getState().historyFailed).toBe(true);
+    (rest.fetchConversations as jest.Mock).mockResolvedValueOnce([]);
+    await useSupportChat.getState().loadHistory();
+    expect(useSupportChat.getState().historyFailed).toBe(false);
+  });
+});

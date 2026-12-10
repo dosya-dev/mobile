@@ -17,6 +17,7 @@ import {
 import { ActivityEntry } from "@/activity/ActivityEntry";
 import { ActivityFilterSheet } from "@/activity/ActivityFilterSheet";
 import { localDigits } from "@/lib/format-locale";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 function countFilters(f: ActivityFilters): number {
   return f.categories.length + f.actions.length + f.userIds.length;
@@ -108,39 +109,44 @@ export default function ActivityScreen() {
         data={rows}
         keyExtractor={(r) => r.id}
         renderItem={({ item }) => <ActivityEntry row={item} now={now} />}
+        contentContainerStyle={{ flexGrow: 1 }}
         ListEmptyComponent={
           q.isLoading ? (
             <View className="mt-10 items-center"><ActivityIndicator color={tokens.primary} /></View>
+          ) : q.isError ? (
+            // Nothing loaded at all: a failed first page, not an empty feed.
+            <ErrorState testID="activity-load-error" onRetry={() => void q.refetch()} />
+          ) : filtered ? (
+            // An empty feed that the user filtered into needs the way out,
+            // not just the bad news.
+            <EmptyState
+              testID="activity-empty"
+              icon="options-outline"
+              cards="rows"
+              title={t("activity.empty.nothingMatchesTheseFilters")}
+              body={t("activity.description.tryFewerFiltersOrClearThemToSeeEverything")}
+              primary={{ label: t("activity.action.clearFilters"), onPress: () => setFilters(NO_FILTERS), testID: "activity-clear-filters" }}
+            />
           ) : (
-            <View className="mt-10 items-center px-8">
-              <Text className="text-center text-muted-foreground" testID="activity-empty">
-                {filtered ? t("activity.description.nothingMatchesTheseFilters") : t("activity.description.nothingHasHappenedHereYet")}
-              </Text>
-              {/* An empty feed that the user filtered into needs the way out,
-                  not just the bad news. */}
-              {filtered ? (
-                <Pressable
-                  testID="activity-clear-filters"
-                  accessibilityRole="button"
-                  onPress={() => setFilters(NO_FILTERS)}
-                  className="mt-3 rounded-lg border border-border px-3 py-1.5"
-                >
-                  <Text className="text-xs text-foreground">{t("activity.action.clearFilters")}</Text>
-                </Pressable>
-              ) : null}
-            </View>
+            <EmptyState
+              testID="activity-empty"
+              icon="pulse"
+              cards="rows"
+              title={t("activity.empty.nothingHasHappenedYet")}
+              body={t("activity.description.whenSomeoneAddsSharesOrChangesSomethingHereItShowsUpHere")}
+            />
           )
         }
         ListFooterComponent={
           <View className="items-center gap-2 py-4">
             {/* A failed page keeps the rows already loaded and offers a retry,
                 rather than emptying the list under someone mid-read. */}
-            {q.isError ? (
+            {q.isError && rows.length > 0 ? (
               <Text className="text-xs text-destructive" testID="activity-error">
                 {t("activity.error.couldNotLoadMoreTryAgain")}
               </Text>
             ) : null}
-            {q.hasNextPage || q.isError ? (
+            {q.hasNextPage || (q.isError && rows.length > 0) ? (
               <Pressable
                 testID="activity-load-more"
                 accessibilityRole="button"

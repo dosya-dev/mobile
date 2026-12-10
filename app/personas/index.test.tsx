@@ -52,7 +52,9 @@ it("shows a spinner until the engine answers, then Try again when it could not l
   expect(screen.getByTestId("personas-loading")).toBeTruthy();
   act(() => fakeHost.set({ status: null, error: new Error("offline") }));
   rerender(<PersonasScreen />);
-  expect(screen.getByText("Personas could not be loaded.")).toBeTruthy();
+  // The failed-load state, never the "nobody found" copy.
+  expect(screen.getByText("We couldn't load this")).toBeTruthy();
+  expect(screen.queryByText("No people found yet")).toBeNull();
   fireEvent.press(screen.getByTestId("personas-retry"));
   expect(fakeHost.refresh).toHaveBeenCalled();
 });
@@ -90,6 +92,7 @@ it("says nobody was found yet once everything is read and nobody shows", () => {
   fakeHost.set({ status: { ...READY, read: 10, total: 10 } });
   render(<PersonasScreen />);
   expect(screen.getByText("No people found yet")).toBeTruthy();
+  expect(screen.getByTestId("personas-empty-body")).toHaveTextContent("A face needs to appear in at least 3 photos before it shows here.");
   expect(screen.queryByTestId("personas-grid")).toBeNull();
 });
 

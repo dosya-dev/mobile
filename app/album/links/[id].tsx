@@ -31,6 +31,8 @@ import { formatRelative, formatShortDate } from "@/lib/format-locale";
 import type { AlbumLink, LinkComment } from "@/album/api";
 import { useAlbum, useAlbumLinks, useAlbumLinkWrites, useLinkComments } from "@/album/hooks";
 import { useAlbumLinksEnabled, useAlbumWorkspace } from "@/album/useAlbumEnabled";
+import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 /** Live links first, then the rest, newest first within each. */
 function ordered(links: AlbumLink[]): AlbumLink[] {
@@ -104,15 +106,21 @@ export default function LinkActivityScreen() {
   let body;
   if (!wsId || links.isLoading || album.isLoading) {
     body = <View className="flex-1 items-center justify-center"><ActivityIndicator testID="link-activity-loading" accessibilityLabel={t("common.status.loading")} /></View>;
-  } else if (links.isError || album.isError || !linksOn) {
+  } else if (!linksOn) {
+    // Album links are switched off here: nothing to retry.
+    body = <AlbumEmpty testID="link-activity-off" icon="link-outline" title={t("album.links.notAvailable")} />;
+  } else if (links.isError || album.isError) {
     body = (
-      <View className="flex-1 items-center justify-center gap-3 px-8">
-        <Text className="text-center text-sm text-muted-foreground">{t("album.error.weCouldNotLoadThis")}</Text>
-        {linksOn ? <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => { void links.refetch(); void album.refetch(); }} /> : null}
-      </View>
+      <ErrorState
+        testID="link-activity-error"
+        icon="link-outline"
+        cards="photos"
+        body={t("album.memories.errorBody")}
+        onRetry={() => { void links.refetch(); void album.refetch(); }}
+      />
     );
   } else if (!link) {
-    body = <View className="flex-1 items-center justify-center px-8"><Text testID="link-activity-empty" className="text-center text-sm text-muted-foreground">{t("album.links.noComments")}</Text></View>;
+    body = <AlbumEmpty testID="link-activity-empty" icon="link-outline" title={t("album.links.noLinksTitle")} description={t("album.links.noLinksBody")} />;
   } else {
     const canWrite = link.can.moderate;
     body = (
@@ -161,10 +169,26 @@ export default function LinkActivityScreen() {
             </View>
           ) : null}
           ListEmptyComponent={
-            thread.isLoading ? <ActivityIndicator className="py-6" /> : (
-              <Text testID="link-activity-no-comments" className="py-6 text-center text-sm text-muted-foreground">
-                {thread.isError ? t("album.error.weCouldNotLoadThis") : t("album.links.noComments")}
-              </Text>
+            thread.isLoading ? <ActivityIndicator className="py-6" /> : thread.isError ? (
+              <ErrorState
+                testID="link-activity-comments-error"
+                compact
+                inset={false}
+                icon="chatbubble-ellipses-outline"
+                cards="rows"
+                body={t("album.memories.errorBody")}
+                onRetry={() => void thread.refetch()}
+              />
+            ) : (
+              <EmptyState
+                testID="link-activity-no-comments"
+                compact
+                inset={false}
+                icon="chatbubble-ellipses-outline"
+                cards="rows"
+                title={t("album.links.noComments")}
+                body={t("album.links.noCommentsBody")}
+              />
             )
           }
           renderItem={({ item }) => <CommentRow comment={item} onMore={canWrite ? () => setMenuFor(item) : undefined} />}

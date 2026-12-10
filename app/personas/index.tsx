@@ -19,8 +19,6 @@ import { ActivityIndicator, RefreshControl, ScrollView, View } from "react-nativ
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useRouter } from "expo-router";
 import type { PersonasEngine } from "@dosya-dev/personas-engine";
-import { Button } from "@/ui/Button";
-import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
 import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
@@ -36,6 +34,7 @@ import { PersonasGrid } from "@/personas/Grid";
 import { PersonasProgressCard } from "@/personas/ProgressCard";
 import { progressView } from "@/personas/progress";
 import { SettingsLink } from "@/personas/SettingsLink";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 
 export default function PersonasScreen() {
   const t = useT();
@@ -76,22 +75,14 @@ function Centered({ children }: { children: ReactNode }) {
 
 function WorkspacePersonas({ wsId, onFullScreen }: { wsId: string; onFullScreen: (on: boolean) => void }) {
   const t = useT();
-  const { tokens } = useColorTheme();
   const { engine, status, error, refresh } = usePersonasEngine(wsId);
 
   if (!engine || (!status && !error)) {
     return <Centered><ActivityIndicator testID="personas-loading" accessibilityLabel={t("common.status.loading")} /></Centered>;
   }
   if (!status) {
-    return (
-      <Centered>
-        <Icon name="people-outline" size={32} color={tokens.mutedForeground} />
-        <Text className="mt-3 text-center text-sm text-muted-foreground">{t("personas.error.couldNotLoadPersonas")}</Text>
-        <View className="mt-4">
-          <Button title={t("common.action.tryAgain")} variant="ghost" testID="personas-retry" onPress={refresh} />
-        </View>
-      </Centered>
-    );
+    // Try again is `personas-retry` (ErrorState names it after the testID).
+    return <ErrorState testID="personas" icon="people-outline" cards="photos" body={t("album.memories.errorBody")} onRetry={refresh} />;
   }
   if (status.state !== "ready") return <FirstRun wsId={wsId} state={status.state} engine={engine} onFullScreen={onFullScreen} />;
   return <PersonasOn engine={engine} status={status} />;
@@ -138,10 +129,14 @@ function PersonasOn({ engine, status }: { engine: PersonasEngine; status: ReadyS
         </View>
       ) : null}
       {personas.length === 0 && !reading ? (
-        <View className="items-center gap-2 px-8 py-10" testID="personas-empty">
-          <Icon name="people-outline" size={32} color={tokens.mutedForeground} />
-          <Text className="text-center text-sm text-foreground" style={{ fontFamily: fonts.medium }}>{t("personas.heading.noPeopleYet")}</Text>
-        </View>
+        <EmptyState
+          testID="personas-empty"
+          compact
+          icon="people-outline"
+          cards="photos"
+          title={t("personas.heading.noPeopleYet")}
+          body={t("personas.description.aFaceNeedsToAppearInAtLeastThreePhotos")}
+        />
       ) : null}
       {personas.length > 0 || reading ? <PersonasGrid engine={engine} personas={personas} reading={reading} /> : null}
     </ScrollView>

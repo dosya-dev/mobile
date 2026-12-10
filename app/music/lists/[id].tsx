@@ -25,10 +25,12 @@ import { musicRootKey, useMusicItems, useMusicList, useMusicMutations } from "@/
 import { useMusicState, useMusicWorkspace } from "@/music/useMusicEnabled";
 import { isPlayableTrack, musicItemToTrack } from "@/music/tracks";
 import { AddSongsSheet } from "@/music/components/AddSongsSheet";
-import { ListCover } from "@/music/components/ListCover";
+import { ListCover, artworkHint } from "@/music/components/ListCover";
 import { ListFormSheet } from "@/music/components/ListFormSheet";
 import { ListHeader } from "@/music/components/ListHeader";
 import { MusicEmpty } from "@/music/components/MusicEmpty";
+import { ApiError } from "@/api/errors";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import { MembersSheet } from "@/sharing/MembersSheet";
 import { SettingsRow } from "@/ui/SettingsRow";
 import { formatBytes } from "@/files/format";
@@ -189,7 +191,14 @@ export default function MusicListScreen() {
   const body = () => {
     if (state === "loading" || detail.isLoading) return <View className="flex-1 items-center justify-center"><ActivityIndicator accessibilityLabel={t("common.status.loading")} /></View>;
     if (state === "off" || !wsId || isMusicNotEnabled(detail.error)) return <MusicEmpty testID="music-off" title={t("music.empty.musicIsNotAvailableInThisWorkspace")} />;
-    if (detail.isError || !list) return <MusicEmpty icon="alert-circle-outline" title={t("music.empty.playlistNotFound")} />;
+    // A 404 or 403 (or an answer without the list) is a missing playlist; any other failure is a failed load with a retry.
+    const notFound = !detail.isError || (detail.error instanceof ApiError && (detail.error.status === 404 || detail.error.status === 403));
+    if (detail.isError && !notFound) {
+      return <MusicEmpty testID="music-list-detail-error" icon="alert-circle-outline" title={t("common.error.weCouldntLoadThis")} description={t("music.description.thePlaylistAndItsSongsAreStillHere")} onRetry={() => void detail.refetch()} />;
+    }
+    if (detail.isError || !list) {
+      return <MusicEmpty testID="music-list-missing" icon="list-outline" title={t("music.empty.playlistNotFound")} description={t("shared-links.description.itMayHaveBeenDeletedOrYouMayNotHavePermissionToSeeIt")} />;
+    }
     return (
       <FlatList
         testID="music-list-songs"
@@ -253,11 +262,12 @@ export default function MusicListScreen() {
           return (
             <View testID={canPlay ? undefined : `music-item-unplayable-${item.file_id}`} className="min-h-[56px] flex-row items-center" style={canPlay ? undefined : { opacity: 0.4 }}>
               <Pressable testID={`music-item-${item.file_id}`} accessibilityRole="button" accessibilityLabel={t("music.accessibility.playSongTitle", { title })} onPress={() => play(item.file_id)} className="min-h-[56px] min-w-0 flex-1 flex-row items-center gap-3 px-4 py-1.5">
+                {/* An album keeps its track numbers, and every song shows its own
+                    cover too: albums people build mix songs with different art. */}
                 {isAlbum ? (
                   <Text className="w-6 text-center text-[14px] text-muted-foreground">{index + 1}</Text>
-                ) : (
-                  <ListCover fileIds={[item.file_id]} size={44} radius={8} />
-                )}
+                ) : null}
+                <ListCover fileIds={[item.file_id]} size={44} radius={8} hasArtwork={artworkHint(item.meta)} />
                 <View className="min-w-0 flex-1">
                   <Text className="text-[15px] text-foreground" style={{ fontFamily: fonts.medium }} numberOfLines={1}>{title}</Text>
                   {sub ? <Text className="text-[13px] text-muted-foreground" numberOfLines={1}>{sub}</Text> : null}
@@ -272,7 +282,27 @@ export default function MusicListScreen() {
           );
         }}
         ListFooterComponent={hidden > 0 ? <Text testID="music-hidden-songs" className="px-4 pt-3 text-[12px] text-muted-foreground">{t("music.label.countHiddenSongs", { count: hidden })}</Text> : null}
-        ListEmptyComponent={items.isLoading ? null : <MusicEmpty title={t("music.empty.noSongsInList")} />}
+        ListEmptyComponent={items.isError ? (
+          // The songs failed to load, not "no songs": say so and offer a retry.
+          <ErrorState
+            compact
+            testID="music-list-error"
+            icon="musical-notes"
+            title={t("music.error.weCouldntLoadTheseSongs")}
+            body={t("music.description.thePlaylistAndItsSongsAreStillHere")}
+            onRetry={() => void items.refetch()}
+          />
+        ) : items.isLoading ? null : (
+          <EmptyState
+            compact
+            testID="music-list-empty"
+            icon="musical-notes"
+            cards="rows"
+            title={t("music.empty.noSongsInList")}
+            body={t("music.description.songsYouAddToThisPlaylistShowUpHere")}
+            primary={canAdd ? { label: t("music.action.addSongs"), onPress: () => setAdding(true) } : undefined}
+          />
+        )}
         contentContainerStyle={{ paddingBottom: 32, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={tokens.primary} />}
       />

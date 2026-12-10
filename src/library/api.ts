@@ -30,25 +30,25 @@ export const KIND_KEYS = {
     title: "files.heading.photos", emptyTitle: "files.empty.noPhotosYet", emptyDescription: "files.label.photosYouUploadOrSyncToAnyFolderWill",
     date: "files.label.dateTaken",
     count: "files.label.countPluralOnePhotoOtherPhotos", allLoaded: "files.description.thatSAllCountPluralOnePhotoOtherPhotos",
-    showing: "files.label.showingLoadedOfTotalPhotos", loadError: "files.error.couldnTLoadPhotos",
+    showing: "files.label.showingLoadedOfTotalPhotos",
   },
   media: {
     title: "files.heading.photos", emptyTitle: "files.empty.noPhotosYet", emptyDescription: "files.label.photosYouUploadOrSyncToAnyFolderWill",
     date: "files.label.dateTaken",
     count: "common.label.countItems", allLoaded: "files.description.thatSAllCountPluralOnePhotoOtherPhotos",
-    showing: "files.label.showingLoadedOfTotalPhotos", loadError: "files.error.couldnTLoadPhotos",
+    showing: "files.label.showingLoadedOfTotalPhotos",
   },
   videos: {
     title: "files.heading.videos", emptyTitle: "files.empty.noVideosYet", emptyDescription: "files.label.videosYouUploadOrSyncToAnyFolderWill",
     date: "files.label.dateCreated",
     count: "files.label.countPluralOneVideoOtherVideos", allLoaded: "files.description.thatSAllCountPluralOneVideoOtherVideos",
-    showing: "files.label.showingLoadedOfTotalVideos", loadError: "files.error.couldnTLoadVideos",
+    showing: "files.label.showingLoadedOfTotalVideos",
   },
   documents: {
     title: "files.heading.documents", emptyTitle: "files.empty.noDocumentsYet", emptyDescription: "files.label.documentsYouUploadOrSyncToAnyFolderWill",
     date: "files.label.dateCreated",
     count: "files.label.countPluralOneDocumentOtherDocuments", allLoaded: "files.description.thatSAllCountPluralOneDocumentOtherDocuments",
-    showing: "files.label.showingLoadedOfTotalDocuments", loadError: "files.error.couldnTLoadDocuments",
+    showing: "files.label.showingLoadedOfTotalDocuments",
   },
 } as const satisfies Record<LibraryKind, Record<string, MessageKey>>;
 

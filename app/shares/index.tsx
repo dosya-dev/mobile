@@ -19,6 +19,7 @@ import { Segmented } from "@/share/controls";
 import { timeAgo } from "@/files/workspace-format";
 import type { MyShare, ShareStatus, SharedWithMe } from "@/share/types";
 import { rtlLine, useT } from "@/lib/i18n";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import type { MessageKey } from "@/i18n/keys";
 import { localDigits } from "@/lib/format-locale";
 import { inputStartAlign } from "@/lib/direction";
@@ -238,18 +239,26 @@ export default function MySharesScreen() {
           />
         )}
         ListEmptyComponent={
-          q.isLoading ? null : (
-            <View className="items-center px-10 pt-16">
-              <Icon name="link-outline" size={30} color={tokens.mutedForeground} />
-              <Text className="mt-3 text-center text-base text-foreground" style={{ fontFamily: fonts.bold }}>
-                {links.length === 0 ? t("shared-links.label.nothingSharedYet") : t("shared-links.label.noLinksWithThisStatus")}
-              </Text>
-              <Text className="mt-1 text-center text-xs text-muted-foreground">
-                {links.length === 0
-                  ? t("shared-links.description.aShareLinkLetsSomeoneOpenAFileWithoutADosyaAccountShareA")
-                  : t("shared-links.description.tryADifferentFilter")}
-              </Text>
-            </View>
+          q.isError ? (
+            <ErrorState
+              compact
+              testID="shares-error"
+              icon="link-outline"
+              title={t("shared-links.error.weCouldntLoadYourLinks")}
+              body={t("shared-links.description.theyStillWorkForThePeopleYouSentThemTo")}
+              onRetry={() => void q.refetch()}
+            />
+          ) : q.isLoading ? null : (
+            <EmptyState
+              compact
+              testID="shares-empty"
+              icon="link-outline"
+              cards="files"
+              title={links.length === 0 ? t("shared-links.label.nothingSharedYet") : t("shared-links.label.noLinksWithThisStatus")}
+              body={links.length === 0
+                ? t("shared-links.description.aShareLinkLetsSomeoneOpenAFileWithoutADosyaAccountShareA")
+                : t("shared-links.description.tryADifferentFilter")}
+            />
           )
         }
       />
@@ -442,15 +451,24 @@ function WithMeList({ query }: { query: ReturnType<typeof useSharedWithMe> }) {
       contentContainerStyle={{ paddingBottom: 32, paddingTop: 8 }}
       renderItem={({ item }) => <WithMeRow link={item} onMore={() => setMenuFor(item)} />}
       ListEmptyComponent={
-        <View className="items-center px-10 pt-16">
-          <Icon name="people-outline" size={30} color={tokens.mutedForeground} />
-          <Text className="mt-3 text-center text-base text-foreground" style={{ fontFamily: fonts.bold }}>
-            {t("shared-links.label.nothingSharedWithYou")}
-          </Text>
-          <Text className="mt-1 text-center text-xs text-muted-foreground">
-            {t("shared-links.description.whenSomeoneSendsYouAPrivateLinkOneLimitedToSpecificEmailAddressesIt")}
-          </Text>
-        </View>
+        query.isError ? (
+          <ErrorState
+            compact
+            testID="with-me-error"
+            icon="link-outline"
+            title={t("shared-links.error.weCouldntLoadLinksSharedWithYou")}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <EmptyState
+            compact
+            testID="with-me-empty"
+            icon="people-outline"
+            cards="rows"
+            title={t("shared-links.label.nothingSharedWithYou")}
+            body={t("shared-links.description.whenSomeoneSendsYouAPrivateLinkOneLimitedToSpecificEmailAddressesIt")}
+          />
+        )
       }
     />
     <ActionSheet visible={!!menuFor} onClose={() => setMenuFor(null)} actions={menuFor ? menuActions(menuFor) : []} />

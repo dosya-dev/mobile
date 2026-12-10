@@ -109,23 +109,28 @@ describe("Album detail", () => {
     expect(await screen.findByText("Shared")).toBeTruthy();
   });
 
-  it("an editor's header offers Change kind, which opens the sheet on the album's kind", async () => {
+  it("an editor finds Change kind in the More menu, named with the album's kind, and it opens the sheet on that kind", async () => {
     mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
     const view = renderScreen();
     await view.findByText("Only you see this album");
     const header = render(<>{mockHeader.right?.() as never}</>);
-    fireEvent.press(header.getByLabelText("Change kind"));
+    // The header keeps one sharing icon; the layout switch is a named row in the menu.
+    expect(header.queryByLabelText("Change kind")).toBeNull();
+    fireEvent.press(header.getByLabelText("More options"));
+    expect(await view.findByLabelText("Change kind, Story")).toBeTruthy();
+    // Run the row from the sheet's props: a press inside this screen's ActionSheet does not reach it in the test renderer.
+    act(() => { view.UNSAFE_getByType(ActionSheet).props.actions.find((a: { label: string }) => a.label === "Change kind").onPress(); });
     expect(await view.findByText("Change how this album looks")).toBeTruthy();
     expect(view.getByTestId("kind-story").props.accessibilityState.checked).toBe(true);
   });
 
-  it("a Story album's header is transparent over the cover, white, with no title text, and keeps Change kind and sharing", async () => {
+  it("a Story album's header is transparent over the cover, white, with no title text, and keeps sharing and the More menu", async () => {
     mockGet.mockResolvedValue(detail({ album: { ...detail().album, layout: "story" } }));
     renderScreen();
     await screen.findByTestId("story-cover");
     expect(mockHeader.options).toEqual(expect.objectContaining(OVER_COVER));
     const header = render(<>{mockHeader.right?.() as never}</>);
-    expect(header.getByLabelText("Change kind")).toBeTruthy();
+    expect(header.getByLabelText("More options")).toBeTruthy();
     expect(header.getByLabelText("Who can see it")).toBeTruthy();
   });
 
@@ -460,10 +465,10 @@ describe("Album detail", () => {
       expect(mockPush).toHaveBeenCalledWith({ pathname: "/album/links/[id]", params: { id: "alb_1" } });
     });
 
-    it("no ⋯ while the flag is off, and the links are never asked for", async () => {
+    it("no link rows while the flag is off (the ⋯ holds only Change kind), and the links are never asked for", async () => {
       const view = renderScreen();
-      const header = await headerAfterLoad(view);
-      expect(header.queryByTestId("album-more")).toBeNull();
+      await headerAfterLoad(view);
+      expect(view.UNSAFE_getByType(ActionSheet).props.actions.map((a: { label: string }) => a.label)).toEqual(["Change kind"]);
       expect(mockLinks).not.toHaveBeenCalled();
     });
 
@@ -471,8 +476,8 @@ describe("Album detail", () => {
       mockLinksOn = true;
       mockPerms.create_share_links = false;
       const view = renderScreen();
-      const header = await headerAfterLoad(view);
-      expect(header.queryByTestId("album-more")).toBeNull();
+      await headerAfterLoad(view);
+      expect(view.UNSAFE_getByType(ActionSheet).props.actions.map((a: { label: string }) => a.label)).toEqual(["Change kind"]);
     });
 
     it("a contributor gets no Share link, but sees Link activity when the album has a link", async () => {

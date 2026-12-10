@@ -136,6 +136,8 @@ describe("the upload sources", () => {
     mount();
     expect(screen.queryByTestId("orbit-sheet-sources")).toBeNull();
     expect(screen.getByTestId("orbit-sheet-empty")).toBeTruthy();
+    expect(screen.getByTestId("orbit-sheet-empty-title")).toHaveTextContent("Nothing to add here");
+    expect(screen.getByTestId("orbit-sheet-empty-body")).toHaveTextContent("You have read-only access to this workspace.");
   });
 });
 

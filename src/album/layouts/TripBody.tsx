@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { useRouter } from "expo-router";
-import { Button } from "@/ui/Button";
 import { Text } from "@/ui/Text";
 import { fonts } from "@/theme/fonts";
 import { useT } from "@/lib/i18n";
@@ -23,9 +22,10 @@ import { LAYOUT_LABEL_KEY } from "@/album/layout";
 import { placeLabel, tripRange } from "@/album/places";
 import { albumSpan } from "@/album/components/AlbumCard";
 import { formatNumber } from "@/lib/format-locale";
-import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 import { TripRouteMap, type RouteStop } from "@/album/components/TripRouteMap";
 import type { AlbumBodyProps } from "./types";
+import { useStickyHeaders } from "@/lib/useStickyHeaders";
 
 const COLUMNS = 3;
 const GUTTER = 2;
@@ -76,6 +76,7 @@ export function TripBody({ wsId, albumId, album, selecting, selected, onToggle, 
     }
     return { ...libraryCells(groups, COLUMNS), meta: m };
   }, [sections, noLocation, numbered, t]);
+  const sticky = useStickyHeaders(headers);
 
   const summary = useMemo(() => {
     const count = t("album.label.countItems", { count: files.length });
@@ -101,9 +102,7 @@ export function TripBody({ wsId, albumId, album, selecting, selected, onToggle, 
   }
   if (q.isError || !q.data) {
     return (
-      <AlbumEmpty testID="trip-error" icon="alert-circle-outline" title={t("album.error.weCouldNotLoadThis")}>
-        <Button title={t("common.action.tryAgain")} variant="ghost" onPress={() => void q.refetch()} />
-      </AlbumEmpty>
+      <ErrorState testID="trip-error" icon="images-outline" cards="photos" body={t("album.memories.errorBody")} onRetry={() => void q.refetch()} />
     );
   }
   if (files.length === 0) return empty;
@@ -121,7 +120,8 @@ export function TripBody({ wsId, albumId, album, selecting, selected, onToggle, 
       extraData={selected}
       getItemType={(cell: LibraryCell) => (cell.t === "file" ? (isVideo(cell.file) ? "video" : "photo") : cell.t)}
       overrideItemLayout={(l, cell) => { if (cell.t === "header") l.span = COLUMNS; }}
-      stickyHeaderIndices={headers}
+      stickyHeaderIndices={sticky.stickyHeaderIndices}
+      onLoad={sticky.onLoad}
       contentContainerStyle={{ paddingBottom: 24, paddingHorizontal: GUTTER / 2 }}
       ListHeaderComponent={
         <View className="gap-3 pb-1 pt-1">

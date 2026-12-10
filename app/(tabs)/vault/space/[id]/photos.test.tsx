@@ -56,6 +56,20 @@ describe("Vault Photos screen", () => {
     expect(screen.getByText("No photos in this Space yet")).toBeTruthy();
   });
 
+  it("a failed index read shows the error state, not \"no photos\", and Try again re-reads", async () => {
+    const { mem, ctx } = openMemorySpace();
+    const store = ctx().store;
+    await store.addIndexEntries([photo(mem, "jul", "2026-07-12T10:00:00Z")]);
+    const read = jest.spyOn(store, "readIndex").mockRejectedValueOnce(new Error("offline"));
+    renderWithClient(<PhotosScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-photos-error")).toBeTruthy());
+    expect(screen.queryByTestId("vault-photos-empty")).toBeNull();
+    expect(screen.getByText("We couldn't load the photos")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("vault-photos-error-retry"));
+    await waitFor(() => expect(screen.getByText("July 2026")).toBeTruthy());
+    expect(read.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("a trip filters the grid, and All photos brings everything back", async () => {
     const { mem, ctx } = openMemorySpace();
     await ctx().store.addIndexEntries([

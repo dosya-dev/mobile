@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { FlatList, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
-import { Text } from "@/ui/Text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { Button } from "@/ui/Button";
@@ -13,6 +12,7 @@ import { describeMoveOutcome, moveItems } from "@/files/bulkMove";
 import { useSelectionMoves } from "@/files/selection/selectionMoveStore";
 import { toast } from "@/ui/toast";
 import { useT } from "@/lib/i18n";
+import { FolderPickerEmpty } from "@/files/FolderPickerEmpty";
 
 const splitIds = (v: string | undefined): string[] => (v ? v.split(",").filter(Boolean) : []);
 
@@ -105,7 +105,7 @@ export default function PickDestination() {
         data={folders}
         keyExtractor={(f) => f.id}
         renderItem={({ item }) => <FolderRow folder={item} onPress={() => setFolderId(item.id)} />}
-        ListEmptyComponent={<Text className="mt-8 text-center text-muted-foreground">{t("common.label.noSubFolders")}</Text>}
+        ListEmptyComponent={<FolderPickerEmpty query={q} />}
       />
       <View className="p-4">
         <Button

@@ -51,7 +51,7 @@ export default function ArtistScreen() {
       ) : state === "off" || !wsId ? (
         <MusicEmpty testID="music-off" title={t("music.empty.musicIsNotAvailableInThisWorkspace")} />
       ) : (
-        <SongList wsId={wsId} params={{ artist: key }} sourceName={name} header={header} emptyTitle={t("music.empty.artistNotFound")} />
+        <SongList wsId={wsId} params={{ artist: key }} sourceName={name} header={header} emptyTitle={t("music.empty.artistNotFound")} emptyBody={t("music.description.theSongsMayHaveNewTagsOrWereDeleted")} />
       )}
     </SafeAreaView>
   );

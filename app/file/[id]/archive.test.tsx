@@ -136,12 +136,26 @@ it("shows a 'not a valid zip' message for a 422", async () => {
   expect(screen.getByText("This file isn't a valid zip.")).toBeTruthy();
 });
 
-it("shows a generic message for a non-422 failure", async () => {
+it("a request failure is an error with Try again, and Try again fetches the index again", async () => {
   const { ApiError } = require("@/api/errors");
-  mockApiRequest.mockRejectedValueOnce(new ApiError("boom", 500));
+  mockApiRequest
+    .mockRejectedValueOnce(new ApiError("boom", 500))
+    .mockResolvedValueOnce({ archiveSize: 9999, totalEntries: 3, truncated: false, entries });
   render(<ArchiveRoute />);
   await waitFor(() => expect(screen.getByTestId("archive-error")).toBeTruthy());
-  expect(screen.getByText("This archive could not be opened.")).toBeTruthy();
+  expect(screen.getByText("We couldn't load this")).toBeTruthy();
+  fireEvent.press(screen.getByTestId("archive-error-retry"));
+  await waitFor(() => expect(screen.getByText("readme.txt")).toBeTruthy());
+  expect(mockApiRequest).toHaveBeenCalledTimes(2);
+});
+
+it("a file that is not a valid zip has no Try again: it would not help", async () => {
+  const { ApiError } = require("@/api/errors");
+  mockApiRequest.mockRejectedValueOnce(new ApiError("nope", 422));
+  render(<ArchiveRoute />);
+  await waitFor(() => expect(screen.getByTestId("archive-error")).toBeTruthy());
+  expect(screen.getByText("We can't open this archive")).toBeTruthy();
+  expect(screen.queryByTestId("archive-error-retry")).toBeNull();
 });
 
 it("says an archive is too large to list, rather than blaming the file", async () => {
@@ -157,7 +171,7 @@ it("says an archive is too large to list, rather than blaming the file", async (
 it("says there is nothing inside an empty archive", async () => {
   mockApiRequest.mockResolvedValueOnce({ archiveSize: 0, totalEntries: 0, truncated: false, entries: [] });
   render(<ArchiveRoute />);
-  await waitFor(() => expect(screen.getByText("There is nothing inside this archive.")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("This archive is empty")).toBeTruthy());
 });
 
 it("says a folder is empty rather than drawing a blank level", async () => {
@@ -175,7 +189,7 @@ it("says a folder is empty rather than drawing a blank level", async () => {
 
   fireEvent.press(screen.getByTestId("archive-dir-empty"));
 
-  await waitFor(() => expect(screen.getByText("There is nothing in this folder.")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("This folder is empty")).toBeTruthy());
 });
 
 it("still says an archive whose names all neutralise away is empty", async () => {
@@ -188,7 +202,7 @@ it("still says an archive whose names all neutralise away is empty", async () =>
     entries: [entry({ i: 0, name: "\u0001\u0002" }), entry({ i: 1, name: "\u202E\u200F" })],
   });
   render(<ArchiveRoute />);
-  await waitFor(() => expect(screen.getByText("There is nothing inside this archive.")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("This archive is empty")).toBeTruthy());
 });
 
 it("asks for the version it was given, in the index and in the entry it opens", async () => {

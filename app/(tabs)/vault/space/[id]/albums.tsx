@@ -10,6 +10,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
 import { LAYOUT_LABEL_KEY } from "@/album/layout";
 import { AlbumEmpty } from "@/album/components/TimelineGrid";
+import { ErrorState } from "@/ui/EmptyState";
 import { useVault } from "@/vault/store";
 import { UnlockCard } from "@/vault/ui/UnlockCard";
 import { useAlbumVaultEnabled } from "@/vault/album/enabled";
@@ -83,6 +84,9 @@ export default function VaultAlbumsScreen() {
       <Stack.Screen options={{ headerShown: true, title: t("vault.album.albums") }} />
       {!enabled ? <VaultAlbumUnavailable t={t} /> : albums.isLoading ? (
         <View className="flex-1 items-center justify-center"><ActivityIndicator color={tokens.mutedForeground} /></View>
+      ) : albums.isError && !albums.data ? (
+        // Nothing read: a failed load, never "no albums".
+        <ErrorState testID="vault-albums-error" icon="albums-outline" cards="photos" title={t("album.error.weCouldntLoadYourAlbums")} body={t("vault.description.yourFilesAreStillEncryptedAndSafe")} onRetry={() => void albums.refetch()} />
       ) : (
         <FlatList
           data={albums.data ?? []}
@@ -91,7 +95,7 @@ export default function VaultAlbumsScreen() {
           ListHeaderComponent={
             <View className="pt-2">
               {!canWrite ? <ReadOnlyNote t={t} /> : null}
-              {albums.isError ? <ErrorText testID="vault-albums-error" className="px-4 py-3 text-sm text-destructive">{t("vault.album.loadError")}</ErrorText> : null}
+              {albums.isError ? <ErrorText testID="vault-albums-stale" className="px-4 py-3 text-sm text-destructive">{t("vault.album.loadError")}</ErrorText> : null}
               {canWrite && (albums.data?.length ?? 0) > 0 ? (
                 <View className="px-4 pb-3">
                   <Button testID="vault-new-album" title={t("vault.album.newAlbum")} variant="ghost" onPress={() => setCreating(true)} />
@@ -101,14 +105,15 @@ export default function VaultAlbumsScreen() {
           }
           renderItem={({ item }) => <AlbumRow spaceId={id} album={item} byId={byId} onPress={() => open(item.id)} />}
           ListEmptyComponent={
-            albums.isError ? null : (
-              <AlbumEmpty testID="vault-albums-empty" icon="albums-outline" title={t("vault.album.noAlbums")} description={t("vault.album.noAlbumsHint")}>
-                <View className="items-center gap-4">
-                  {canWrite ? <Button testID="vault-new-album" title={t("vault.album.newAlbum")} onPress={() => setCreating(true)} /> : null}
-                  <Text testID="vault-albums-privacy" className="text-center text-[12.5px] leading-[18px] text-muted-foreground">{t("vault.album.privacyNote")}</Text>
-                </View>
-              </AlbumEmpty>
-            )
+            <AlbumEmpty
+              testID="vault-albums-empty"
+              icon="albums-outline"
+              title={t("vault.album.noAlbums")}
+              description={t("vault.album.noAlbumsHint")}
+              primary={canWrite ? { label: t("vault.album.newAlbum"), onPress: () => setCreating(true), testID: "vault-new-album" } : undefined}
+            >
+              <Text testID="vault-albums-privacy" className="text-[12.5px] leading-[18px] text-muted-foreground">{t("vault.album.privacyNote")}</Text>
+            </AlbumEmpty>
           }
         />
       )}

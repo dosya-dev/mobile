@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { makeMutable } from "react-native-reanimated";
+import { Text } from "react-native";
 import { SelectionMotionScope, type SelectionMotion } from "@/files/selection/SelectionMotion";
 import { LibraryBrowser, libraryCellKey, libraryCells } from "./LibraryBrowser";
 import { useLibrary } from "./hooks";
@@ -163,6 +164,30 @@ describe("LibraryBrowser", () => {
     mockQuery({ data: { pages: [{ months: [], next_cursor: null, total: 0, counts: {} }], pageParams: [null] }, hasNextPage: false });
     render(<LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" />);
     expect(screen.getByText("No photos yet")).toBeTruthy();
+  });
+
+  it("the empty state has the kind's heading and line in the Vault style", () => {
+    mockQuery({ data: { pages: [EMPTY_PAGE], pageParams: [null] }, hasNextPage: false });
+    render(<LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" />);
+    expect(screen.getByTestId("photos-empty-title")).toHaveTextContent("No photos yet");
+    expect(screen.getByTestId("photos-empty-body")).toHaveTextContent(/show up here, by month/);
+  });
+
+  it("keeps a caller's own empty state (Album's timeline passes one)", () => {
+    mockQuery({ data: { pages: [EMPTY_PAGE], pageParams: [null] }, hasNextPage: false });
+    render(<LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" empty={<Text testID="custom-empty">Mine</Text>} />);
+    expect(screen.getByTestId("custom-empty")).toBeTruthy();
+    expect(screen.queryByTestId("photos-empty")).toBeNull();
+  });
+
+  it("a failed load is an error with Try again, never the empty copy, and Try again refetches", () => {
+    const refetch = jest.fn();
+    mockQuery({ data: undefined, isError: true, refetch, hasNextPage: false } as never);
+    render(<LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" />);
+    expect(screen.getByTestId("photos-error")).toBeTruthy();
+    expect(screen.queryByText("No photos yet")).toBeNull();
+    fireEvent.press(screen.getByTestId("photos-error-retry"));
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 
   it("waits, rather than claiming the library is empty, while the workspace is unresolved", () => {

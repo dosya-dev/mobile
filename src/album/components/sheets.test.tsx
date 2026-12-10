@@ -44,10 +44,87 @@ describe("AddToAlbumSheet", () => {
     await waitFor(() => expect(mockApi).toHaveBeenCalled());
     expect(screen.queryByTestId("add-to-album-new")).toBeNull();
     expect(screen.queryByTestId("add-to-album-title")).toBeNull();
+    expect(await screen.findByText("There's no album you can add to yet.")).toBeTruthy();
+  });
+
+  it("with no albums, shows the empty state; New album opens the name field and Not now closes", async () => {
+    const onClose = jest.fn();
+    renderWith(<AddToAlbumSheet visible wsId="w1" fileIds={["f1", "f2", "f3"]} onClose={onClose} />);
+    expect(await screen.findByText("No albums yet")).toBeTruthy();
+    expect(screen.getByText("Make your first one and these 3 photos go straight in.")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("add-to-album-new"));
+    expect(screen.getByTestId("add-to-album-title")).toBeTruthy();
+    expect(screen.queryByTestId("add-to-album-empty")).toBeNull();
+    fireEvent.press(screen.getByTestId("add-to-album-backdrop", { includeHiddenElements: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("Not now closes the sheet", async () => {
+    const onClose = jest.fn();
+    renderWith(<AddToAlbumSheet visible wsId="w1" fileIds={["f1"]} onClose={onClose} />);
+    expect(await screen.findByText("Make your first one and this photo goes straight in.")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Not now" }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("lists albums without the empty state when there are some", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/albums?")) return { ok: true, albums: [{ id: "a1", title: "Trip", count: 4, access: "owner", cover: null }] };
+      return { ok: true };
+    });
+    renderWith(<AddToAlbumSheet visible wsId="w1" fileIds={["f1"]} onClose={() => {}} />);
+    expect(await screen.findByTestId("add-to-album-a1")).toBeTruthy();
+    expect(screen.queryByTestId("add-to-album-empty")).toBeNull();
+  });
+
+  it("shows the error state, not 'No albums yet', when the albums fail to load, and Try again reads again", async () => {
+    let fail = true;
+    mockApi.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/albums?")) {
+        if (fail) throw new Error("offline");
+        return { ok: true, albums: [] };
+      }
+      return { ok: true };
+    });
+    renderWith(<AddToAlbumSheet visible wsId="w1" fileIds={["f1"]} onClose={() => {}} />);
+    expect(await screen.findByText("We couldn't load your albums")).toBeTruthy();
+    expect(screen.queryByText("No albums yet")).toBeNull();
+    fail = false;
+    fireEvent.press(screen.getByTestId("add-to-album-error-retry"));
+    expect(await screen.findByText("No albums yet")).toBeTruthy();
   });
 });
 
 describe("MembersSheet", () => {
+  const open = () => renderWith(<MembersSheet visible wsId="w1" workspaceName="Acme" albumId="alb_1" ownerId="u_me" onClose={() => {}} members={[]} />);
+
+  it("says nobody else is in the workspace when the roster is only the owner", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/team")) return { ok: true, members: [{ user_id: "u_me", name: "Me", email: "me@example.com" }] };
+      return { ok: true };
+    });
+    open();
+    expect(await screen.findByTestId("album-members-empty")).toBeTruthy();
+    expect(screen.getByText("Nobody else is in this workspace yet")).toBeTruthy();
+  });
+
+  it("shows an error card, not the empty one, when the roster fails, and Try again reads again", async () => {
+    let fail = true;
+    mockApi.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/team")) {
+        if (fail) throw new Error("offline");
+        return { ok: true, members: [{ user_id: "u_can", name: "Can", email: "can@example.com" }] };
+      }
+      return { ok: true };
+    });
+    open();
+    expect(await screen.findByTestId("album-members-error")).toBeTruthy();
+    expect(screen.queryByTestId("album-members-empty")).toBeNull();
+    fail = false;
+    fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByTestId("album-member-u_can")).toBeTruthy();
+  });
+
   it("drops a stored member who is not in the loaded roster before saving", async () => {
     renderWith(
       <MembersSheet

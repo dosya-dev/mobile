@@ -38,6 +38,17 @@ describe("Vault Albums screen", () => {
     expect(screen.queryByTestId("vault-album-readonly")).toBeNull();
   });
 
+  it("a failed albums read shows the error state, not \"no albums\", and Try again re-reads", async () => {
+    const { ctx } = openMemorySpace();
+    const list = jest.spyOn(ctx().store, "listAlbums").mockRejectedValueOnce(new Error("offline"));
+    renderWithClient(<AlbumsScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-albums-error")).toBeTruthy());
+    expect(screen.queryByTestId("vault-albums-empty")).toBeNull();
+    fireEvent.press(screen.getByTestId("vault-albums-error-retry"));
+    await waitFor(() => expect(screen.getByTestId("vault-albums-empty")).toBeTruthy());
+    expect(list.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("New album sends { title, layout }, says who sees it, and opens the album", async () => {
     const { ctx } = openMemorySpace();
     renderWithClient(<AlbumsScreen />);

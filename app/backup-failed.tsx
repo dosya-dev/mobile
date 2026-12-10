@@ -14,6 +14,7 @@ import { useWorkspaceStore } from "@/files/workspaceStore";
 import { formatBytes } from "@/lib/format";
 import { byteCount } from "@/lib/format-locale";
 import { rtlLine, useT } from "@/lib/i18n";
+import { EmptyState } from "@/ui/EmptyState";
 
 /**
  * Assets the engine gave up on, and assets it skipped for being too big.
@@ -73,11 +74,16 @@ export default function BackupFailed() {
     <>
       <Stack.Screen options={{ headerShown: true, title: t("backup.error.failedItems") }} />
       <Screen underNativeHeader title={t("backup.error.failedItems")}>
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24, flexGrow: 1 }}>
           {failed.length === 0 && skipped.length === 0 ? (
-            <Text testID="no-failures" className="text-sm text-muted-foreground">
-              {t("backup.description.nothingHasFailedEveryItemInThisWorkspaceEitherFinishedOrIsStillQueued")}
-            </Text>
+            <EmptyState
+              testID="no-failures"
+              inset={false}
+              icon="checkmark-circle-outline"
+              cards="photos"
+              title={t("backup.empty.nothingHasFailed")}
+              body={t("backup.description.everyItemInThisWorkspaceEitherFinishedOrIsStillQueued")}
+            />
           ) : null}
 
           {failed.length > 0 ? (

@@ -8,6 +8,7 @@ import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { useAfterDismiss } from "@/ui/afterDismiss";
 import { googleCast } from "./native";
 import { useCastStore } from "./castStore";
+import { EmptyState } from "@/ui/EmptyState";
 
 /** How long to look before saying nothing was found. Discovery usually answers in 1-3 s. */
 export const NO_DEVICES_AFTER_MS = 8000;
@@ -121,9 +122,17 @@ export function CastSheet(props: {
               </View>
             ) : props.chromecast && !connected && devices.length === 0 ? (
               waitedOut ? (
-                <Text testID="cast-none" className="px-3 py-3.5 text-sm text-muted-foreground">
-                  {t("cast.description.noTvsFound")}
-                </Text>
+                <View className="px-3">
+                  <EmptyState
+                    testID="cast-none"
+                    compact
+                    inset={false}
+                    icon="tv-outline"
+                    cards="rows"
+                    title={t("cast.empty.noTvsFound")}
+                    body={t("cast.description.checkThatYourPhoneAndTheTvAreOnTheSameWiFi")}
+                  />
+                </View>
               ) : (
                 <View className="flex-row items-center gap-3 px-3 py-3.5">
                   <ActivityIndicator color={tokens.mutedForeground} />

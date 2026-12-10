@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { usePullRefresh } from "@/lib/usePullRefresh";
-import { ActivityIndicator, Alert, Pressable, RefreshControl, View, type ViewToken } from "react-native";
+import { ActivityIndicator, Alert, RefreshControl, View, type ViewToken } from "react-native";
 import * as Haptics from "expo-haptics";
 // The list is a recycling one (FlashList), scrolling inside gesture-handler's
 // ScrollView: that scroll is a gesture the hold-to-drag pan can cancel natively
@@ -64,6 +64,9 @@ import { HeaderSwap } from "./selection/HeaderSwap";
 import { useKeyedCallbacks } from "./selection/useKeyedCallbacks";
 import { nextMoveToken, useSelectionMoves } from "./selection/selectionMoveStore";
 import { IconButton } from "@/ui/IconButton";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
+import { NewFolderPrompt } from "./NewFolderPrompt";
+import { useOrbitSheetRequest } from "@/orbit/orbitSheetRequest";
 
 type OperationTarget = { kind: "file" | "folder"; id: string; name: string };
 
@@ -121,6 +124,9 @@ export function FileBrowser({
   const [sheetFile, setSheetFile] = useState<FileItem | null>(null);
   const [sheetFolder, setSheetFolder] = useState<FolderItem | null>(null);
   const [renameTarget, setRenameTarget] = useState<OperationTarget | null>(null);
+  // The empty folder's New folder button: the same prompt the + sheet opens.
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const requestOrbitSheet = useOrbitSheetRequest((r) => r.request);
   const [deleteTarget, setDeleteTarget] = useState<OperationTarget | null>(null);
   const [infoFolder, setInfoFolder] = useState<FolderItem | null>(null);
   const [lockTarget, setLockTarget] = useState<LockTarget | null>(null);
@@ -543,12 +549,7 @@ export function FileBrowser({
       ) : resolvingWorkspace || q.isLoading ? (
         <View testID="browser-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
       ) : q.isError ? (
-        <View className="flex-1 items-center justify-center px-6">
-          <Text className="text-destructive mb-3">{t("files.error.couldnTLoadFiles")}</Text>
-          <Pressable onPress={() => q.refetch()} className="rounded-lg bg-primary px-4 py-2">
-            <Text className="text-primary-foreground">{t("common.retry")}</Text>
-          </Pressable>
-        </View>
+        <ErrorState testID="browser-error" title={t("files.error.weCouldntLoadYourFiles")} onRetry={() => void q.refetch()} />
       ) : (
         // The area the drag ghost is positioned in; its window rectangle is
         // what the edge auto-scroll measures against.
@@ -660,14 +661,32 @@ export function FileBrowser({
           // meant an empty folder had no FlatList at all, so there was no refresh control
           // to pull.
           ListEmptyComponent={
-            <View testID="browser-empty" className="items-center justify-center px-8 pt-40">
-              <Text className="text-muted-foreground">{t("files.description.thisFolderIsEmpty")}</Text>
-              {/* QA MOB-REG-007: a fresh account landed on "empty" with no
-                  pointer to the + button or the folder icon. */}
-              <Text className="mt-2 text-center text-xs text-muted-foreground" testID="browser-empty-hint">
-                {t("files.description.tapToAddFilesOrTheFolderIconToCreateOne")}
-              </Text>
-            </View>
+            filter !== "all" ? (
+              // Shared or Hidden at the root: nothing to add from here.
+              <EmptyState testID="browser-empty" fill={false} icon="folder-open-outline" cards="files" title={t("files.empty.nothingHereYet")} />
+            ) : (
+              // QA MOB-REG-007: a fresh account landed on "empty" with no
+              // pointer to adding anything. The buttons do what the + sheet
+              // does, for the roles that may.
+              <EmptyState
+                testID="browser-empty"
+                fill={false}
+                icon="folder-open-outline"
+                cards="files"
+                title={folderId === null ? t("files.empty.noFilesYet") : t("files.description.thisFolderIsEmpty")}
+                body={!canAdd && !canCreateFolder
+                  ? t("files.description.nothingHasBeenAddedHereYet")
+                  : folderId === null
+                    ? t("files.description.addFilesFromYourPhoneOrMakeAFolder")
+                    : t("files.description.addFilesFromYourPhoneOrMakeAFolderInsideIt")}
+                primary={canAdd
+                  ? { label: t("files.action.addFiles"), onPress: requestOrbitSheet, testID: "browser-empty-add" }
+                  : canCreateFolder ? { label: t("common.action.newFolder"), onPress: () => setCreatingFolder(true), testID: "browser-empty-new-folder" } : undefined}
+                secondary={canAdd && canCreateFolder
+                  ? { label: t("common.action.newFolder"), onPress: () => setCreatingFolder(true), testID: "browser-empty-new-folder" }
+                  : undefined}
+              />
+            )
           }
           ListFooterComponent={q.isFetchingNextPage ? <View className="py-4"><ActivityIndicator /></View> : null}
           refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={tokens.primary} />}
@@ -806,6 +825,8 @@ export function FileBrowser({
             : []),
         ]}
       />
+
+      {creatingFolder ? <NewFolderPrompt workspaceId={activeId} parentId={folderId} onClose={() => setCreatingFolder(false)} /> : null}
 
       {renameTarget || deleteTarget ? (
         <OperationDialogs

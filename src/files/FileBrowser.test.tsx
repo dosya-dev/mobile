@@ -7,6 +7,7 @@ import { useWorkspaces, useFileList } from "./hooks";
 import { useViewPrefs, DEFAULT_LIBRARY_LAYOUT } from "./viewPrefs";
 import { useFilesView } from "./filesViewStore";
 import { useUploadTarget } from "@/orbit/uploadTargetStore";
+import { useOrbitSheetRequest } from "@/orbit/orbitSheetRequest";
 
 // A dedicated object (not a fresh `{ push: jest.fn() }` per call) so tests can assert
 // on the same push spy the component actually calls.
@@ -178,7 +179,8 @@ describe("FileBrowser", () => {
 
     renderFileBrowser();
 
-    expect(screen.getByText("This folder is empty")).toBeTruthy();
+    // The workspace root: "No files yet" (a folder says "This folder is empty").
+    expect(screen.getByText("No files yet")).toBeTruthy();
     expect(screen.queryByTestId("browser-loading")).toBeNull();
     expect(screen.getByTestId("view-toggle")).toBeTruthy();
   });
@@ -196,7 +198,7 @@ describe("FileBrowser", () => {
 
     renderFileBrowser();
 
-    expect(screen.getByText("This folder is empty")).toBeTruthy();
+    expect(screen.getByText("No files yet")).toBeTruthy();
     const refresh = screen.UNSAFE_getByType(RefreshControl);
     act(() => refresh.props.onRefresh());
     expect(refetch).toHaveBeenCalled();
@@ -486,16 +488,56 @@ describe("FileBrowser Videos chip", () => {
     expect(screen.getByTestId("open-sort")).toBeTruthy();
   });
 
-  it("points an empty folder at the + button and the folder icon", () => {
-    renderBrowser();
-    mockUseFileList.mockReturnValue({
-      data: { pages: [{ folders: [], files: [], breadcrumbs: [], pagination: { page: 1, total_pages: 1 } }] },
-      isLoading: false, isPending: false, isError: false, isRefetching: false,
-      isFetchingNextPage: false, hasNextPage: false, refetch: jest.fn(), fetchNextPage: jest.fn(),
+  describe("empty folder", () => {
+    const empty = () => {
+      renderBrowser();
+      mockUseFileList.mockReturnValue({
+        data: { pages: [{ folders: [], files: [], breadcrumbs: [], pagination: { page: 1, total_pages: 1 } }] },
+        isLoading: false, isPending: false, isError: false, isRefetching: false,
+        isFetchingNextPage: false, hasNextPage: false, refetch: jest.fn(), fetchNextPage: jest.fn(),
+      });
+      screen.unmount();
+    };
+    afterEach(() => {
+      mockCan.mockImplementation(() => true);
+      useOrbitSheetRequest.setState({ requests: 0 });
     });
-    screen.unmount();
-    renderFileBrowser();
-    expect(screen.getByTestId("browser-empty-hint")).toHaveTextContent("Tap + to add files, or the folder icon to create one.");
+
+    it("offers Add files (the + sheet) and New folder (the name prompt)", () => {
+      mockCan.mockImplementation(() => true);
+      empty();
+      renderFileBrowser("f1");
+      expect(screen.getByText("This folder is empty")).toBeTruthy();
+      expect(screen.getByTestId("browser-empty-body")).toHaveTextContent("Add files from your phone, or make a folder inside it.");
+      fireEvent.press(screen.getByTestId("browser-empty-add"));
+      expect(useOrbitSheetRequest.getState().requests).toBe(1);
+      fireEvent.press(screen.getByTestId("browser-empty-new-folder"));
+      expect(screen.getByText("Create new folder")).toBeTruthy();
+    });
+
+    it("gives a view-only member no buttons", () => {
+      mockCan.mockImplementation(() => false);
+      empty();
+      renderFileBrowser("f1");
+      expect(screen.getByTestId("browser-empty-body")).toHaveTextContent("Nothing has been added here yet.");
+      expect(screen.queryByTestId("browser-empty-add")).toBeNull();
+      expect(screen.queryByTestId("browser-empty-new-folder")).toBeNull();
+    });
+
+    it("shows the error state, not the empty copy, when the listing fails, and Try again refetches", () => {
+      renderBrowser();
+      const refetch = jest.fn();
+      mockUseFileList.mockReturnValue({
+        data: undefined, isLoading: false, isPending: false, isError: true, isRefetching: false,
+        isFetchingNextPage: false, hasNextPage: false, refetch, fetchNextPage: jest.fn(),
+      });
+      screen.unmount();
+      renderFileBrowser("f1");
+      expect(screen.getByText("We couldn't load your files")).toBeTruthy();
+      expect(screen.queryByText("This folder is empty")).toBeNull();
+      fireEvent.press(screen.getByTestId("browser-error-retry"));
+      expect(refetch).toHaveBeenCalled();
+    });
   });
 
   it("sorts the library views by their own dates and hands the order to LibraryBrowser", async () => {

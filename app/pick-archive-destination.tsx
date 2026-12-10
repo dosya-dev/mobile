@@ -15,6 +15,7 @@ import { Text } from "@/ui/Text";
 import { Button } from "@/ui/Button";
 import { toast } from "@/ui/toast";
 import { useT } from "@/lib/i18n";
+import { FolderPickerEmpty } from "@/files/FolderPickerEmpty";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { FolderRow } from "@/files/FolderRow";
 import { useWorkspaceStore } from "@/files/workspaceStore";
@@ -156,7 +157,7 @@ export default function PickArchiveDestination() {
         renderItem={({ item }) => (
           <FolderRow folder={item} onPress={() => { if (!busy) setCrumbs((c) => [...c, { id: item.id, name: item.name }]); }} />
         )}
-        ListEmptyComponent={<Text className="mt-8 text-center text-muted-foreground">{t("common.label.noSubFolders")}</Text>}
+        ListEmptyComponent={<FolderPickerEmpty query={q} />}
       />
 
       <View className="p-4">

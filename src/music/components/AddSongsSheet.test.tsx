@@ -13,7 +13,7 @@ import { collectTexts, leftoverEnglish, renderInLocale } from "../../../test-uti
 
 jest.mock("../api", () => ({ ...jest.requireActual("../api"), getLibrary: jest.fn() }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
-jest.mock("./ListCover", () => ({ ListCover: () => null }));
+jest.mock("./ListCover", () => ({ ...jest.requireActual("./ListCover"), ListCover: () => null }));
 
 const song = (id: string) => ({ file_id: id, name: `${id}.mp3`, folder_id: null, extension: "mp3", size_bytes: 1, created_at: 1, title: `Song ${id}` });
 const ids = (prefix: string, from: number, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${from + i}`);
@@ -133,6 +133,25 @@ describe("AddSongsSheet: Select all", () => {
   it("is disabled when every result is already in the list", async () => {
     await mount({ "": { "": { items: ["f0", "f1"], next: null } } }, ["f0", "f1"]);
     expect(selectAll().props.accessibilityState.disabled).toBe(true);
+  });
+});
+
+describe("AddSongsSheet: empty and error states", () => {
+  it("says no songs were found", async () => {
+    await mount({ "": { "": { items: [], next: null } } });
+    expect(screen.getByTestId("add-songs-empty")).toBeTruthy();
+    expect(screen.getByText("No songs found")).toBeTruthy();
+  });
+
+  it("says a failed read failed, not 'No songs found', and Try again reads again", async () => {
+    (getLibrary as jest.Mock).mockRejectedValueOnce(new Error("offline"));
+    render(sheet([]));
+    await flush();
+    expect(screen.getByText("We couldn't load your songs")).toBeTruthy();
+    expect(screen.queryByText("No songs found")).toBeNull();
+    serve({ "": { "": { items: ["f0"], next: null } } });
+    await press("add-songs-error-retry");
+    expect(screen.getByText("Song f0")).toBeTruthy();
   });
 });
 

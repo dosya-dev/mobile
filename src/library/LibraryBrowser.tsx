@@ -6,7 +6,7 @@ import Animated from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { Icon, type IconName } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
-import { ErrorText } from "@/ui/ErrorText";
+import { EmptyState, ErrorState } from "@/ui/EmptyState";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { FileThumb } from "@/files/FileThumb";
 import { FileRow } from "@/files/FileRow";
@@ -27,6 +27,7 @@ import { SelectCheck } from "@/files/SelectCheck";
 import { useSelectedScale } from "@/files/selection/useSelectedScale";
 import { useKeyedCallbacks } from "@/files/selection/useKeyedCallbacks";
 import { useSelectionMotion, visibleRowsOf } from "@/files/selection/SelectionMotion";
+import { useStickyHeaders } from "@/lib/useStickyHeaders";
 
 const PHOTO_COLUMNS = 3;
 const VIDEO_COLUMNS = 2;
@@ -230,6 +231,7 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
   // Memoised: a render of this component (a fetch flag flipping, the parent
   // re-rendering) must not hand the list new data when nothing in it changed.
   const { cells, headers } = useMemo(() => libraryCells(lib.months, columns), [lib, columns]);
+  const sticky = useStickyHeaders(headers);
 
   const openFile = (f: LibraryItem) => {
     if (viewerArchiveMode) setViewerList(lib.files, viewerTitle ?? t(keys.title), viewerArchiveMode);
@@ -273,14 +275,7 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
     return <View testID={`${kind}-loading`} className="flex-1 items-center justify-center"><ActivityIndicator /></View>;
   }
   if (q.isError) {
-    return (
-      <View className="flex-1 items-center justify-center px-6">
-        <ErrorText className="text-destructive mb-3">{t(keys.loadError)}</ErrorText>
-        <Pressable accessibilityRole="button" onPress={() => q.refetch()} className="rounded-lg bg-primary px-4 py-2">
-          <Text className="text-primary-foreground">{t("common.retry")}</Text>
-        </Pressable>
-      </View>
-    );
+    return <ErrorState testID={`${kind}-error`} onRetry={() => void q.refetch()} />;
   }
 
   const remaining = Math.max(0, lib.total - lib.loaded);
@@ -296,7 +291,8 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
       // re-pointed at a photo, nor one kind of tile at another.
       getItemType={(cell) => (cell.t === "file" ? `${layout}:${kind}${isMediaVideo(cell.file) ? ":video" : ""}` : cell.t)}
       overrideItemLayout={(l, cell) => { if (cell.t === "header") l.span = columns; }}
-      stickyHeaderIndices={headers}
+      stickyHeaderIndices={sticky.stickyHeaderIndices}
+      onLoad={sticky.onLoad}
       // The next page loads by itself a screen and a half before the end, so
       // scrolling a library of thousands never stops at a button every 60
       // photos. The Load more button below stays: it is the visible state
@@ -352,11 +348,16 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
         return <View style={TILE_CELL}><PhotoTile {...p} /></View>;
       }}
       ListEmptyComponent={empty ??
-        <View testID={`${kind}-empty`} className="items-center justify-center px-8 pt-32">
-          <Icon name={EMPTY_ICON[kind]} size={40} color={tokens.mutedForeground} />
-          <Text className="mt-3 text-sm font-semibold text-foreground">{t(keys.emptyTitle)}</Text>
-          <Text className="mt-1 text-center text-xs text-muted-foreground">{t(keys.emptyDescription)}</Text>
-        </View>
+        // FlashList gives the empty component no height to grow into, so the
+        // panel sits at its natural size with the text under it.
+        <EmptyState
+          testID={`${kind}-empty`}
+          fill={false}
+          icon={EMPTY_ICON[kind]}
+          cards={kind === "documents" ? "files" : "photos"}
+          title={t(keys.emptyTitle)}
+          body={t(keys.emptyDescription)}
+        />
       }
       ListFooterComponent={
         lib.loaded === 0 ? null : lib.hasMore ? (

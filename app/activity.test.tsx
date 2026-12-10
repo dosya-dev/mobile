@@ -158,6 +158,27 @@ describe("ActivityScreen", () => {
     await waitFor(() => expect(mockList).toHaveBeenCalledWith("w1", 1, NO_FILTERS));
   });
 
+  it("shows the Vault-style empty state with its own copy for an unfiltered feed", async () => {
+    mockList.mockResolvedValue(page([]));
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("activity-empty-title")).toHaveTextContent("Nothing has happened yet"));
+    expect(screen.getByTestId("activity-empty-body")).toHaveTextContent(/shows up here/);
+    // No filter is on, so there is nothing to clear.
+    expect(screen.queryByTestId("activity-clear-filters")).toBeNull();
+  });
+
+  it("a failed first page is an error with Try again, never the empty copy", async () => {
+    mockList.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(page([row("a1")]));
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("activity-load-error")).toBeTruthy());
+    expect(screen.queryByTestId("activity-empty")).toBeNull();
+    // The footer line is for a failed LATER page; with no rows it would repeat the error.
+    expect(screen.queryByTestId("activity-error")).toBeNull();
+    fireEvent.press(screen.getByTestId("activity-load-error-retry"));
+    await waitFor(() => expect(screen.getByTestId("activity-a1")).toBeTruthy());
+    expect(mockList).toHaveBeenCalledTimes(2);
+  });
+
   it("offers a retry after a failed page, not a dead end", async () => {
     mockList
       .mockResolvedValueOnce(page([row("a1")], { total: 2, hasMore: true }))

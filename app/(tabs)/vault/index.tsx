@@ -20,6 +20,8 @@ import { VaultReady } from "@/vault/ui/onboarding/VaultReady";
 import { markIntroSeen, readIntroSeen } from "@/vault/ui/onboarding/introSeen";
 import { SpaceRow } from "@/vault/ui/SpaceRow";
 import { useT } from "@/lib/i18n";
+import { InlineEmptyState } from "@/ui/EmptyState";
+import { fonts } from "@/theme/fonts";
 
 /**
  * The Vault's front screen: the gate first, the Spaces once it is open.
@@ -198,17 +200,28 @@ export default function VaultScreen() {
               </Pressable>
             </View>
 
-            <Section title={t("vault.heading.mySpaces")}>
-              {mySpaces.length === 0 ? (
-                <View className="px-4 py-3">
-                  <Text className="text-sm text-muted-foreground">{t("vault.description.noSpacesYetInThisWorkspace")}</Text>
-                </View>
-              ) : (
-                mySpaces.map((s, i) => (
+            {mySpaces.length === 0 ? (
+              // Same shape as "Shared with me" below: the heading stays, the card says what goes here.
+              <View className="mb-6">
+                <Text accessibilityRole="header" className="mb-2 text-base text-foreground" style={{ fontFamily: fonts.bold }}>
+                  {t("vault.heading.mySpaces")}
+                </Text>
+                <InlineEmptyState
+                  testID="vault-spaces-empty"
+                  icon="lock-closed-outline"
+                  cards="files"
+                  title={t("vault.empty.noSpacesYet")}
+                  body={t("vault.description.createASpaceToStartAddingFilesEverythingInItIsEncrypted")}
+                  action={{ label: t("vault.action.newSpace"), onPress: () => setNaming(true) }}
+                />
+              </View>
+            ) : (
+              <Section title={t("vault.heading.mySpaces")}>
+                {mySpaces.map((s, i) => (
                   <SpaceRow key={s.id} space={s} border={i < mySpaces.length - 1} onPress={() => openSpace(s.id, s.name)} />
-                ))
-              )}
-            </Section>
+                ))}
+              </Section>
+            )}
 
             {sharedSpaces.length > 0 ? (
               <Section title={t("vault.heading.sharedWithMe")}>
@@ -216,9 +229,36 @@ export default function VaultScreen() {
                   <SpaceRow key={s.id} space={s} border={i < sharedSpaces.length - 1} onPress={() => openSpace(s.id, s.name)} />
                 ))}
               </Section>
-            ) : null}
+            ) : (
+              // The section stays, so it is clear where a shared space would land.
+              <View className="mb-6">
+                <Text accessibilityRole="header" className="mb-2 text-base text-foreground" style={{ fontFamily: fonts.bold }}>
+                  {t("vault.heading.sharedWithMe")}
+                </Text>
+                <InlineEmptyState
+                  testID="vault-shared-empty"
+                  icon="people-outline"
+                  cards="files"
+                  title={t("vault.empty.nothingSharedWithYouYet")}
+                  body={t("vault.description.whenSomeoneSharesASpaceWithYouItShowsUpHere")}
+                />
+              </View>
+            )}
 
-            {error ? <ErrorText className="mb-4 text-sm text-destructive">{error}</ErrorText> : null}
+            {error ? (
+              // The store's last failure (checking for Spaces, creating one, ...).
+              // Only a failed check can be retried from here: it clears the message and re-reads the list.
+              <View className="mb-4">
+                <InlineEmptyState
+                  testID="vault-error"
+                  icon="cloud-offline-outline"
+                  cards="files"
+                  error
+                  title={error}
+                  action={error === t("vault.error.couldnTCheckForSpaces") ? { label: t("common.action.tryAgain"), onPress: () => { useVault.setState({ error: null }); void useVault.getState().refreshSpaces(); } } : undefined}
+                />
+              </View>
+            ) : null}
 
             <Button title={t("vault.action.newSpace")} testID="vault-new-space" onPress={() => setNaming(true)} />
 

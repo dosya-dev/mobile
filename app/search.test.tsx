@@ -73,13 +73,38 @@ describe("name search with content results (unchanged)", () => {
   it("hides the section when the workspace has no AI search", () => {
     typeQuery("invoice", { state: "hidden" });
     expect(screen.queryByTestId("content-results")).toBeNull();
-    expect(screen.getByText("No results")).toBeTruthy();
+    expect(screen.getByText("No results for “invoice”")).toBeTruthy();
+    expect(screen.getByTestId("search-empty-body")).toHaveTextContent("We looked at file and folder names. Check the spelling, or try other words.");
+  });
+
+  it("says it also looked inside files when content search found nothing, without repeating it below", () => {
+    typeQuery("invoice", { state: "ok", files: [] } as unknown as ContentState);
+    expect(screen.getByText("No results for “invoice”")).toBeTruthy();
+    expect(screen.getByTestId("search-empty-body")).toHaveTextContent(/^We looked at names and inside your files\./);
+    expect(screen.queryByTestId("content-results")).toBeNull();
+  });
+
+  it("Clear search empties the field", () => {
+    typeQuery("invoice", { state: "hidden" });
+    fireEvent.press(screen.getByTestId("search-empty-primary"));
+    expect(screen.getByTestId("search-input").props.value).toBe("");
+    expect(screen.queryByTestId("search-empty")).toBeNull();
+  });
+
+  it("shows the error state, not the empty copy, when the search fails, and Try again refetches", () => {
+    const refetch = jest.fn();
+    mockUseSearch.mockReturnValue({ data: undefined, isFetching: false, isError: true, refetch });
+    typeQuery("invoice", { state: "hidden" });
+    expect(screen.getByText("We couldn't search right now")).toBeTruthy();
+    expect(screen.queryByText(/No results/)).toBeNull();
+    fireEvent.press(screen.getByTestId("search-error-retry"));
+    expect(refetch).toHaveBeenCalled();
   });
 
   it("shows content hits with their snippet and page, and opens the file", () => {
     typeQuery("total", { state: "ok", files: [hit()] as never });
     expect(screen.getByText("In file contents")).toBeTruthy();
-    expect(screen.queryByText("No results")).toBeNull();
+    expect(screen.queryByText(/No results/)).toBeNull();
     expect(screen.getByText(/total due/)).toBeTruthy();
     expect(screen.getByText(/p\. 3/)).toBeTruthy();
     fireEvent.press(screen.getByTestId("file-c1"));
