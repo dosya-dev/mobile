@@ -45,6 +45,7 @@ final class ContainerEnumerator: NSObject, NSFileProviderEnumerator {
   func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
     task = Task {
       do {
+        try requireAppUnlocked()
         switch ref {
         case .root:
           let list = try await api.workspaces(fresh: true)
@@ -201,6 +202,7 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
   func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
     task = Task {
       do {
+        try requireAppUnlocked()
         let position = decodePage(page, as: Page.self) ?? Page(workspaceIndex: -1, cursor: nil)
         var state = SyncState.load()
         let workspaces = try await api.workspaces(fresh: position.workspaceIndex < 0)
@@ -259,6 +261,7 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
   func enumerateChanges(for observer: NSFileProviderChangeObserver, from syncAnchor: NSFileProviderSyncAnchor) {
     task = Task {
       do {
+        try requireAppUnlocked()
         // Workspaces first: it is also the request that calibrates the clock.
         let workspaces = try await api.workspaces(fresh: true)
         let pollStartedAt = await api.serverNow()

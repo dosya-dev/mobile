@@ -6,7 +6,7 @@ import { useT } from "@/lib/i18n";
 import { authenticateBiometric, biometricKind, getBiometricEnabled, isBiometricAvailable } from "./biometric";
 import { clearAppLock, getLockAfter, hasPin, onAppLockChange, resetFailedTries, DEFAULT_LOCK_AFTER } from "./appLock";
 import { PinCheck, PinSetup } from "./PinScreens";
-import { reportAppBackgrounded, reportAppLockGateOpen } from "./appLockSession";
+import { reportAppBackgrounded, reportAppInactive, reportAppLockGateOpen } from "./appLockSession";
 
 /**
  * - checking: reading the config at launch
@@ -92,6 +92,14 @@ export function AppLockGate({ children }: { children: ReactNode }) {
     const sub = AppState.addEventListener("change", (state) => {
       const previous = appStateRef.current;
       appStateRef.current = state;
+      // For the Files / Messages / share extensions only (see reportAppInactive):
+      // an open app that is no longer the active one may be killed from the app
+      // switcher without ever reporting "background".
+      if (state === "inactive") {
+        if (phaseRef.current === "open") reportAppInactive(Date.now());
+      } else if (state === "active") {
+        reportAppInactive(null);
+      }
       if (state === "background") {
         if (phaseRef.current !== "open") return;
         if (configRef.current.pin && configRef.current.lockAfterMs === 0) {
@@ -133,6 +141,7 @@ export function AppLockGate({ children }: { children: ReactNode }) {
       // Unmounted (signed out): nothing is unlocked any more.
       reportAppLockGateOpen(false);
       reportAppBackgrounded(null);
+      reportAppInactive(null);
     };
   }, [lock, setPhase, promptBiometric]);
 

@@ -10,7 +10,8 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 
-class NameTakenException(name: String) : IOException("Every name from \"$name\" to its 20th copy is taken.")
+/** No free name is left among [name] and its numbered copies. The words the user sees come from Errors.message. */
+class NameTakenException(val name: String) : IOException("no free name for $name")
 
 sealed class EditOutcome {
   data class Saved(val file: FileDTO) : EditOutcome()

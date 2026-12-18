@@ -1,0 +1,2862 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ is locked. Open it in the dosya.dev app.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "العنصر %@ مقفل. افتحه في تطبيق dosya.dev."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ е заключен. Отворете го в приложението dosya.dev."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uzamčeno: %@. Otevřete v aplikaci dosya.dev."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ er låst. Åbn den i dosya.dev-appen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist gesperrt. Öffnen Sie die Datei in der dosya.dev App."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Κλειδωμένο: %@. Άνοιγμα στο dosya.dev."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El elemento «%@» está bloqueado. Ábrelo en la app dosya.dev."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ está bloqueado. Ábrelo en la app de dosya.dev."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ on lukus. Ava see dosya.dev rakenduses."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«%@» قفل‌شده است. آن را در برنامهٔ dosya.dev باز کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ on lukittu. Avaa se dosya.dev-sovelluksessa."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’élément « %@ » est verrouillé. Ouvrez l’application dosya.dev."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ est verrouillé. Ouvrez-le dans l’application dosya.dev."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפריט %@ נעול. יש לפתוח אותו באפליקציית dosya.dev."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaključano: %@. Otvorite u aplikaciji dosya.dev."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A(z) %@ zárolva van. Nyisd meg a dosya.dev alkalmazásban."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ terkunci. Buka di aplikasi dosya.dev."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ è bloccato. Aprilo nell'app dosya.dev."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」はロック中です。dosya.dev（dosya）アプリで開いてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@은(는) 잠김 상태입니다. dosya.dev 앱에서 여세요."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Užrakinta: %@. Atverkite dosya.dev programėlėje."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloķēts: %@. Atveriet dosya.dev lietotnē."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ er låst. Åpne den i dosya.dev-appen."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is vergrendeld. Open het in de dosya.dev-app."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ jest zablokowany. Otwórz go w aplikacji dosya.dev."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloqueado: %@. Abra no app dosya.dev."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Item bloqueado: %@. Abra na app dosya.dev."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ este blocat. Deschideți-l în aplicația dosya.dev."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заблокировано: %@. Откройте в приложении dosya.dev."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ je zamknuté. Otvorte ho v aplikácii dosya.dev."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaklenjeno: %@. Odprite v aplikaciji dosya.dev."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закључано: %@. Отворите у апликацији dosya.dev."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ är låst. Öppna i appen dosya.dev."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ล็อกอยู่ เปิดในแอป dosya.dev"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” kilitli. dosya.dev uygulamasında açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заблоковано: %@. Відкрийте в застосунку dosya.dev."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bị khóa. Bạn mở trong ứng dụng dosya.dev."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已锁定。在 dosya.dev 应用中打开。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已鎖定。請在 dosya.dev 應用程式中開啟。"
+          }
+        }
+      }
+    },
+    "Choose a workspace. Items can't be added next to your workspaces.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر مساحة عمل. لا يمكن إضافة عناصر خارج مساحات العمل."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изберете работно пространство. Елементите не се добавят извън него."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Položky nelze přidat vedle pracovních prostorů. Vyberte pracovní prostor."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vælg et arbejdsområde. Elementer kan ikke føjes til arbejdsområder."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wählen Sie einen Workspace. Elemente können nicht neben Ihren Workspaces abgelegt werden."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Δεν προστίθενται στοιχεία δίπλα στους χώρους εργασίας. Επιλέξτε χώρο εργασίας."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige un espacio de trabajo. No puedes añadir elementos junto a ellos."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige un espacio de trabajo. No se pueden agregar elementos junto a ellos."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vali tööruum. Üksusi ei saa lisada tööruumide kõrvale."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افزودن موارد کنار فضاهای کاری ممکن نیست. یک فضای کاری انتخاب کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Valitse työtila. Kohteita ei voi lisätä työtilojen viereen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible d’ajouter des éléments à côté de vos espaces de travail. Choisissez un espace de travail."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez un espace de travail. Ajout impossible ici."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אי אפשר להוסיף פריטים לצד סביבות העבודה. יש לבחור סביבת עבודה."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stavke se ne mogu dodati izvan radnih prostora. Odaberite radni prostor."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Válassz munkaterületet. Az elemek nem adhatók hozzá a munkaterületeid mellé."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pilih ruang kerja. Item tidak dapat ditambahkan di luar ruang kerja Anda."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scegli uno spazio di lavoro. Gli elementi non possono essere aggiunti vicino ai tuoi spazi di lavoro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースを選択してください。項目はワークスペースの隣に追加できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스를 선택하세요. 워크스페이스 옆에는 항목을 추가할 수 없습니다."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasirinkite darbo sritį. Elementų negalima pridėti šalia jūsų darbo sričių."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blakus darbvietām nevar pievienot vienumus. Izvēlieties darbvietu."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg et arbeidsområde. Elementer kan ikke legges ved siden av arbeidsområdene dine."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kies een werkruimte. Je kunt geen items naast je werkruimtes toevoegen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz przestrzeń roboczą. Nie można dodawać elementów obok przestrzeni roboczych."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha um espaço de trabalho. Não é possível adicionar itens fora deles."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não é possível adicionar itens neste nível. Escolha um espaço de trabalho."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alegeți spațiul de lucru. Elementele nu pot fi adăugate aici."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите рабочее пространство. Нельзя добавлять элементы вне рабочих пространств."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vyberte pracovný priestor. Položky nemožno pridať vedľa pracovných priestorov."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ob delovne prostore ni mogoče dodajati elementov. Izberite delovni prostor."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ставке се не могу додати ван радних простора. Изаберите радни простор."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Välj en arbetsyta. Objekt kan inte läggas till bredvid dina arbetsytor."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกพื้นที่ทำงาน ไม่สามารถเพิ่มรายการไว้นอกพื้นที่ทำงานได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir çalışma alanı seçin. Öğeler çalışma alanlarınızın yanına eklenemez."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Виберіть простір. Поза просторами додавати об’єкти не можна."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không thể thêm mục ngoài không gian làm việc. Bạn chọn một không gian làm việc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择一个工作区。无法将项目添加到工作区旁边。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法在工作區清單中新增項目。請選擇一個工作區。"
+          }
+        }
+      }
+    },
+    "Folder names on dosya.dev can't contain / or \\.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا تقبل أسماء المجلدات في dosya.dev الرمز / أو \\."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имената на папки в dosya.dev не могат да съдържат / или \\ ."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Názvy složek na dosya.dev nesmí obsahovat / ani \\."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappenavne på dosya.dev må ikke indeholde / eller \\"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ordnernamen auf dosya.dev dürfen weder / noch \\ enthalten."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Τα ονόματα φακέλων στο dosya.dev δεν δέχονται / ή \\."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los nombres de carpeta de dosya.dev no pueden contener / ni \\."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los nombres de carpeta en dosya.dev no pueden contener / ni \\."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kaustanimed ei tohi sisaldada märke / ega \\."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نام پوشه در dosya.dev نمی‌تواند شامل / یا \\ باشد."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev-kansioiden nimissä ei voi käyttää merkkejä / tai \\."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les noms de dossier dosya.dev ne peuvent contenir ni / ni \\."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noms de dossier sur dosya.dev : / et \\ sont interdits."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "שמות תיקיות ב-dosya.dev לא יכולים להכיל / או \\."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nazivi mapa na dosya.dev ne smiju sadržavati / ni \\."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A dosya.dev mappanevei nem tartalmazhatják ezeket: / vagy \\ ."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nama folder di dosya.dev tidak boleh berisi / atau \\."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I nomi delle cartelle su dosya.dev non possono contenere / o \\."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev（dosya）のフォルダー名には/または\\を使用できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더 이름에는 / 또는 \\ 문자를 사용할 수 없습니다. 서비스: dosya.dev"
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev aplankų pavadinimuose negali būti / arba \\."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapju nosaukumos dosya.dev nedrīkst būt / vai \\."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappenavn på dosya.dev kan ikke inneholde / eller \\."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapnamen op dosya.dev mogen geen / of \\ bevatten."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nazwy folderów w dosya.dev nie mogą zawierać / ani \\."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nomes de pastas no dosya.dev não podem conter / nem \\."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os nomes de pastas no dosya.dev não podem conter / nem \\."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Numele dosarelor din dosya.dev nu pot conține / sau \\ ."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имена папок в dosya.dev не могут содержать / или \\"
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Názvy priečinkov v dosya.dev nesmú obsahovať znaky / ani \\"
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imena map v dosya.dev ne smejo vsebovati / ali \\."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Називи фасцикли на dosya.dev не могу да садрже / ни \\."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappnamn på dosya.dev får inte innehålla / eller \\."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ชื่อโฟลเดอร์บน dosya.dev มี / หรือ \\ ไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev klasör adlarında / veya \\ kullanılamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Назви папок на dosya.dev не можуть містити / або \\."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên thư mục trên dosya.dev không được chứa / hoặc \\."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev 上的文件夹名称不能包含 / 或 \\。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev 的資料夾名稱不能包含 / 或 \\。"
+          }
+        }
+      }
+    },
+    "Moving between workspaces isn't supported yet. Copy the file instead.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "النقل بين مساحات العمل غير مدعوم بعد. انسخ الملف بدلا من ذلك."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Преместването между работни пространства не се поддържа. Копирайте файла."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mezi pracovními prostory zatím nelze přesouvat. Soubor zkopírujte."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytning mellem arbejdsområder understøttes ikke endnu. Kopiér filen i stedet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Verschieben zwischen Workspaces wird noch nicht unterstützt. Kopieren Sie die Datei stattdessen."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Δεν υποστηρίζεται ακόμη μετακίνηση μεταξύ χώρων εργασίας. Αντιγράψτε το αρχείο."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aún no se pueden mover archivos entre espacios de trabajo. Copia el archivo en su lugar."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todavía no se puede mover entre espacios de trabajo. Copia el archivo."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tööruumide vahel ei saa veel teisaldada. Kopeeri selle asemel fail."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انتقال بین فضاهای کاری هنوز ممکن نیست. به‌جای آن فایل را کپی کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siirtäminen työtilojen välillä ei ole vielä tuettu. Kopioi tiedosto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le déplacement entre les espaces de travail n’est pas encore possible. Copiez plutôt le fichier."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Déplacement entre espaces de travail impossible. Copiez le fichier."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העברה בין סביבות עבודה עדיין לא נתמכת. אפשר להעתיק את הקובץ במקום."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Premještanje među radnim prostorima još nije podržano. Kopirajte datoteku."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A munkaterületek közötti áthelyezés még nem támogatott. Másold inkább a fájlt."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pemindahan antar-ruang kerja belum didukung. Salin file tersebut."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il movimento tra gli spazi di lavoro non è ancora supportato. Copia il file invece."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペース間の移動には対応していません。代わりにファイルをコピーしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스 간 이동은 아직 지원되지 않습니다. 대신 파일을 복사하세요."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Perkelti tarp darbo sričių kol kas negalima. Vietoj to nukopijuokite failą."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pārvietošana starp darbvietām vēl nav atbalstīta. Tā vietā kopējiet failu."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytting mellom arbeidsområder støttes ikke ennå. Kopier filen i stedet."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verplaatsen tussen werkruimtes kan nog niet. Kopieer het bestand."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przenoszenie między przestrzeniami roboczymi nie jest jeszcze obsługiwane. Skopiuj plik."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não é possível mover entre espaços de trabalho. Copie o arquivo."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não é possível mover entre espaços de trabalho. Copie o ficheiro."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mutarea între spații de lucru nu este acceptată încă. Copiați fișierul."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перемещение между рабочими пространствами недоступно. Скопируйте файл."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Presun medzi pracovnými priestormi nie je možný. Skopírujte súbor."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Premikanje med delovnimi prostori še ni podprto. Namesto tega kopirajte datoteko."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Премештање између радних простора још није могуће. Копирајте датотеку."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det går ännu inte att flytta mellan arbetsytor. Kopiera filen i stället."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยังไม่รองรับการย้ายระหว่างพื้นที่ทำงาน ให้คัดลอกไฟล์แทน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalışma alanları arasında taşıma henüz desteklenmiyor. Dosyayı kopyalayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Між робочими просторами ще не можна переміщувати. Натомість скопіюйте файл."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa hỗ trợ chuyển giữa các không gian làm việc. Bạn sao chép tệp thay thế."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不支持在工作区之间移动。请改为复制文件。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前不支援在工作區之間移動檔案。請改用複製。"
+          }
+        }
+      }
+    },
+    "Moving between workspaces isn't supported yet. Copy the folder instead.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "النقل بين مساحات العمل غير مدعوم بعد. انسخ المجلد بدلا من ذلك."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Преместването между работни пространства не се поддържа. Копирайте папката."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mezi pracovními prostory zatím nelze přesouvat. Složku zkopírujte."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytning mellem arbejdsområder understøttes ikke endnu. Kopiér mappen i stedet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Verschieben zwischen Workspaces wird noch nicht unterstützt. Kopieren Sie den Ordner stattdessen."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Δεν υποστηρίζεται ακόμη μετακίνηση μεταξύ χώρων εργασίας. Αντιγράψτε τον φάκελο."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aún no se pueden mover carpetas entre espacios de trabajo. Copia la carpeta en su lugar."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todavía no se puede mover entre espacios de trabajo. Copia la carpeta."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tööruumide vahel ei saa veel teisaldada. Kopeeri selle asemel kaust."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انتقال بین فضاهای کاری هنوز ممکن نیست. به‌جای آن پوشه را کپی کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siirtäminen työtilojen välillä ei ole vielä tuettu. Kopioi kansio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le déplacement entre les espaces de travail n’est pas encore possible. Copiez plutôt le dossier."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Déplacement entre espaces de travail impossible. Copiez le dossier."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העברה בין סביבות עבודה עדיין לא נתמכת. אפשר להעתיק את התיקייה במקום."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Premještanje među radnim prostorima još nije podržano. Kopirajte mapu."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A munkaterületek közötti áthelyezés még nem támogatott. Másold inkább a mappát."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pemindahan antar-ruang kerja belum didukung. Salin folder tersebut."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il movimento tra gli spazi di lavoro non è ancora supportato. Copia la cartella invece."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペース間の移動には対応していません。代わりにフォルダーをコピーしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스 간 이동은 아직 지원되지 않습니다. 대신 폴더를 복사하세요."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Perkelti tarp darbo sričių kol kas negalima. Vietoj to nukopijuokite aplanką."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pārvietošana starp darbvietām vēl nav atbalstīta. Tā vietā kopējiet mapi."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytting mellom arbeidsområder støttes ikke ennå. Kopier mappen i stedet."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verplaatsen tussen werkruimtes kan nog niet. Kopieer de map."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przenoszenie między przestrzeniami roboczymi nie jest jeszcze obsługiwane. Skopiuj folder."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não é possível mover entre espaços de trabalho. Copie a pasta."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não é possível mover entre espaços de trabalho. Copie a pasta."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mutarea între spații de lucru nu este acceptată încă. Copiați dosarul."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перемещение между рабочими пространствами недоступно. Скопируйте папку."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Presun medzi pracovnými priestormi nie je možný. Skopírujte priečinok."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Premikanje med delovnimi prostori še ni podprto. Namesto tega kopirajte mapo."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Премештање између радних простора још није могуће. Копирајте фасциклу."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det går ännu inte att flytta mellan arbetsytor. Kopiera mappen i stället."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยังไม่รองรับการย้ายระหว่างพื้นที่ทำงาน ให้คัดลอกโฟลเดอร์แทน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalışma alanları arasında taşıma henüz desteklenmiyor. Klasörü kopyalayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Між робочими просторами ще не можна переміщувати. Натомість скопіюйте папку."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa hỗ trợ chuyển giữa các không gian làm việc. Bạn sao chép thư mục thay thế."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不支持在工作区之间移动。请改为复制文件夹。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前不支援在工作區之間移動資料夾。請改用複製。"
+          }
+        }
+      }
+    },
+    "Open the dosya.dev app to sign in.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتح تطبيق dosya.dev لتسجيل الدخول."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отворете приложението dosya.dev за вход."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro přihlášení otevřete aplikaci dosya.dev."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åbn dosya.dev-appen for at logge ind."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnen Sie die dosya.dev App, um sich anzumelden."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Άνοιγμα dosya.dev για σύνδεση."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre la app dosya.dev para iniciar sesión."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre la app de dosya.dev para acceder."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sisselogimiseks ava dosya.dev rakendus."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "برای ورود، برنامهٔ dosya.dev را باز کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avaa dosya.dev-sovellus ja kirjaudu sisään."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrez l’application dosya.dev, puis connectez-vous."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrez dosya.dev pour se connecter."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "להתחברות, יש לפתוח את אפליקציית dosya.dev."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Za prijavu otvorite aplikaciju dosya.dev."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bejelentkezéshez: dosya.dev megnyitása"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buka aplikasi dosya.dev untuk masuk."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri l'app dosya.dev per accedere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サインインするには「dosya.dev（dosya）」アプリを開いてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인하려면 dosya.dev 앱을 여세요."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atverkite dosya.dev ir prisijunkite."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atveriet dosya.dev, lai pierakstītos."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne dosya.dev-appen for å logge på."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open de dosya.dev-app om in te loggen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz dosya.dev i zaloguj się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abra o app dosya.dev para entrar."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abra a app dosya.dev para iniciar sessão."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deschideți dosya.dev și conectați-vă."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Откройте приложение dosya.dev и войдите."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otvorte aplikáciu dosya.dev a prihláste sa."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Za prijavo odprite aplikacijo dosya.dev."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отворите апликацију dosya.dev за пријаву."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öppna appen dosya.dev för att logga in."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดแอป dosya.dev เพื่อเข้าสู่ระบบ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev uygulamasını açıp oturum açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відкрийте застосунок dosya.dev, щоб увійти."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bạn mở ứng dụng dosya.dev để đăng nhập."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 dosya.dev 应用登录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請開啟 dosya.dev 應用程式登入。"
+          }
+        }
+      }
+    },
+    "That file no longer exists.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يعد هذا الملف موجودًا."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Този файл вече не съществува."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tento soubor už neexistuje."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filen findes ikke længere."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Datei existiert nicht mehr."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Αυτό το αρχείο δεν υπάρχει πλέον."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ese archivo ya no existe."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ese archivo ya no existe."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seda faili pole enam olemas."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "این فایل دیگر وجود ندارد."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiedostoa ei ole enää olemassa."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce fichier n’existe plus."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce fichier n’existe plus."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הקובץ הזה כבר לא קיים."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta datoteka više ne postoji."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ez a fájl már nem létezik."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File tersebut sudah tidak ada."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo file non esiste più."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このファイルはすでに存在しません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 파일은 더 이상 존재하지 않습니다."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Šio failo nebėra."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Šis fails vairs nepastāv."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filen finnes ikke lenger."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit bestand bestaat niet meer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten plik już nie istnieje."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esse arquivo não existe mais."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este ficheiro já não existe."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acest fișier nu mai există."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этого файла больше нет."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tento súbor už neexistuje."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta datoteka ne obstaja več."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Та датотека више не постоји."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filen finns inte längre."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไฟล์นี้ไม่มีอยู่แล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu dosya artık yok."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цього файлу більше немає."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tệp này không còn tồn tại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该文件已不存在。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該檔案已不存在。"
+          }
+        }
+      }
+    },
+    "Workspaces can be deleted only in the dosya.dev app.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن حذف مساحات العمل إلا في تطبيق dosya.dev."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Работни пространства се изтриват само в приложението dosya.dev."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pracovní prostory lze smazat jen v aplikaci dosya.dev."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arbejdsområder kan kun slettes i dosya.dev-appen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspaces können nur in der dosya.dev App gelöscht werden."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Η διαγραφή χώρων εργασίας γίνεται μόνο στην εφαρμογή dosya.dev."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los espacios de trabajo solo se pueden eliminar en la app dosya.dev."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo puedes eliminar espacios de trabajo en la app de dosya.dev."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tööruume saab kustutada ainult dosya.dev rakenduses."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حذف فضای کاری فقط در برنامهٔ dosya.dev ممکن است."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Työtiloja voi poistaa vain dosya.dev-sovelluksessa."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de supprimer les espaces de travail ici. Utilisez l’application dosya.dev."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espaces de travail supprimés uniquement dans dosya.dev."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אפשר למחוק סביבות עבודה רק באפליקציית dosya.dev."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radni prostori mogu se brisati samo u aplikaciji dosya.dev."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Munkaterületek csak a dosya.dev alkalmazásban törölhetők."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ruang kerja hanya dapat dihapus di aplikasi dosya.dev."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gli spazi di lavoro possono essere eliminati solo nell'app dosya.dev."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースの削除は「dosya.dev（dosya）」アプリでのみ行えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스는 dosya.dev 앱에서만 삭제할 수 있습니다."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darbo sritis galima ištrinti tik dosya.dev programėlėje."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darbvietas var dzēst tikai dosya.dev lietotnē."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arbeidsområder kan bare slettes i dosya.dev-appen."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Werkruimtes kun je alleen in de dosya.dev-app verwijderen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przestrzenie robocze można usuwać tylko w aplikacji dosya.dev."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só é possível excluir espaços de trabalho no app dosya.dev."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só é possível eliminar espaços de trabalho na app dosya.dev."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spațiile de lucru pot fi șterse numai în aplicația dosya.dev."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рабочие пространства можно удалять только в приложении dosya.dev."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pracovné priestory možno odstrániť iba v aplikácii dosya.dev."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delovne prostore lahko izbrišete le v aplikaciji dosya.dev."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Радни простори се бришу само у апликацији dosya.dev."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arbetsytor kan bara raderas i appen dosya.dev."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ลบพื้นที่ทำงานได้เฉพาะในแอป dosya.dev"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalışma alanları yalnızca dosya.dev uygulamasında silinebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Робочі простори можна видаляти лише в застосунку dosya.dev."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ có thể xóa không gian làm việc trong ứng dụng dosya.dev."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只能在 dosya.dev 应用中删除工作区。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只能在 dosya.dev 應用程式中刪除工作區。"
+          }
+        }
+      }
+    },
+    "Workspaces can be renamed or removed only in the dosya.dev app.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن إعادة تسمية مساحات العمل أو إزالتها إلا في تطبيق dosya.dev."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Работни пространства се преименуват или махат само в приложението dosya.dev."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pracovní prostory lze přejmenovat nebo odebrat jen v aplikaci dosya.dev."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arbejdsområder kan kun omdøbes eller fjernes i dosya.dev-appen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspaces können nur in der dosya.dev App umbenannt oder entfernt werden."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Η μετονομασία ή αφαίρεση χώρων εργασίας γίνεται μόνο στην εφαρμογή dosya.dev."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los espacios de trabajo solo se pueden renombrar o quitar en la app dosya.dev."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo puedes renombrar o eliminar espacios de trabajo en la app de dosya.dev."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tööruume saab ümber nimetada või eemaldada ainult dosya.dev rakenduses."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تغییر نام یا برداشتن فضای کاری فقط در برنامهٔ dosya.dev ممکن است."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Työtiloja voi nimetä uudelleen tai poistaa vain dosya.dev-sovelluksessa."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renommez ou supprimez les espaces de travail uniquement dans l’application dosya.dev."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espaces de travail : renommer ou supprimer dans dosya.dev uniquement."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אפשר לשנות שמות של סביבות עבודה או להסיר אותן רק באפליקציית dosya.dev."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radni prostori mogu se preimenovati ili ukloniti samo u aplikaciji dosya.dev."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Munkaterületek csak a dosya.dev alkalmazásban nevezhetők át vagy távolíthatók el."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ruang kerja hanya dapat diganti namanya atau dihapus di aplikasi dosya.dev."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gli spazi di lavoro possono essere rinominati o rimossi solo nell'app dosya.dev."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースの名前変更や外す操作は、「dosya.dev（dosya）」アプリでのみ行えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스의 이름을 바꾸거나 제거하는 작업은 dosya.dev 앱에서만 할 수 있습니다."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darbo sričių pavadinimus keisti ar pašalinti galima tik dosya.dev programėlėje."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darbvietas var pārdēvēt vai noņemt tikai dosya.dev lietotnē."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arbeidsområder kan bare gis nytt navn eller fjernes i dosya.dev-appen."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Werkruimtes kun je alleen in de dosya.dev-app hernoemen of verwijderen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przestrzenie robocze można zmieniać lub usuwać tylko w aplikacji dosya.dev."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só é possível renomear ou remover espaços de trabalho no app dosya.dev."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só é possível mudar o nome ou remover espaços de trabalho na app dosya.dev."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spațiile de lucru pot fi redenumite sau eliminate numai în aplicația dosya.dev."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рабочие пространства можно переименовать или удалить только в dosya.dev."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pracovné priestory možno premenovať alebo odstrániť iba v aplikácii dosya.dev."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delovne prostore lahko preimenujete ali odstranite le v aplikaciji dosya.dev."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Радни простори се преименују или уклањају само у апликацији dosya.dev."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arbetsytor kan bara byta namn eller tas bort i appen dosya.dev."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปลี่ยนชื่อหรือนำพื้นที่ทำงานออกได้เฉพาะในแอป dosya.dev"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeniden adlandırma veya kaldırma yalnızca dosya.dev uygulamasında yapılabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Робочі простори можна перейменовувати чи видаляти лише в застосунку dosya.dev."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ có thể đổi tên hoặc xóa không gian làm việc trong ứng dụng dosya.dev."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只能在 dosya.dev 应用中重命名或移除工作区。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只能在 dosya.dev 應用程式中重新命名或移除工作區。"
+          }
+        }
+      }
+    },
+    "dosya.dev can't store packages or links. Compress it to a .zip first.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن تخزين الحزم أو الروابط في dosya.dev. اضغط العنصر في ملف .zip أولا."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev не може да съхранява пакети или връзки. Първо ги компресирайте в ZIP архив."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nemůže ukládat balíčky ani odkazy. Nejprve je zabalte do .zip."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kan ikke gemme pakker eller links. Komprimér det først til en .zip-fil."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kann keine Pakete oder Links speichern. Komprimieren Sie das Element zuerst als .zip-Datei."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Το dosya.dev δεν αποθηκεύει πακέτα ή συνδέσμους. Συμπιέστε πρώτα το στοιχείο σε .zip."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev no admite paquetes ni enlaces. Primero comprímelos en un archivo .zip."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev no puede guardar paquetes ni vínculos. Comprímelo primero en un ZIP."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ei saa talletada pakke ega linke. Paki see esmalt .zip-failiks."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev بسته یا پیوند ذخیره نمی‌کند. ابتدا آن را به فایل .zip فشرده کنید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ei voi tallentaa paketteja tai linkkejä. Pakkaa ne ensin ZIP-tiedostoksi."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ne peut pas stocker les paquets ni les liens. Compressez-les d’abord en .zip."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ne peut pas stocker les lots ni les liens. Compressez-le d’abord en ZIP."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אי אפשר לאחסן חבילות או קישורים ב-dosya.dev. יש לדחוס אותם לקובץ .zip קודם."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ne može pohraniti pakete ni poveznice. Prvo ih sažmite u .zip."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A dosya.dev nem tárolhat csomagokat vagy linkeket. Előbb tömörítsd ZIP-fájlba."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev tidak dapat menyimpan paket atau link. Kompres terlebih dahulu menjadi .zip."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev non può memorizzare pacchetti o link. Compressilo in un .zip prima."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev（dosya）ではパッケージやリンクを保存できません。.zipに圧縮してからお試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "패키지 또는 링크를 저장할 수 없습니다. 먼저 ZIP으로 압축하세요. 서비스: dosya.dev"
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev negali saugoti rinkinių ar nuorodų. Pirmiausia suspauskite į .zip."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nevar glabāt pakotnes vai saites. Vispirms saspiediet tās .zip arhīvā."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kan ikke lagre pakker eller lenker. Komprimer den til en ZIP-fil først."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kan geen pakketten of links opslaan. Comprimeer eerst naar een .zip."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nie przechowuje pakietów ani linków. Najpierw spakuj je do pliku .zip."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dosya.dev não armazena pacotes nem links. Comprima em .zip primeiro."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dosya.dev não armazena pacotes nem ligações. Comprima primeiro num ficheiro .zip."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nu poate stoca pachete sau linkuri. Comprimați-l mai întâi într-o arhivă ZIP."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev не может хранить пакеты или ссылки. Сначала сожмите их в ZIP."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nemôže uložiť balíky ani odkazy. Najprv ich skomprimujte do ZIP."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ne shranjuje paketov ali povezav. Najprej jih stisnite v datoteko .zip."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev не чува пакете ни линкове. Прво их запакујте у .zip."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kan inte lagra paket eller länkar. Komprimera till en .zip först."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev จัดเก็บไฟล์แพ็กเกจหรือลิงก์ไม่ได้ บีบอัดเป็น ZIP ก่อน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev paketleri veya bağlantıları saklayamaz. Önce ZIP dosyasına sıkıştırın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev не зберігає пакети чи посилання. Спершу стисніть їх у .zip."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev không lưu được gói hoặc liên kết. Bạn nén thành tệp .zip trước."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev 无法存储软件包或链接。先将其压缩为 ZIP。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev 無法儲存套件或連結。請先壓縮成 .zip 檔。"
+          }
+        }
+      }
+    },
+    "dosya.dev is locked. Open the dosya.dev app and unlock it.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev مقفل. افتح تطبيق dosya.dev وألغِ القفل."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev е заключен. Отворете приложението dosya.dev и го отключете."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev je uzamčené. Otevřete aplikaci dosya.dev a odemkněte ji."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev er låst. Åbn dosya.dev-appen, og lås den op."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ist gesperrt. Öffnen Sie die dosya.dev App und entsperren Sie sie."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Το dosya.dev είναι κλειδωμένο. Ανοίξτε την εφαρμογή dosya.dev και ξεκλειδώστε την."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev está bloqueado. Abre la app dosya.dev y desbloquéala."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev está bloqueado. Abre la app de dosya.dev y desbloquéala."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev on lukus. Ava dosya.dev rakendus ja vabasta see lukust."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev قفل است. برنامهٔ dosya.dev را باز کنید و قفل آن را بردارید."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev on lukittu. Avaa dosya.dev-sovellus ja poista lukitus."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev est verrouillé. Ouvrez l’application dosya.dev et déverrouillez-la."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev est verrouillé. Ouvrez l’application dosya.dev et déverrouillez-la."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev נעול. יש לפתוח את אפליקציית dosya.dev ולבטל את הנעילה."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev je zaključan. Otvorite aplikaciju dosya.dev i otključajte je."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A dosya.dev zárolva van. Nyisd meg a dosya.dev alkalmazást, és oldd fel."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev terkunci. Buka aplikasi dosya.dev, lalu buka kuncinya."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev è bloccato. Apri l'app dosya.dev e sbloccala."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev（dosya）はロック中です。dosya.dev（dosya）アプリを開いてロックを解除してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev가 잠겨 있습니다. dosya.dev 앱을 열어 잠금을 해제하세요."
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev užrakinta. Atverkite dosya.dev programėlę ir ją atrakinkite."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ir bloķēts. Atveriet dosya.dev lietotni un atbloķējiet to."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev er låst. Åpne dosya.dev-appen og lås den opp."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev is vergrendeld. Open de dosya.dev-app en ontgrendel deze."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplikacja dosya.dev jest zablokowana. Otwórz ją i odblokuj."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev está bloqueado. Abra o app dosya.dev e desbloqueie."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev está bloqueado. Abra a app dosya.dev e desbloqueie-a."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev este blocat. Deschideți aplicația dosya.dev și deblocați-o."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev заблокирован. Откройте приложение dosya.dev и разблокируйте его."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev je zamknuté. Otvorte aplikáciu dosya.dev a odomknite ju."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev je zaklenjen. Odprite aplikacijo dosya.dev in jo odklenite."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev је закључан. Отворите апликацију dosya.dev и откључајте је."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev är låst. Öppna appen dosya.dev och lås upp den."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ล็อกอยู่ เปิดแอป dosya.dev แล้วปลดล็อก"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kilitli. dosya.dev uygulamasını açıp kilidini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev заблоковано. Відкрийте застосунок dosya.dev і розблокуйте його."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev đang bị khóa. Bạn hãy mở ứng dụng dosya.dev và mở khóa."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev 已锁定。打开 dosya.dev 应用并解锁。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev 已鎖定。請開啟 dosya.dev 應用程式並解鎖。"
+          }
+        }
+      }
+    },
+    "dosya.dev is unreachable.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذر الوصول إلى dosya.dev."
+          }
+        },
+        "bg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev не е достъпен."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev není dostupné."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kan ikke nås."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ist nicht erreichbar."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Μη προσβάσιμο το dosya.dev."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay conexión con dosya.dev."
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se puede acceder a dosya.dev."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev pole kättesaadav."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اتصال به dosya.dev برقرار نشد."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ei ole tavoitettavissa."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev est inaccessible."
+          }
+        },
+        "fr-CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev est inaccessible."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "לא ניתן להתחבר אל dosya.dev."
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nije dostupan."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A dosya.dev nem érhető el."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev tidak dapat dihubungi."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev non è raggiungibile."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev（dosya）に接続できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결하지 못했습니다: dosya.dev"
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nepasiekiama."
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nav sasniedzams."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev kan ikke nås."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev is onbereikbaar."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brak połączenia z dosya.dev."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev inacessível."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev está inacessível."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nu poate fi accesat."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev недоступен."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev nie je dostupné."
+          }
+        },
+        "sl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev ni dosegljiv."
+          }
+        },
+        "sr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev није доступан."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det går inte att nå dosya.dev."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เชื่อมต่อ dosya.dev ไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev’e ulaşılamıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dosya.dev недоступний."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không kết nối được dosya.dev."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接到 dosya.dev。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法連線至 dosya.dev。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

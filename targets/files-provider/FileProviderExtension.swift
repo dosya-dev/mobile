@@ -29,12 +29,21 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 
   /// Runs async work for a completion-handler API, wiring Files' cancel button
   /// to the task and mapping errors into the File Provider domain.
+  ///
+  /// Every lookup, download, create, modify and delete comes through here, so
+  /// this is also where the app's lock is honoured: while it is closed the
+  /// work never starts and Files gets `whenAppLocked` instead.
   private func run<T>(
     _ progress: Progress,
+    whenAppLocked: @autoclosure @escaping () -> Error = appLockedError(),
     _ work: @escaping () async throws -> T,
     _ done: @escaping (Result<T, Error>) -> Void
   ) {
     let task = Task {
+      if AppLock.isLocked() {
+        done(.failure(whenAppLocked()))
+        return
+      }
       do {
         done(.success(try await work()))
       } catch {
@@ -117,7 +126,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     switch ItemRef(parent) {
     case .workspace(let id): return (id, nil)
     case .folder(let id): return (try await folderRecord(id).workspace_id ?? "", id)
-    case .root: throw unsupported("Choose a workspace. Items can't be added next to your workspaces.")
+    case .root: throw unsupported(String(localized: "Choose a workspace. Items can't be added next to your workspaces."))
     default: throw NSFileProviderError(.noSuchItem)
     }
   }
@@ -126,6 +135,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 
   func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier,
                   request: NSFileProviderRequest) throws -> NSFileProviderEnumerator {
+    try requireAppUnlocked()
     if containerItemIdentifier == .workingSet { return WorkingSetEnumerator(api: api) }
     guard let ref = ItemRef(containerItemIdentifier) else { throw NSFileProviderError(.noSuchItem) }
     if case .file = ref { throw NSFileProviderError(.noSuchItem) }
@@ -143,7 +153,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       let file = try await self.fileRecord(id)
       if isLocked(file.lock_mode) {
         throw CocoaError(.fileReadNoPermission, userInfo: [
-          NSLocalizedDescriptionKey: "\(file.name) is locked. Open it in the dosya.dev app.",
+          NSLocalizedDescriptionKey: String(format: String(localized: "%@ is locked. Open it in the dosya.dev app."), file.name),
         ])
       }
       let link = try await self.api.get(DownloadURLResponse.self, "/api/files/\(id)/download-url")
@@ -182,7 +192,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       if type.conforms(to: .symbolicLink) || type.conforms(to: .package) || type.conforms(to: .aliasFile) {
         // Bundles are directories on disk and links point outside the account;
         // neither round-trips through a file upload.
-        throw self.unsupported("dosya.dev can't store packages or links. Compress it to a .zip first.")
+        throw self.unsupported(String(localized: "dosya.dev can't store packages or links. Compress it to a .zip first."))
       }
 
       let source: URL
@@ -218,7 +228,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     // nested folders; a Files folder name containing one is a single name.
     guard !name.contains("/"), !name.contains("\\") else {
       throw CocoaError(.fileWriteInvalidFileName, userInfo: [
-        NSLocalizedDescriptionKey: "Folder names on dosya.dev can't contain / or \\.",
+        NSLocalizedDescriptionKey: String(localized: "Folder names on dosya.dev can't contain / or \\."),
       ])
     }
     for candidate in Uploader.candidateNames(name) {
@@ -291,7 +301,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       switch ref {
       case .root, .workspace:
         if !changedFields.intersection(structural).isEmpty {
-          throw self.unsupported("Workspaces can be renamed or removed only in the dosya.dev app.")
+          throw self.unsupported(String(localized: "Workspaces can be renamed or removed only in the dosya.dev app."))
         }
         return (try await self.lookup(item.itemIdentifier), false)
       case .folder(let id):
@@ -302,7 +312,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         if changedFields.contains(.parentItemIdentifier) {
           let target = try await self.destination(item.parentItemIdentifier)
           guard target.workspaceId == folder.workspace_id else {
-            throw self.unsupported("Moving between workspaces isn't supported yet. Copy the folder instead.")
+            throw self.unsupported(String(localized: "Moving between workspaces isn't supported yet. Copy the folder instead."))
           }
           if target.folderId != folder.parent_id {
             _ = try await self.api.send("PUT", "/api/folders/\(id)/move", json: ["parent_id": jsonValue(target.folderId)])
@@ -323,7 +333,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         if changedFields.contains(.parentItemIdentifier) {
           let target = try await self.destination(item.parentItemIdentifier)
           guard target.workspaceId == workspaceId else {
-            throw self.unsupported("Moving between workspaces isn't supported yet. Copy the file instead.")
+            throw self.unsupported(String(localized: "Moving between workspaces isn't supported yet. Copy the file instead."))
           }
           if target.folderId != file.folder_id {
             _ = try await self.api.send("PUT", "/api/files/\(id)/move", json: ["folder_id": jsonValue(target.folderId)])
@@ -376,6 +386,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
       let ns = name as NSString
       let ext = ns.pathExtension
       let stem = ext.isEmpty ? name : ns.deletingPathExtension
+      // A file name, not UI text: kept in English on purpose, so the copy reads
+      // the same on every device and matches Android's Names.conflictedCopy.
       let copyName = ext.isEmpty ? "\(stem) (conflicted copy)" : "\(stem) (conflicted copy).\(ext)"
       _ = try await uploadNewFile(source, named: copyName, type: type, workspaceId: file.workspace_id ?? "",
                                   folderId: folderId, progress: progress)
@@ -396,11 +408,16 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                   completionHandler: @escaping (Error?) -> Void) -> Progress {
     let progress = Progress(totalUnitCount: 1)
     KnownItems.forget([identifier])
-    run(progress, {
+    // While the app is locked a delete is turned down for good, not parked.
+    // "Not authenticated" would make iOS keep the delete and send it again
+    // once the app is unlocked, so whoever held the phone would still have
+    // deleted the file, just later. deletionRejected makes iOS put the item
+    // back in Files instead.
+    run(progress, whenAppLocked: NSFileProviderError(.deletionRejected), {
       guard let ref = ItemRef(identifier) else { return }
       switch ref {
       case .root, .workspace:
-        throw self.unsupported("Workspaces can be deleted only in the dosya.dev app.")
+        throw self.unsupported(String(localized: "Workspaces can be deleted only in the dosya.dev app."))
       case .file(let id):
         do {
           let file = try await self.api.get(FileResponse.self, "/api/files/\(id)").file

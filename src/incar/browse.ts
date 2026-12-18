@@ -1,6 +1,13 @@
 import { listFiles } from "@/files/api";
-import { fileKind } from "@/files/format";
 import type { FileItem, FolderItem } from "@/files/types";
+import { isQueueable } from "@/player/queue";
+
+/**
+ * What the car can play: audio, plus video files for their audio track (a
+ * phone-recorded mp4 is "an audio" to a driver). Locked files stay out.
+ */
+export const CAR_PLAYABLE = { includeVideo: true } as const;
+export const isCarPlayable = (f: FileItem): boolean => isQueueable(f, CAR_PLAYABLE);
 
 export interface BrowseLevel {
   folders: FolderItem[];
@@ -15,9 +22,7 @@ export interface BrowseLevel {
  */
 export async function listBrowseLevel(workspaceId: string, folderId: string | null): Promise<BrowseLevel> {
   const page = await listFiles({ workspaceId, folderId, perPage: 100 });
-  const audioFiles = page.files.filter(
-    (f: FileItem) => fileKind(f.mime_type, f.extension) === "audio" && f.lock_mode === "none",
-  );
+  const audioFiles = page.files.filter(isCarPlayable);
   return { folders: page.folders, audioFiles };
 }
 
@@ -37,14 +42,14 @@ const DEEP_MAX_FILES = 200;
 const DEEP_MAX_LISTINGS = 30;
 
 /**
- * Every playable audio file under a folder, subfolders included, in a single
- * flat list. CarPlay only allows a few screens on its stack, so the deepest
+ * Every playable audio file under a folder (or the workspace root, for
+ * `null`), subfolders included, in a single flat list. CarPlay only allows a few screens on its stack, so the deepest
  * screen a driver can reach shows the whole subtree instead of folder rows that
  * could not be opened. Breadth-first so shallow files come before deep ones;
  * capped so a huge tree cannot keep the head unit waiting.
  */
-export async function listBrowseLevelDeep(workspaceId: string, folderId: string): Promise<DeepBrowseLevel> {
-  const queue: Array<{ id: string; path: string }> = [{ id: folderId, path: "" }];
+export async function listBrowseLevelDeep(workspaceId: string, folderId: string | null): Promise<DeepBrowseLevel> {
+  const queue: Array<{ id: string | null; path: string }> = [{ id: folderId, path: "" }];
   const audioFiles: DeepAudioFile[] = [];
   let listings = 0;
   while (queue.length > 0) {

@@ -18,6 +18,7 @@ import { getBiometricEnabled } from "./biometric";
  */
 let gateOpen = false;
 let backgroundedAt: number | null = null;
+let inactiveAt: number | null = null;
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
 const listeners = new Set<() => void>();
@@ -59,6 +60,32 @@ export function reportAppBackgrounded(at: number | null): void {
 }
 
 /**
+ * AppLockGate: the open app stopped being the active one at `at` (the app
+ * switcher, Control Centre, a system sheet), or is active again (null).
+ *
+ * Only the snapshot below uses it. On iOS an app swiped away from the app
+ * switcher is killed while still "inactive" and JS never hears "background",
+ * so without this the Files, Messages and share extensions would be left with
+ * an "open, in the foreground" state that no later launch may ever correct.
+ */
+export function reportAppInactive(at: number | null): void {
+  if (inactiveAt === at) return;
+  inactiveAt = at;
+  changed();
+}
+
+/**
+ * What the gate last reported, for src/filesProvider/appLock.ts to hand to the
+ * native surfaces that run in other processes (iOS extensions) or while this
+ * runtime is down (the Android DocumentsProvider). They cannot ask
+ * isAppLockEngaged, so they get the two facts and do the clock arithmetic
+ * themselves: is the gate open, and since when has the app been away.
+ */
+export function appLockSessionSnapshot(): { open: boolean; awaySince: number | null } {
+  return { open: gateOpen, awaySince: backgroundedAt ?? inactiveAt };
+}
+
+/**
  * True while something outside the React tree must not use the session:
  * a PIN (or the pre-PIN biometric lock) is configured and the gate is not
  * open, or it is open but the app has been in the background at least as
@@ -79,6 +106,7 @@ export async function isAppLockEngaged(now: number = Date.now()): Promise<boolea
 export function __resetAppLockSessionForTests(): void {
   gateOpen = false;
   backgroundedAt = null;
+  inactiveAt = null;
   if (expiryTimer) clearTimeout(expiryTimer);
   expiryTimer = null;
   listeners.clear();

@@ -6,6 +6,8 @@ final class ShareModel: ObservableObject {
   enum Phase: Equatable {
     case preparing
     case signedOut
+    /// The app's own lock (PIN / Face ID) is closed, see Core_AppLock.swift.
+    case locked
     case nothingToUpload
     case ready
     case choosingFolder
@@ -24,6 +26,7 @@ final class ShareModel: ObservableObject {
   private let complete: () -> Void
   private let cancelRequest: () -> Void
   private var uploadTask: Task<Void, Never>?
+  private var items: [NSExtensionItem] = []
 
   init(complete: @escaping () -> Void, cancel: @escaping () -> Void) {
     self.complete = complete
@@ -35,10 +38,16 @@ final class ShareModel: ObservableObject {
   }
 
   func start(_ items: [NSExtensionItem]) {
+    self.items = items
     Task {
       let userId = SessionKeychain.load()?.userId
       guard userId != nil else {
         phase = .signedOut
+        return
+      }
+      // Before the destination is looked up: that request lists workspaces.
+      guard !AppLock.isLocked() else {
+        phase = .locked
         return
       }
       let loaded = await IncomingItems.load(from: items)
@@ -90,6 +99,22 @@ final class ShareModel: ObservableObject {
     }
   }
 
+  /// "Try again" on the locked message: start over if nothing was read yet,
+  /// otherwise back to the summary (Upload checks the lock again).
+  func retryAfterUnlock() {
+    guard !AppLock.isLocked() else { return }
+    if files.isEmpty {
+      phase = .preparing
+      start(items)
+    } else if workspaceId == nil {
+      // Read, but the destination never loaded: upload() looks it up.
+      phase = .ready
+      upload()
+    } else {
+      phase = .ready
+    }
+  }
+
   func chooseFolder() {
     let path = folderPath.map {
       FolderDTO(id: $0.id, name: $0.name, parent_id: nil, workspace_id: workspaceId, lock_mode: nil,
@@ -119,6 +144,11 @@ final class ShareModel: ObservableObject {
   /// different folder, sends only what is left and never a file twice.
   func upload() {
     guard uploadTask == nil else { return }
+    // Checked when an upload starts; one already running is left to finish.
+    guard !AppLock.isLocked() else {
+      phase = .locked
+      return
+    }
     guard let workspaceId else {
       // The destination never loaded (offline when the sheet opened): Retry
       // means "try that again".
@@ -187,6 +217,12 @@ struct ShareRootView: View {
       // Text only: a share extension has no supported way to open its app
       // (the iMessage app does, through its extension context).
       message(String(localized: "Sign in to dosya to use it here.")) { EmptyView() }
+    case .locked:
+      // Like signed out, a share extension cannot open its app: say what to
+      // do, and let the user come back to this sheet afterwards.
+      message(String(localized: "Unlock dosya.dev")) {
+        Button(String(localized: "Try again"), action: model.retryAfterUnlock)
+      }
     case .nothingToUpload:
       message(String(localized: "There is nothing here dosya can save.")) { EmptyView() }
     case .choosingFolder:

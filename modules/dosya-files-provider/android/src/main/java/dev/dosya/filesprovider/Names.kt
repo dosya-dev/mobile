@@ -13,6 +13,11 @@ object Names {
     return listOf(name) + (2..20).map { if (ext.isEmpty()) "$stem $it" else "$stem $it.$ext" }
   }
 
+  /**
+   * A file name, not UI text: it stays the same in every language so the copy
+   * reads alike on every device and in the iOS Files extension, which names it
+   * the same way.
+   */
   fun conflictedCopy(name: String): String {
     val (stem, ext) = split(name)
     return if (ext.isEmpty()) "$stem (conflicted copy)" else "$stem (conflicted copy).$ext"
@@ -35,3 +40,6 @@ object Names {
     }
   }
 }
+
+/** A folder name with / or \ in it. The words the user sees come from Errors.message. */
+class InvalidFolderNameException : IllegalArgumentException("invalid folder name")

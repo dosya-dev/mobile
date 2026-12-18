@@ -7,6 +7,7 @@ import { getCachedUri, setOnTrackCached } from "../cache";
 import { savedCopy } from "@/offline/read";
 import type { PlayerTrack } from "../types";
 
+jest.mock("./artworkFallback", () => ({ fallbackArtworkUri: jest.fn(async () => "file:///placeholder.png") }));
 jest.mock("./extract", () => ({ extractMetadata: jest.fn(async () => ({ fileId: "a", title: "Tagged", artist: "Artist", artworkUri: "file:///art.jpg", sizeBytes: 1, modifiedAt: 1 })) }));
 jest.mock("../cache", () => ({ getCachedUri: jest.fn(), setOnTrackCached: jest.fn() }));
 jest.mock("@/offline/read", () => ({ savedCopy: jest.fn(async () => null) }));
@@ -107,6 +108,14 @@ describe("onPlaybackStarted", () => {
     expect(savedCopy).toHaveBeenCalledWith("a");
     expect(extractMetadata).toHaveBeenCalledWith(t("a"), "file:///offline/a-1.mp3");
     expect(TrackPlayer.updateMetadataForTrack).toHaveBeenCalledWith(0, expect.objectContaining({ title: "Tagged", artwork: "file:///art.jpg" }));
+  });
+
+  it("pushes the fallback picture when the file has no artwork of its own", async () => {
+    usePlayerStore.getState().setQueue([t("a")], 0, "Mix");
+    useMetadataStore.getState().upsert({ fileId: "a", title: "Have", sizeBytes: 1, modifiedAt: 1, parsedAt: 1, parserVersion: PARSER_VERSION });
+    (TrackPlayer.getProgress as jest.Mock).mockResolvedValue({ position: 0, duration: 0, buffered: 0 });
+    await onPlaybackStarted();
+    expect(TrackPlayer.updateMetadataForTrack).toHaveBeenCalledWith(0, expect.objectContaining({ title: "Have", artwork: "file:///placeholder.png" }));
   });
 
   it("does not re-extract when metadata already exists and was parsed", async () => {

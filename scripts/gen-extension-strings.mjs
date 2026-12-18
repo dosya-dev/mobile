@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// Builds targets/_ui/Localizable.xcstrings, the String Catalog the iMessage
-// app and the Share Extension compile (each links it as Localizable.xcstrings).
+// Builds the extensions' String Catalogs:
+//  - targets/_ui/Localizable.xcstrings, which the iMessage app and the Share
+//    Extension compile (each links it as Localizable.xcstrings);
+//  - targets/files-provider/Localizable.xcstrings, the Files extension's.
+// Both carry the sentences of targets/_core (CORE), which all three compile.
 //
 // Most extension strings already exist in the app (src/i18n/messages), and the
 // extensions reuse those translations word for word so a button reads the same
@@ -16,9 +19,12 @@ import { fileURLToPath } from "node:url";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const messagesDir = path.join(root, "src/i18n/messages");
 const newStringsPath = path.join(root, "targets/_ui/strings.new.json");
-const catalogPath = path.join(root, "targets/_ui/Localizable.xcstrings");
 
-/** Extension source string -> app message key reused verbatim. */
+/**
+ * Extension source string -> app message key reused verbatim, or
+ * [key, {arg: value}] when the app's sentence takes an argument the extension
+ * fixes (the server's 8-character password floor).
+ */
 export const REUSED = {
   "Back": "common.back",
   "Cancel": "common.cancel",
@@ -32,6 +38,8 @@ export const REUSED = {
   "Retry": "common.retry",
   "Save here": "common.action.saveHere",
   "Try again": "common.action.tryAgain",
+  // The app's own lock is closed: the same words as its Face ID prompt.
+  "Unlock dosya.dev": "security.label.unlockDosyaDev",
   "Upload": "common.action.upload",
   "Search": "common.tooltip.search",
   "No results": "search.empty.noResults",
@@ -48,6 +56,44 @@ export const REUSED = {
   "Save to dosya.dev": "upload.heading.saveToDosyaDev",
   // The expiry choice that sends no expiry, so the workspace default applies.
   "Default": "common.label.default",
+  // The server's floor for a share link password (lib/share/create.ts).
+  "Password must be at least 8 characters": ["common.error.passwordMustBeAtLeastMinCharacters", { min: "8" }],
+};
+
+/** targets/_core's errors (DosyaAPIFailure), in every extension's catalog. */
+export const CORE = {
+  "Open the dosya.dev app to sign in.": "native-files.error.openTheDosyaDevAppToSignIn",
+  "dosya.dev is unreachable.": "native-files.error.dosyaDevIsUnreachable",
+  "That file no longer exists.": "native-files.error.thatFileNoLongerExists",
+};
+
+/**
+ * The Files extension's own sentences. All of them live in the app catalog
+ * under native-files.*, which the Android document provider reads too
+ * (scripts/gen-files-provider-strings.mjs), so both platforms say the same.
+ */
+export const FILES_PROVIDER = {
+  "%@ is locked. Open it in the dosya.dev app.": ["native-files.error.nameIsLockedOpenItInTheDosyaDevApp", { name: "%@" }],
+  "Choose a workspace. Items can't be added next to your workspaces.":
+    "native-files.error.chooseAWorkspaceItemsCanTBeAddedNextToYourWorkspaces",
+  "dosya.dev can't store packages or links. Compress it to a .zip first.":
+    "native-files.error.dosyaDevCanTStorePackagesOrLinksCompressItToAZipFirst",
+  "dosya.dev is locked. Open the dosya.dev app and unlock it.":
+    "native-files.error.dosyaDevIsLockedOpenTheDosyaDevAppAndUnlockIt",
+  "Folder names on dosya.dev can't contain / or \\.": "native-files.error.folderNamesOnDosyaDevCanTContainOr",
+  "Moving between workspaces isn't supported yet. Copy the file instead.":
+    "native-files.error.movingBetweenWorkspacesIsnTSupportedYetCopyTheFileInstead",
+  "Moving between workspaces isn't supported yet. Copy the folder instead.":
+    "native-files.error.movingBetweenWorkspacesIsnTSupportedYetCopyTheFolderInstead",
+  "Workspaces can be deleted only in the dosya.dev app.": "native-files.error.workspacesCanBeDeletedOnlyInTheDosyaDevApp",
+  "Workspaces can be renamed or removed only in the dosya.dev app.":
+    "native-files.error.workspacesCanBeRenamedOrRemovedOnlyInTheDosyaDevApp",
+};
+
+/** Catalog path -> what it holds. */
+export const CATALOGS = {
+  "targets/_ui/Localizable.xcstrings": { reused: { ...REUSED, ...CORE }, browser: true },
+  "targets/files-provider/Localizable.xcstrings": { reused: { ...CORE, ...FILES_PROVIDER }, browser: false },
 };
 
 /** The brand: identical in every language. */
@@ -67,7 +113,9 @@ export function icuPlural(text) {
 
 const unit = (value) => ({ stringUnit: { state: "translated", value } });
 
-export function buildCatalog() {
+/** The catalog at `rel` (a key of CATALOGS), as the JSON text to write. */
+export function buildCatalog(rel = "targets/_ui/Localizable.xcstrings") {
+  const { reused, browser } = CATALOGS[rel];
   const locales = fs
     .readdirSync(messagesDir)
     .filter((f) => f.endsWith(".json"))
@@ -76,7 +124,7 @@ export function buildCatalog() {
   const messages = Object.fromEntries(
     locales.map((l) => [l, JSON.parse(fs.readFileSync(path.join(messagesDir, `${l}.json`), "utf8"))]),
   );
-  const fresh = JSON.parse(fs.readFileSync(newStringsPath, "utf8"));
+  const fresh = browser ? JSON.parse(fs.readFileSync(newStringsPath, "utf8")) : {};
   const strings = {};
 
   const put = (source, perLocale) => {
@@ -85,18 +133,22 @@ export function buildCatalog() {
     strings[source] = { localizations };
   };
 
-  for (const [source, key] of Object.entries(REUSED)) {
+  for (const [source, ref] of Object.entries(reused)) {
+    const [key, args] = Array.isArray(ref) ? ref : [ref, {}];
     put(source, (l) => {
-      const text = messages[l][key];
+      let text = messages[l][key];
       if (typeof text !== "string") throw new Error(`${l} has no ${key}`);
+      for (const [name, value] of Object.entries(args)) text = text.replaceAll(`{${name}}`, value);
       return unit(text);
     });
   }
-  strings["%lld items"] = { localizations: {} };
-  for (const l of locales) {
-    const forms = icuPlural(messages[l]["common.label.item"]);
-    const variations = { plural: Object.fromEntries(Object.entries(forms).map(([k, v]) => [k, unit(v)])) };
-    strings["%lld items"].localizations[l] = { variations };
+  if (browser) {
+    strings["%lld items"] = { localizations: {} };
+    for (const l of locales) {
+      const forms = icuPlural(messages[l]["common.label.item"]);
+      const variations = { plural: Object.fromEntries(Object.entries(forms).map(([k, v]) => [k, unit(v)])) };
+      strings["%lld items"].localizations[l] = { variations };
+    }
   }
   for (const [source, perLocale] of Object.entries(fresh)) {
     put(source, (l) => {
@@ -104,22 +156,27 @@ export function buildCatalog() {
       return unit(perLocale[l]);
     });
   }
-  for (const source of UNTRANSLATED) strings[source] = { shouldTranslate: false };
+  if (browser) for (const source of UNTRANSLATED) strings[source] = { shouldTranslate: false };
 
   const sorted = Object.fromEntries(Object.keys(strings).sort().map((k) => [k, strings[k]]));
   return JSON.stringify({ sourceLanguage: "en", strings: sorted, version: "1.0" }, null, 2) + "\n";
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  const next = buildCatalog();
-  if (process.argv.includes("--check")) {
-    const current = fs.existsSync(catalogPath) ? fs.readFileSync(catalogPath, "utf8") : "";
-    if (current !== next) {
-      console.error("targets/_ui/Localizable.xcstrings is stale: run node scripts/gen-extension-strings.mjs");
-      process.exit(1);
+  let stale = false;
+  for (const rel of Object.keys(CATALOGS)) {
+    const catalogPath = path.join(root, rel);
+    const next = buildCatalog(rel);
+    if (process.argv.includes("--check")) {
+      const current = fs.existsSync(catalogPath) ? fs.readFileSync(catalogPath, "utf8") : "";
+      if (current !== next) {
+        console.error(`${rel} is stale: run node scripts/gen-extension-strings.mjs`);
+        stale = true;
+      }
+    } else {
+      fs.writeFileSync(catalogPath, next);
+      console.log(`wrote ${rel} (${Object.keys(JSON.parse(next).strings).length} strings)`);
     }
-  } else {
-    fs.writeFileSync(catalogPath, next);
-    console.log(`wrote ${path.relative(root, catalogPath)} (${Object.keys(JSON.parse(next).strings).length} strings)`);
   }
+  if (stale) process.exit(1);
 }

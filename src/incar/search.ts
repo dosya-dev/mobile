@@ -1,5 +1,5 @@
 import { search } from "@/files/api";
-import { fileKind } from "@/files/format";
+import { isCarPlayable } from "./browse";
 import type { FileItem, FolderItem } from "@/files/types";
 
 export interface AudioSearchResults {
@@ -12,6 +12,6 @@ export async function searchAudio(workspaceId: string, query: string): Promise<A
   const results = await search(workspaceId, query);
   return {
     folders: results.folders,
-    files: results.files.filter((f: FileItem) => fileKind(f.mime_type, f.extension) === "audio"),
+    files: results.files.filter((f: FileItem) => isCarPlayable(f)),
   };
 }

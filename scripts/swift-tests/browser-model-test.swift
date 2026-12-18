@@ -58,6 +58,49 @@ final class Fake: BrowserFetching, @unchecked Sendable {
   m2.loadMore()
   await settle()
   check(m2.files.map(\.id) == ["p1", "p2"] && !m2.hasMore, "second page appended, got \(m2.files.map(\.id))")
+
+  // App lock closed (bounty 2026-12-11): nothing is fetched, nothing stays listed.
+  final class Counting: BrowserFetching, @unchecked Sendable {
+    var calls = 0
+    func workspaces() async throws -> [WorkspaceDTO] { calls += 1; return [wsA] }
+    func listing(workspaceId: String, folderId: String?, query: String?, page: Int) async throws -> ListingResponse {
+      calls += 1
+      return ListingResponse(folders: [], files: [[file("l1")], [file("l2")]][page - 1], pagination: Pagination(page: page, total_pages: 2))
+    }
+    func recent(workspaceId: String) async throws -> [FileDTO] { calls += 1; return [file("recent")] }
+  }
+  let counting = Counting()
+  var appLocked = true
+  let m3 = BrowserModel(fetcher: counting, isAppLocked: { appLocked })
+  m3.start(workspaceId: "A")
+  await settle()
+  check(m3.state == .locked, "locked at start, got \(m3.state)")
+  check(counting.calls == 0, "nothing fetched while locked, got \(counting.calls) calls")
+  check(m3.workspaces.isEmpty && m3.files.isEmpty, "nothing listed while locked")
+
+  // Unlocked in the app, then "Try again": starts over from the request it was given.
+  appLocked = false
+  m3.reload()
+  await settle()
+  check(m3.state == .ready && m3.workspace?.id == "A", "loads after the unlock, got \(m3.state)")
+  check(m3.files.map(\.id) == ["l1"] && m3.recent.map(\.id) == ["recent"], "first page listed")
+
+  // Locks again with a list on screen: the next page is refused and the list goes.
+  appLocked = true
+  let before = counting.calls
+  m3.loadMore()
+  await settle()
+  check(m3.state == .locked, "next page locks, got \(m3.state)")
+  check(counting.calls == before, "no request for the next page")
+  check(m3.files.isEmpty && m3.recent.isEmpty && m3.folders.isEmpty, "the listing is dropped")
+  appLocked = false
+  m3.reload()
+  await settle()
+  check(m3.state == .ready && m3.files.map(\.id) == ["l1"], "back after the unlock")
+  appLocked = true
+  m3.select(wsA)
+  await settle()
+  check(m3.state == .locked && m3.files.isEmpty, "navigation locks too")
 }
 
 // Recent files cache: fresh for 5 minutes, per account.

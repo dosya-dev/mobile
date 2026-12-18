@@ -10,13 +10,30 @@ export function trackTitle(name: string): string {
   return name.replace(/\.[^.]+$/, "");
 }
 
-export function buildTracks(files: FileItem[], sourceName: string): PlayerTrack[] {
+export interface BuildTracksOptions {
+  /**
+   * Also queue video files, whose audio track the player plays. CarPlay asks
+   * for this: a phone-recorded mp4 is "an audio" to a driver and the car
+   * cannot show the picture anyway. The phone's own player stays audio-only.
+   */
+  includeVideo?: boolean;
+  /** The "artist" line per file (CarPlay: the subfolder path of a flattened list); sourceName otherwise. */
+  artistFor?: (f: FileItem) => string;
+}
+
+export function isQueueable(f: FileItem, opts: BuildTracksOptions = {}): boolean {
+  if (f.lock_mode !== "none") return false;
+  const kind = fileKind(f.mime_type, f.extension);
+  return kind === "audio" || (opts.includeVideo === true && kind === "video");
+}
+
+export function buildTracks(files: FileItem[], sourceName: string, opts: BuildTracksOptions = {}): PlayerTrack[] {
   return files
-    .filter((f) => fileKind(f.mime_type, f.extension) === "audio" && f.lock_mode === "none")
+    .filter((f) => isQueueable(f, opts))
     .map((f) => ({
       fileId: f.id,
       title: trackTitle(f.name),
-      artist: sourceName,
+      artist: opts.artistFor?.(f) ?? sourceName,
       extension: f.extension,
       sizeBytes: f.size_bytes,
       modifiedAt: f.updated_at,

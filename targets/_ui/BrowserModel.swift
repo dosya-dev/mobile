@@ -12,6 +12,8 @@ final class BrowserModel: ObservableObject {
   enum State: Equatable {
     case loading
     case signedOut
+    /// The app's own lock (PIN / Face ID) is closed, see Core_AppLock.swift.
+    case locked
     case failed(String)
     case ready
   }
@@ -30,12 +32,17 @@ final class BrowserModel: ObservableObject {
   @Published private(set) var hasMore = false
 
   private let fetcher: BrowserFetching
+  private let isAppLocked: () -> Bool
   private var loadTask: Task<Void, Never>?
   private var page = 1
   private var loadingMore = false
+  /// What `start` was last asked for, so a retry before any workspace loaded
+  /// (locked, signed out or offline at the time) starts over.
+  private var startRequest: (workspaceId: String?, path: [FolderDTO]) = (nil, [])
 
-  init(fetcher: BrowserFetching = APIBrowserFetcher()) {
+  init(fetcher: BrowserFetching = APIBrowserFetcher(), isAppLocked: @escaping () -> Bool = { AppLock.isLocked() }) {
     self.fetcher = fetcher
+    self.isAppLocked = isAppLocked
   }
 
   var folderId: String? { path.last?.id }
@@ -43,6 +50,7 @@ final class BrowserModel: ObservableObject {
 
   /// Opens `workspaceId` (falling back to the first workspace) at `path`.
   func start(workspaceId: String? = nil, path initialPath: [FolderDTO] = []) {
+    startRequest = (workspaceId, initialPath)
     run {
       let list = try await self.fetcher.workspaces()
       try Task.checkCancellation()
@@ -80,7 +88,13 @@ final class BrowserModel: ObservableObject {
     run { try await self.load() }
   }
 
-  func reload() { run { try await self.load() } }
+  func reload() {
+    guard workspace != nil else {
+      start(workspaceId: startRequest.workspaceId, path: startRequest.path)
+      return
+    }
+    run { try await self.load() }
+  }
 
   /// Loads the first page of what `workspace`, `path` and `query` describe.
   /// Results are applied only if this load is still current: a slow answer
@@ -107,6 +121,7 @@ final class BrowserModel: ObservableObject {
   /// Appends the next page; called when the list's last row appears.
   func loadMore() {
     guard hasMore, !loadingMore, state == .ready, let ws = workspace else { return }
+    guard !lockIfAppLocked() else { return }
     loadingMore = true
     let q = query.trimmingCharacters(in: .whitespaces)
     let next = page + 1
@@ -128,6 +143,7 @@ final class BrowserModel: ObservableObject {
   /// One load at a time: a newer navigation cancels the one in flight.
   private func run(_ work: @escaping () async throws -> Void) {
     loadTask?.cancel()
+    guard !lockIfAppLocked() else { return }
     state = .loading
     loadTask = Task {
       do {
@@ -140,6 +156,21 @@ final class BrowserModel: ObservableObject {
         if !Task.isCancelled { state = .failed(Self.message(for: error)) }
       }
     }
+  }
+
+  /// Every navigation, search and page goes through this first. While the
+  /// app's lock is closed nothing is fetched, and what was already listed is
+  /// dropped so it is not left on screen behind the message.
+  private func lockIfAppLocked() -> Bool {
+    guard isAppLocked() else { return false }
+    loadTask?.cancel()
+    loadTask = nil
+    folders = []
+    files = []
+    recent = []
+    hasMore = false
+    state = .locked
+    return true
   }
 
   /// Folders under a lock are left out: neither extension can ask for the

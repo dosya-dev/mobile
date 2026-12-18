@@ -1,3 +1,4 @@
+import { CAR_PLAYABLE } from "./browse";
 import { t } from "@/lib/i18n";
 import { searchAudio } from "./search";
 import { playFileQueue } from "@/player/controller";
@@ -21,7 +22,7 @@ export async function resolveVoiceQuery(workspaceId: string, query: string): Pro
   const results = await searchAudio(workspaceId, query);
   if (results.files.length === 1 && results.folders.length === 0) {
     const file = results.files[0];
-    await playFileQueue([file], file.id, t("carplay.label.searchResults"));
+    await playFileQueue([file], file.id, t("carplay.label.searchResults"), CAR_PLAYABLE);
     return { kind: "played", fileId: file.id };
   }
   if (results.files.length === 0 && results.folders.length === 0) {

@@ -746,8 +746,13 @@ describe("the orbit", () => {
 
 describe("CarPlay", () => {
   const mockedCarplay = carplay as unknown as { __connect: () => Promise<void>; __disconnect?: () => void; __reset: () => void; __currentRoot: () => { config: { sections: { header?: string; items: { text: string; detailText?: string }[] }[] } } };
-  const rows = () => mockedCarplay.__currentRoot().config.sections.flatMap((s) => s.items);
-  const headers = () => mockedCarplay.__currentRoot().config.sections.map((s) => s.header);
+  // The signed-in root is a tab bar; its first tab (Library) is the list the old root was.
+  const rootList = () => {
+    const root = mockedCarplay.__currentRoot() as unknown as { config: { templates?: ReturnType<typeof mockedCarplay.__currentRoot>[] } };
+    return root.config.templates ? root.config.templates[0] : mockedCarplay.__currentRoot();
+  };
+  const rows = () => rootList().config.sections.flatMap((s) => s.items);
+  const headers = () => rootList().config.sections.map((s) => s.header);
 
   beforeEach(() => {
     mockedCarplay.__reset();
@@ -801,7 +806,7 @@ describe("CarPlay", () => {
     const ctrl = jest.requireMock("@/player/controller");
     const spy = jest.spyOn(ctrl, "playFileQueue").mockResolvedValue(true);
     await resolveVoiceQuery("ws1", "x");
-    expect(spy).toHaveBeenCalledWith(expect.anything(), "v1", moduleT("carplay.label.searchResults"));
+    expect(spy).toHaveBeenCalledWith(expect.anything(), "v1", moduleT("carplay.label.searchResults"), expect.objectContaining({ includeVideo: true }));
   });
 });
 

@@ -63,7 +63,7 @@ class Catalog(private val api: ApiClient) {
 
   /** POST /api/folders is find-or-create; a created_count of 0 means the name was taken, so the next candidate is tried. */
   fun createFolder(name: String, workspaceId: String, folderId: String?): FolderDTO {
-    require(Names.isValidFolderName(name)) { "Folder names on dosya.dev can't contain / or \\." }
+    if (!Names.isValidFolderName(name)) throw InvalidFolderNameException()
     for (candidate in Names.candidates(name)) {
       val text = try {
         api.send("POST", "/api/folders", json = JSONObject()

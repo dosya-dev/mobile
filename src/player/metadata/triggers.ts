@@ -1,3 +1,4 @@
+import { fallbackArtworkUri } from "./artworkFallback";
 import TrackPlayer from "react-native-track-player";
 import { savedCopy } from "@/offline/read";
 import { getCachedUri, setOnTrackCached } from "../cache";
@@ -67,7 +68,10 @@ export async function onPlaybackStarted(): Promise<void> {
       ?? null;
     if (uri) meta = await extractMetadata(track, uri).catch(() => meta);
   }
-  if ((meta?.title || meta?.artworkUri) && pushedForFileId !== track.fileId) {
+  // The system Now Playing screen always gets a picture: embedded art when the
+  // file has it, otherwise the video's thumbnail or the dosya placeholder.
+  const artwork = pushedForFileId !== track.fileId ? (meta?.artworkUri ?? (await fallbackArtworkUri(track))) : null;
+  if ((meta?.title || artwork) && pushedForFileId !== track.fileId) {
     // Re-read immediately before the push: the awaits above may have let the
     // active track move on, and pushing tags for a track that is no longer
     // active would mislabel whatever plays next.
@@ -75,9 +79,9 @@ export async function onPlaybackStarted(): Promise<void> {
     const activeTrack = state.queue[state.index];
     if (activeTrack?.fileId === track.fileId) {
       await TrackPlayer.updateMetadataForTrack(state.index, {
-        title: meta.title ?? track.title,
-        artist: meta.artist ?? track.artist,
-        ...(meta.artworkUri ? { artwork: meta.artworkUri } : {}),
+        title: meta?.title ?? track.title,
+        artist: meta?.artist ?? track.artist,
+        ...(artwork ? { artwork } : {}),
       }).catch(() => {});
       pushedForFileId = track.fileId;
     }

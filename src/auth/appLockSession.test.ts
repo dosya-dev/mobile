@@ -8,6 +8,8 @@ jest.mock("./appLock", () => ({
 jest.mock("./biometric", () => ({ getBiometricEnabled: jest.fn(async () => mockLock.bio) }));
 
 import {
+  appLockSessionSnapshot,
+  reportAppInactive,
   isAppLockEngaged,
   onAppLockSessionChange,
   reportAppBackgrounded,
@@ -71,5 +73,43 @@ describe("isAppLockEngaged", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+// Bounty 2026-12-11: what src/filesProvider/appLock.ts hands the Files,
+// Messages and share extensions and the Android file picker.
+describe("appLockSessionSnapshot", () => {
+  it("is closed and in front in a process that never mounted the gate", () => {
+    expect(appLockSessionSnapshot()).toEqual({ open: false, awaySince: null });
+  });
+
+  it("carries the gate and the background time", () => {
+    reportAppLockGateOpen(true);
+    reportAppBackgrounded(1_000_000);
+    expect(appLockSessionSnapshot()).toEqual({ open: true, awaySince: 1_000_000 });
+    reportAppBackgrounded(null);
+    expect(appLockSessionSnapshot()).toEqual({ open: true, awaySince: null });
+  });
+
+  it("counts from inactive until a real backgrounding gives a later time", () => {
+    const seen = jest.fn();
+    onAppLockSessionChange(seen);
+    reportAppLockGateOpen(true);
+    reportAppInactive(5_000);
+    expect(appLockSessionSnapshot().awaySince).toBe(5_000);
+    reportAppBackgrounded(5_400);
+    expect(appLockSessionSnapshot().awaySince).toBe(5_400);
+    reportAppBackgrounded(null);
+    reportAppInactive(null);
+    expect(appLockSessionSnapshot().awaySince).toBeNull();
+    // gate, inactive, background, foreground, active: every one is told.
+    expect(seen).toHaveBeenCalledTimes(5);
+  });
+
+  it("inactive alone never engages the in-car lock (F51 is unchanged)", async () => {
+    mockLock.pin = true;
+    reportAppLockGateOpen(true);
+    reportAppInactive(1_000_000);
+    expect(await isAppLockEngaged(1_000_000 + 3_600_000)).toBe(false);
   });
 });

@@ -27,6 +27,16 @@ describe("trackTitle", () => {
 });
 
 describe("buildTracks", () => {
+  it("lets the caller name each track's artist line", () => {
+    const tracks = buildTracks([audio("a1", "one.mp3"), audio("a3", "three.mp3")], "Road trip", { artistFor: (f) => (f.id === "a3" ? "Road trip / Day 2" : "Road trip") });
+    expect(tracks.map((t) => t.artist)).toEqual(["Road trip", "Road trip / Day 2"]);
+  });
+
+  it("queues a video's audio track only when asked (CarPlay), never by default", () => {
+    const clip = { ...audio("v1", "voice note.mp4"), mime_type: "video/mp4", extension: "mp4" };
+    expect(buildTracks([clip], "Clips")).toEqual([]);
+    expect(buildTracks([clip], "Clips", { includeVideo: true }).map((t) => t.fileId)).toEqual(["v1"]);
+  });
   it("keeps only unlocked audio, preserving order, and maps metadata", () => {
     const tracks = buildTracks([doc("d1"), audio("a1", "one.mp3"), audio("a2", "two.mp3", "full_lock"), audio("a3", "three.mp3")], "Road trip");
     expect(tracks.map((t) => t.fileId)).toEqual(["a1", "a3"]);

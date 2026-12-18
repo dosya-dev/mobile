@@ -15,8 +15,11 @@ struct BrowserView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      header
-      Divider()
+      // Locked: no workspace or folder names either.
+      if model.state != .locked {
+        header
+        Divider()
+      }
       content
     }
   }
@@ -122,6 +125,21 @@ struct BrowserView: View {
           if let onSignIn {
             Button(String(localized: "Open dosya"), action: onSignIn)
               .buttonStyle(.borderedProminent)
+          }
+        }
+      }
+    case .locked:
+      centered {
+        VStack(spacing: 12) {
+          Image(systemName: "lock.fill").font(.title2).foregroundColor(.secondary)
+          Text(String(localized: "Unlock dosya.dev"))
+            .multilineTextAlignment(.center)
+          if let onSignIn {
+            // Messages calls willBecomeActive on the way back, which reloads.
+            Button(String(localized: "Open dosya"), action: onSignIn)
+              .buttonStyle(.borderedProminent)
+          } else {
+            Button(String(localized: "Try again")) { model.reload() }
           }
         }
       }

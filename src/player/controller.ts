@@ -3,7 +3,7 @@ import TrackPlayer, { AppKilledPlaybackBehavior, Capability, RepeatMode, State }
 import { toast } from "@/ui/toast";
 import { t } from "@/lib/i18n";
 import { usePlayerStore } from "./playerStore";
-import { buildTracks, fetchAllAudioTracks, QUEUE_CAP, type FetchQueueParams } from "./queue";
+import { buildTracks, fetchAllAudioTracks, QUEUE_CAP, type BuildTracksOptions, type FetchQueueParams } from "./queue";
 import { resolveTrackUrl } from "./resolver";
 import { cacheTrack, cancelCachingExcept, getCachedUri, markPlayed } from "./cache";
 import { extractMetadataFromUrl } from "./metadata/extract";
@@ -117,8 +117,9 @@ export async function playFileQueue(
   files: FileItem[],
   startFileId: string,
   sourceName: string,
+  opts: BuildTracksOptions = {},
 ): Promise<boolean> {
-  const tracks = buildTracks(files, sourceName);
+  const tracks = buildTracks(files, sourceName, opts);
   if (tracks.length === 0) {
     toast(t("common.error.thisFileCanTBePlayed"));
     return false;
@@ -158,8 +159,8 @@ export async function playMusicQueue(tracks: PlayerTrack[], startFileId: string,
   return true;
 }
 
-export async function playSingleFile(file: FileItem, sourceName: string): Promise<boolean> {
-  const tracks = buildTracks([file], sourceName);
+export async function playSingleFile(file: FileItem, sourceName: string, opts: BuildTracksOptions = {}): Promise<boolean> {
+  const tracks = buildTracks([file], sourceName, opts);
   if (tracks.length === 0) {
     toast(t("common.error.thisFileCanTBePlayed"));
     return false;

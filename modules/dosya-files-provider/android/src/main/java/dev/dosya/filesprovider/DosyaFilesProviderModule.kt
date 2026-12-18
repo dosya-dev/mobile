@@ -34,6 +34,16 @@ class DosyaFilesProviderModule : Module() {
       DosyaDocumentsProvider.clearCache(context)
     }
 
+    // `json` = {enabled, open, lockAfter, awaySince}: what the app's lock looks
+    // like right now, for the provider, which cannot see AppLockGate
+    // (AppLock.kt). Pickers re-read the root when the answer changes, so its
+    // summary line says "unlock" or goes back to normal.
+    Function("setAppLock") { json: String ->
+      val (before, after) = AppLockState(context).update(json)
+      if (before != after) DosyaDocumentsProvider.notifyRoots(context)
+      Unit
+    }
+
     // No domain to register on Android: the provider is declared in the
     // manifest. Pickers are told to re-read roots so "sign in" turns into the
     // account's workspaces without reopening them.

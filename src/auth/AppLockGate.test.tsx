@@ -24,7 +24,7 @@ import { AppLockGate } from "./AppLockGate";
 import { finishSheetDismissal } from "@/ui/sheetTesting";
 import { authenticateBiometric } from "./biometric";
 import { hasPin, setLockAfter, setPin, PIN_KDF } from "./appLock";
-import { isAppLockEngaged } from "./appLockSession";
+import { appLockSessionSnapshot, isAppLockEngaged } from "./appLockSession";
 
 const auth = authenticateBiometric as jest.Mock;
 
@@ -189,6 +189,52 @@ describe("AppLockGate", () => {
     act(() => fireAppState("active"));
     await screen.findByTestId("pin-check");
     expect(await isAppLockEngaged()).toBe(true);
+  });
+
+  // Bounty 2026-12-11: the Files, Messages and share extensions and the Android
+  // file picker read this snapshot (src/filesProvider/appLock.ts). iOS kills an
+  // app swiped out of the app switcher while it is only "inactive", so the
+  // clock they count from has to start there, not at "background".
+  it("gives the extensions the gate and the moment the app stopped being active", async () => {
+    await setPin("482913");
+    render(<AppLockGate><Text>secret</Text></AppLockGate>);
+    await screen.findByTestId("pin-check");
+    // Locked: nothing to time, and a Face ID sheet's inactive must not start a clock.
+    act(() => fireAppState("inactive"));
+    expect(appLockSessionSnapshot()).toEqual({ open: false, awaySince: null });
+    act(() => fireAppState("active"));
+    await typePin("482913");
+    await screen.findByText("secret");
+    expect(appLockSessionSnapshot()).toEqual({ open: true, awaySince: null });
+
+    const left = Date.now();
+    act(() => fireAppState("inactive"));
+    expect(appLockSessionSnapshot()).toEqual({ open: true, awaySince: left });
+    // Back without ever reaching the background (Control Centre): cleared, no lock.
+    act(() => fireAppState("active"));
+    expect(appLockSessionSnapshot()).toEqual({ open: true, awaySince: null });
+    expect(screen.getByText("secret")).toBeTruthy();
+
+    act(() => fireAppState("inactive"));
+    jest.setSystemTime(Date.now() + 500);
+    act(() => fireAppState("background"));
+    expect(appLockSessionSnapshot()).toEqual({ open: true, awaySince: left + 500 });
+    jest.setSystemTime(Date.now() + 61_000);
+    act(() => fireAppState("active"));
+    await screen.findByTestId("pin-check");
+    expect(appLockSessionSnapshot()).toEqual({ open: false, awaySince: null });
+  });
+
+  it("Immediately: the extensions see the gate closed the moment the app leaves", async () => {
+    await setPin("482913");
+    await setLockAfter(0);
+    render(<AppLockGate><Text>secret</Text></AppLockGate>);
+    await screen.findByTestId("pin-check");
+    await typePin("482913");
+    await screen.findByText("secret");
+    act(() => fireAppState("inactive"));
+    act(() => fireAppState("background"));
+    expect(appLockSessionSnapshot().open).toBe(false);
   });
 
   it("Immediately locks on every return from the background", async () => {

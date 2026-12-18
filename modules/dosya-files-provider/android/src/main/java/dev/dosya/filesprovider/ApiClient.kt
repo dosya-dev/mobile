@@ -20,9 +20,9 @@ class ApiException(val method: String, val status: Int, message: String, val cod
     get() = status == 409 && (isVersionConflict || (message ?: "").contains("already exists", ignoreCase = true))
 }
 
-class NotSignedInException : IOException("Open the dosya.dev app to sign in.")
+class NotSignedInException : IOException("not signed in")
 
-class UnreachableException(cause: Throwable? = null) : IOException("dosya.dev is unreachable.", cause)
+class UnreachableException(cause: Throwable? = null) : IOException("dosya.dev unreachable", cause)
 
 private val JSON = "application/json; charset=utf-8".toMediaType()
 

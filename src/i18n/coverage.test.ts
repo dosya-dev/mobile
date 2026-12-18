@@ -202,11 +202,12 @@ const NOT_NAMED_BY_LITERAL_GROUPS = {
   },
   files: {
     reason:
-      "iOS Files extension and Android document provider text: native code, wired by the native task group (Tasks 13 and 14).",
+      "iOS Files extension and Android document provider text: native code, read through scripts/gen-extension-strings.mjs (String Catalogs) and scripts/gen-files-provider-strings.mjs (Android strings.xml).",
     keys: [
       "native-files.error.chooseAWorkspaceItemsCanTBeAddedNextToYourWorkspaces",
       "native-files.error.couldNotPlaceDownload",
       "native-files.error.dosyaDevCanTStorePackagesOrLinksCompressItToAZipFirst",
+      "native-files.error.dosyaDevIsLockedOpenTheDosyaDevAppAndUnlockIt",
       "native-files.error.dosyaDevIsUnreachable",
       "native-files.error.everyNameFromNameToIts20thCopyIsTaken",
       "native-files.error.fileIdIsInTheTrash",
@@ -220,6 +221,7 @@ const NOT_NAMED_BY_LITERAL_GROUPS = {
       "native-files.error.notAFolder",
       "native-files.error.notAFolderDocumentId",
       "native-files.error.openTheDosyaDevAppToSignIn",
+      "native-files.error.thatFileNoLongerExists",
       "native-files.error.unknownDocumentId",
       "native-files.error.workspaceId",
       "native-files.error.workspacesCanBeCreatedOnlyInTheDosyaDevApp",
@@ -229,6 +231,7 @@ const NOT_NAMED_BY_LITERAL_GROUPS = {
       "native-files.label.nameWasNotSavedToDosyaDev",
       "native-files.label.openTheDosyaDevAppToSignIn",
       "native-files.label.theUploadFailedSaveItAgainFromTheApp",
+      "native-files.label.unlockTheDosyaDevAppToContinue",
       // The Files extension's "No results" (gen-extension-strings.mjs); the app search says "No results for …".
       "search.empty.noResults",
     ],
@@ -277,7 +280,7 @@ maybe("mobile i18n coverage gate", () => {
       .map((e) => e.key)
       .filter((k) => !scan.literals.has(k) && !(k in NOT_NAMED_BY_LITERAL));
     expect(unused).toEqual([]);
-    expect(Object.keys(NOT_NAMED_BY_LITERAL)).toHaveLength(55);
+    expect(Object.keys(NOT_NAMED_BY_LITERAL)).toHaveLength(58);
     for (const [k, reason] of Object.entries(NOT_NAMED_BY_LITERAL)) {
       expect(catalogKeys.has(k)).toBe(true); // a stale allow-list entry is a bug
       expect(reason.length).toBeGreaterThan(10);

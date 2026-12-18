@@ -30,6 +30,7 @@ import java.io.FileNotFoundException
  */
 class DosyaDocumentsProvider : DocumentsProvider() {
   private lateinit var store: SessionStore
+  private lateinit var appLock: AppLockState
   private lateinit var api: ApiClient
   private lateinit var catalog: Catalog
   private lateinit var uploader: Uploader
@@ -38,6 +39,7 @@ class DosyaDocumentsProvider : DocumentsProvider() {
   override fun onCreate(): Boolean {
     val ctx = context ?: return false
     store = KeystoreSessionStore(ctx)
+    appLock = AppLockState(ctx)
     api = ApiClient(store, OkHttpClient())
     catalog = Catalog(api)
     uploader = Uploader(api)
@@ -47,6 +49,9 @@ class DosyaDocumentsProvider : DocumentsProvider() {
 
   private val ctx: Context get() = requireNotNull(context)
 
+  /** Read per call, so a language change in Settings shows on the next one. */
+  private val text: Text get() = Text.of(ctx)
+
   private fun signInIntent(): PendingIntent? {
     val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return null
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -54,20 +59,37 @@ class DosyaDocumentsProvider : DocumentsProvider() {
     return PendingIntent.getActivity(ctx, 0, launch, flags)
   }
 
-  private fun <T> guarded(block: () -> T): T = Errors.guard(signInIntent(), block)
+  /**
+   * Every call but queryRoots comes through here, so this is also where the
+   * app's lock is honoured: while it is closed nothing is listed, opened,
+   * created, renamed, moved or deleted, and the picker gets the same "open the
+   * app" prompt as when signed out. An upload already handed a descriptor
+   * finishes; the check is on what starts.
+   */
+  private fun <T> guarded(block: () -> T): T = Errors.guard(text, signInIntent()) {
+    if (appLock.isLocked()) throw AppLockedException()
+    block()
+  }
 
   // Roots
 
   override fun queryRoots(projection: Array<String>?): Cursor {
     val cursor = MatrixCursor(projection ?: DEFAULT_ROOT_PROJECTION)
     val signedIn = store.load() != null
+    // The root stays listed while the app is locked (as it does signed out),
+    // with a line saying why opening it asks for the app.
+    val summary = when {
+      !signedIn -> text(R.string.files_provider_sign_in_summary)
+      appLock.isLocked() -> text(R.string.files_provider_unlock)
+      else -> null
+    }
     val row = cursor.newRow()
     for (column in cursor.columnNames) {
       when (column) {
         Root.COLUMN_ROOT_ID -> row.add(column, ROOT_ID)
         Root.COLUMN_DOCUMENT_ID -> row.add(column, DocId.Root.encode())
         Root.COLUMN_TITLE -> row.add(column, "dosya.dev")
-        Root.COLUMN_SUMMARY -> row.add(column, if (signedIn) null else "Open the dosya.dev app to sign in")
+        Root.COLUMN_SUMMARY -> row.add(column, summary)
         // The provider's own bitmap, not applicationInfo.icon: the picker loads a
         // root icon through PackageManager.getDrawable, which hands back nothing
         // for this app's adaptive launcher icon, and the row then falls back to
@@ -101,7 +123,7 @@ class DosyaDocumentsProvider : DocumentsProvider() {
   override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor = guarded {
     val id = DocId.parse(documentId) as? DocId.File ?: throw FileNotFoundException("Not a file: $documentId")
     val file = catalog.file(id)
-    if (isLocked(file.lockMode)) throw FileNotFoundException("${file.name} is locked. Open it in the dosya.dev app.")
+    if (isLocked(file.lockMode)) throw FileNotFoundException(text(R.string.files_provider_file_locked, file.name))
     val writing = mode.contains('w') || mode.contains('a')
     if (!writing) {
       return@guarded ParcelFileDescriptor.open(cached(file), ParcelFileDescriptor.MODE_READ_ONLY)
@@ -121,7 +143,7 @@ class DosyaDocumentsProvider : DocumentsProvider() {
         }
       } catch (e: Throwable) {
         Log.w(TAG, "upload of ${file.name} failed: ${e.message}")
-        UploadFailureNotice.show(ctx, file.name, e.message)
+        UploadFailureNotice.show(ctx, file.name, Errors.message(text, e))
       } finally {
         scratch.delete()
       }
@@ -148,7 +170,7 @@ class DosyaDocumentsProvider : DocumentsProvider() {
 
   override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String = guarded {
     val parent = DocId.parse(parentDocumentId)
-    val ws = parent.workspaceId ?: throw UnsupportedOperationException("Workspaces can be created only in the dosya.dev app.")
+    val ws = parent.workspaceId ?: throw UnsupportedOperationException(text(R.string.files_provider_workspace_create))
     if (parent is DocId.File) throw FileNotFoundException("Not a folder: $parentDocumentId")
     val folderId = parent.listingFolderId
     val id = if (mimeType == Document.MIME_TYPE_DIR) {
@@ -174,10 +196,10 @@ class DosyaDocumentsProvider : DocumentsProvider() {
     when (id) {
       is DocId.File -> api.send("PUT", "/api/files/${id.id}/rename", json = JSONObject().put("name", displayName))
       is DocId.Folder -> {
-        require(Names.isValidFolderName(displayName)) { "Folder names on dosya.dev can't contain / or \\." }
+        if (!Names.isValidFolderName(displayName)) throw InvalidFolderNameException()
         api.send("PUT", "/api/folders/${id.id}/rename", json = JSONObject().put("name", displayName))
       }
-      else -> throw UnsupportedOperationException(WORKSPACES_READ_ONLY)
+      else -> throw UnsupportedOperationException(text(R.string.files_provider_workspace_read_only))
     }
     notifyChildren(parent)
     null // ids are server ids and do not change
@@ -187,13 +209,13 @@ class DosyaDocumentsProvider : DocumentsProvider() {
     val source = DocId.parse(sourceDocumentId)
     val target = DocId.parse(targetParentDocumentId)
     val ws = source.workspaceId
-    if (ws == null || target.workspaceId == null || target is DocId.File) throw UnsupportedOperationException(WORKSPACES_READ_ONLY)
-    if (target.workspaceId != ws) throw UnsupportedOperationException("Moving between workspaces isn't supported yet. Copy it instead.")
+    if (ws == null || target.workspaceId == null || target is DocId.File) throw UnsupportedOperationException(text(R.string.files_provider_workspace_read_only))
+    if (target.workspaceId != ws) throw UnsupportedOperationException(text(R.string.files_provider_move_between_workspaces))
     val folderId: Any = target.listingFolderId ?: JSONObject.NULL
     when (source) {
       is DocId.File -> api.send("PUT", "/api/files/${source.id}/move", json = JSONObject().put("folder_id", folderId))
       is DocId.Folder -> api.send("PUT", "/api/folders/${source.id}/move", json = JSONObject().put("parent_id", folderId))
-      else -> throw UnsupportedOperationException(WORKSPACES_READ_ONLY)
+      else -> throw UnsupportedOperationException(text(R.string.files_provider_workspace_read_only))
     }
     sourceParentDocumentId?.let { notifyChildren(DocId.parse(it)) }
     notifyChildren(target)
@@ -217,7 +239,7 @@ class DosyaDocumentsProvider : DocumentsProvider() {
         api.send("DELETE", "/api/folders/${id.id}", query = mapOf("trash_only" to "1"))
         notifyChildren(DocId.container(id.workspace, folder.parentId))
       }
-      else -> throw UnsupportedOperationException(WORKSPACES_READ_ONLY)
+      else -> throw UnsupportedOperationException(text(R.string.files_provider_workspace_read_only))
     }
   }
 
@@ -229,7 +251,6 @@ class DosyaDocumentsProvider : DocumentsProvider() {
     const val TAG = "DosyaFilesProvider"
     const val AUTHORITY = "dev.dosya.documents"
     private const val ROOT_ID = "dosya"
-    private const val WORKSPACES_READ_ONLY = "Workspaces can be renamed or removed only in the dosya.dev app."
 
     private val DEFAULT_ROOT_PROJECTION = arrayOf(
       Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY,

@@ -33,6 +33,7 @@ final class MessagesViewController: MSMessagesAppViewController {
     super.willBecomeActive(with: conversation)
     state.compact = presentationStyle == .compact
     state.browser.start(workspaceId: state.lastWorkspaceId)
+    state.loadPlan()
   }
 
   override func willTransition(to presentationStyle: MSMessagesAppPresentationStyle) {

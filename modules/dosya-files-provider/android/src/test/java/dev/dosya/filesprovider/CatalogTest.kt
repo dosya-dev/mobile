@@ -97,7 +97,7 @@ class CatalogTest {
   }
 
   @Test fun `folder names with separators are refused before any request`() {
-    assertThrows(IllegalArgumentException::class.java) { catalog.createFolder("a/b", "w1", null) }
+    assertThrows(InvalidFolderNameException::class.java) { catalog.createFolder("a/b", "w1", null) }
     assertEquals(0, server.requestCount)
   }
 }

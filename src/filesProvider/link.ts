@@ -33,6 +33,11 @@ export interface FilesProviderNative {
   registerDomain(): Promise<boolean>;
   removeDomain(): Promise<boolean>;
   signalChanges(): Promise<boolean>;
+  /**
+   * App lock state for the surfaces that run outside the React tree
+   * (src/filesProvider/appLock.ts). Absent on builds that predate it.
+   */
+  setAppLock?(json: string): void;
 }
 
 interface LinkedSessionBody {
@@ -41,7 +46,7 @@ interface LinkedSessionBody {
   refresh_token: string;
 }
 
-function nativeModule(override?: FilesProviderNative | null): FilesProviderNative | null {
+export function nativeModule(override?: FilesProviderNative | null): FilesProviderNative | null {
   if (override !== undefined) return override;
   try {
     return requireOptionalNativeModule<FilesProviderNative>("DosyaFilesProvider");

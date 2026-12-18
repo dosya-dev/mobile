@@ -12,6 +12,9 @@ final class MessagesState: ObservableObject {
   var optionsAfterExpand = false
   /// The link just inserted, to show the expiry the server really gave it.
   @Published var lastSent: SentLink?
+  /// From /api/me; nil until it answers. On Free the picker drops the choices
+  /// the server would shorten to 7 days (LinkOptions.expiryChoices).
+  @Published var isFreePlan: Bool?
   let browser = BrowserModel()
 
   var insert: (URL) -> Void = { _ in }
@@ -23,8 +26,29 @@ final class MessagesState: ObservableObject {
 
   var lastWorkspaceId: String? { Self.defaults?.string(forKey: Self.workspaceKey) }
 
+  /// Asked each time the drawer opens, so an upgrade or another account shows.
+  /// A failed answer keeps what was known.
+  func loadPlan() {
+    Task {
+      guard let free = await ShareLinkService.isFreePlan() else { return }
+      isFreePlan = free
+      options.applyPlan(isFreePlan: free)
+    }
+  }
+
   func send(_ file: FileDTO) {
     guard busyFileId == nil else { return }
+    // The app locked while this list was on screen: no link, and the list goes.
+    if AppLock.isLocked() {
+      browser.reload()
+      return
+    }
+    // The server refuses it anyway; say why before a link is attempted.
+    if options.passwordTooShort {
+      error = String(localized: "Password must be at least 8 characters")
+      return
+    }
+    options.applyPlan(isFreePlan: isFreePlan)
     busyFileId = file.id
     error = nil
     let options = self.options
@@ -72,11 +96,17 @@ struct MessagesRootView: View {
       }
     }
     .sheet(isPresented: $state.showingOptions) {
-      OptionsSheet(options: $state.options) { state.showingOptions = false }
+      OptionsSheet(options: $state.options, isFreePlan: state.isFreePlan) { state.showingOptions = false }
     }
     // A new expiry applies to the next link: stop describing the last one.
     // (Not the password: it is cleared on purpose right after each send.)
     .onChange(of: state.options.expiresInDays) { _ in state.lastSent = nil }
+    // A password fixed in Options clears the "too short" line under the list.
+    .onChange(of: state.options.password) { _ in
+      if !state.options.passwordTooShort && state.error == String(localized: "Password must be at least 8 characters") {
+        state.error = nil
+      }
+    }
   }
 
   private var optionsBar: some View {
@@ -107,6 +137,8 @@ struct MessagesRootView: View {
 
 struct OptionsSheet: View {
   @Binding var options: LinkOptions
+  /// nil while the plan is unknown: every choice, with the Free note.
+  var isFreePlan: Bool?
   var done: () -> Void
 
   static func label(_ days: Int?) -> String {
@@ -136,18 +168,28 @@ struct OptionsSheet: View {
       Form {
         Section {
           Picker(String(localized: "Expires"), selection: $options.expiresInDays) {
-            ForEach(LinkOptions.expiryChoices, id: \.self) { days in
+            ForEach(LinkOptions.expiryChoices(isFreePlan: isFreePlan), id: \.self) { days in
               Text(Self.label(days)).tag(days)
             }
           }
         } footer: {
-          Text(String(localized: "Free plan links last up to 7 days."))
+          // The app's share sheet shows this hint on Free only. Unknown keeps
+          // it too: the server may still shorten a longer choice.
+          if isFreePlan != false {
+            Text(String(localized: "Free plan links last up to 7 days."))
+          }
         }
         Section {
           SecureField(String(localized: "Password (optional)"), text: $options.password)
             .textContentType(.newPassword)
         } footer: {
-          Text(String(localized: "Used for the next link you send, then cleared."))
+          VStack(alignment: .leading, spacing: 4) {
+            if options.passwordTooShort {
+              Text(String(localized: "Password must be at least 8 characters"))
+                .foregroundColor(.red)
+            }
+            Text(String(localized: "Used for the next link you send, then cleared."))
+          }
         }
       }
       .navigationTitle(String(localized: "Link settings"))

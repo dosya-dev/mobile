@@ -3,9 +3,12 @@ import type { ImageSourcePropType } from "react-native";
 import { onLocaleChange, t } from "@/lib/i18n";
 import { isCarPlaySupported, getCarPlayModule } from "./carplayNative";
 import { hydrateForCarPlay } from "./bootstrap";
-import { listBrowseLevel, listBrowseLevelDeep } from "./browse";
+import { CAR_PLAYABLE, listBrowseLevel, listBrowseLevelDeep } from "./browse";
 import type { BrowseLevel, DeepBrowseLevel } from "./browse";
 import { getCurrentPlayback, getRecent } from "./recents";
+import type { CurrentPlayback, RecentEntry } from "./recents";
+import { coverFileUri } from "./artwork";
+import { BrowseTimeoutError, withTimeout } from "./timeout";
 import { playFileQueue, playMusicQueue, playSingleFile } from "@/player/controller";
 import { queryClient } from "@/lib/queryClient";
 import { getWorkspaces } from "@/files/api";
@@ -14,6 +17,7 @@ import { listMusic, listItems } from "@/music/api";
 import type { MusicKind, MusicList } from "@/music/api";
 import { isPlayableTrack, musicItemToTrack } from "@/music/tracks";
 import { musicEnabledFor } from "@/music/useMusicEnabled";
+import { songsAndDuration } from "@/music/components/format";
 import { usePlayerStore } from "@/player/playerStore";
 import { getFile } from "@/files/api";
 import { ApiError } from "@/api";
@@ -25,9 +29,8 @@ import type { FileItem, FolderItem } from "@/files/types";
 // CarPlay reads it directly off the same store the phone UI uses.
 import { useWorkspaceStore } from "@/files/workspaceStore";
 
-// Row thumbnails, drawn to match the CarPlay mock on dosya.dev/carplay: a
-// rounded dark square with a line glyph. CPListItem scales them to its own
-// maximumImageSize, so one 40 pt source at 1x/2x/3x is enough.
+// Row thumbnails: a rounded dark square with a line glyph. CPListItem scales
+// them to its own maximumImageSize, so one 40 pt source at 1x/2x/3x is enough.
 const folderIcon = require("../../assets/carplay/folder.png") as ImageSourcePropType;
 const audioIcon = require("../../assets/carplay/audio.png") as ImageSourcePropType;
 
@@ -35,6 +38,8 @@ interface RowItem {
   text: string;
   detailText?: string;
   image?: ImageSourcePropType;
+  /** A `file://` cover fetched by ./artwork; wins over `image` when set. */
+  imgUrl?: string;
   showsDisclosureIndicator?: boolean;
   /** Set on a track row so the "now playing" indicator can follow the player. */
   fileId?: string;
@@ -48,22 +53,40 @@ interface Section {
   rows: RowItem[];
 }
 
+/** What a list shows when it has no rows at all (CarPlay's own empty view). */
+interface EmptyView {
+  title: string;
+  subtitle: string;
+}
+
+/** The tab a root-level list sits in. SF Symbol names are what CPTabBarTemplate takes. */
+interface Tab {
+  title: string;
+  icon: string;
+}
+
 /**
  * Apple caps a non-navigation app's CarPlay template stack at 5, and
  * `CarPlay.pushTemplate` is a void bridge call - a push past the cap fails
  * natively with nothing observable from JS, so tapping a too-deep folder would
- * simply do nothing at all for the driver. Browsing is therefore capped at 4
- * templates (root + 3 pushed folder levels). The deepest level shows the whole
- * subtree below it as one flat list rather than folder rows that could not be
- * opened, and the 5th slot stays free for the Now Playing screen.
+ * simply do nothing at all for the driver. Browsing is therefore capped at 3
+ * templates (the tab-bar root + 2 pushed levels). The deepest level shows the
+ * whole subtree below it as one flat list rather than folder rows that could
+ * not be opened, and the "All audio" row on every level reaches the same flat
+ * list in one tap. The two remaining slots are the Now Playing screen and its
+ * Up Next list.
  */
-const MAX_TEMPLATE_DEPTH = 4;
+const MAX_TEMPLATE_DEPTH = 3;
+
+/** How long any listing may keep the car screen waiting before it gives up. */
+export const BROWSE_TIMEOUT_MS = 15_000;
 
 function toListItem(row: RowItem, playingFileId: string | null) {
   return {
     text: row.text,
     detailText: row.detailText,
     image: row.image,
+    imgUrl: row.imgUrl,
     showsDisclosureIndicator: row.showsDisclosureIndicator,
     isPlaying: row.fileId !== undefined && row.fileId === playingFileId,
     playbackProgress: row.playbackProgress,
@@ -81,8 +104,13 @@ function currentlyPlayingFileId(): string | null {
   return queue[index]?.fileId ?? null;
 }
 
-async function playFolderFile(files: FileItem[], startFileId: string, sourceName: string): Promise<void> {
-  await playFileQueue(files, startFileId, sourceName);
+async function playFolderFile(
+  files: FileItem[],
+  startFileId: string,
+  sourceName: string,
+  artistFor?: (f: FileItem) => string,
+): Promise<void> {
+  await playFileQueue(files, startFileId, sourceName, artistFor ? { ...CAR_PLAYABLE, artistFor } : CAR_PLAYABLE);
 }
 
 /**
@@ -114,7 +142,7 @@ async function resumeSavedTrack(
     console.warn("[carplay] couldn't load the saved track", e);
     return;
   }
-  const started = await playSingleFile(file, sourceName);
+  const started = await playSingleFile(file, sourceName, CAR_PLAYABLE);
   if (started && seekToSeconds !== null && seekToSeconds > 0) {
     await TrackPlayer.seekTo(seekToSeconds);
   }
@@ -122,7 +150,7 @@ async function resumeSavedTrack(
 
 /** Rows per Music section; a head unit list is for glancing, not scrolling. */
 const MUSIC_SECTION_CAP = 12;
-/** How long the Music sections may take to arrive before they are skipped. */
+/** How long the Music tab may take to arrive before it is skipped. */
 const MUSIC_FETCH_TIMEOUT_MS = 8000;
 
 /**
@@ -160,19 +188,32 @@ async function playMusicList(workspaceId: string, list: MusicList): Promise<void
   }
 }
 
+/** "12 songs · 45 min" when the list row carries its numbers (the API always does; tests may not). */
+function musicDetail(list: MusicList): string | undefined {
+  if (typeof list.song_count !== "number" || typeof list.duration_ms !== "number") return undefined;
+  return songsAndDuration(t, list.song_count, list.duration_ms);
+}
+
 export function installCarPlayBrowseScreen(): void {
   if (!isCarPlaySupported()) return;
-  const { CarPlay, ListTemplate } = getCarPlayModule();
+  const { CarPlay, ListTemplate, TabBarTemplate } = getCarPlayModule();
+  type NativeSections = NonNullable<ConstructorParameters<typeof ListTemplate>[0]["sections"]>;
 
   // Root template counts as one. Reset on every connect so a reconnect starts
   // from a clean stack rather than inheriting the previous drive's depth.
   let templateDepth = 1;
 
-  // The templates currently on the stack with the rows behind them, root
-  // first, so a change in what the phone is playing can redraw the "now
-  // playing" indicator on every screen the driver can back into.
+  // The lists currently reachable, with the rows behind them, so a change in
+  // what the phone is playing can redraw the "now playing" indicator on every
+  // screen the driver can get back to: the root's tab lists, then whatever
+  // the driver pushed on top, in order.
   type LiveTemplate = { template: InstanceType<typeof ListTemplate>; sections: Section[] };
-  let live: LiveTemplate[] = [];
+  let tabs: LiveTemplate[] = [];
+  let pushed: LiveTemplate[] = [];
+  const allLive = () => [...tabs, ...pushed];
+  // The tab bar on screen, so a late Music tab is only added to the root it
+  // was fetched for.
+  let tabBar: InstanceType<typeof TabBarTemplate> | null = null;
 
   /**
    * CPListItem only takes playbackProgress through an update, not at creation
@@ -193,13 +234,23 @@ export function installCarPlayBrowseScreen(): void {
     });
   }
 
-  function buildList(sections: Section[], title: string): LiveTemplate {
-    // The rows are read through `entry` so an in-place section update (the
-    // late Music sections) keeps onItemSelect's flattened indices right.
+  /** Redraws a live list from its rows (after a retry, or a player change). */
+  function redraw(entry: LiveTemplate) {
+    entry.template.updateSections(toListSections(entry.sections, currentlyPlayingFileId()) as NativeSections);
+    applyProgress(entry);
+  }
+
+  function buildList(sections: Section[], title: string, opts: { tab?: Tab; empty?: EmptyView } = {}): LiveTemplate {
+    // The rows are read through `entry` so an in-place section update (a retry,
+    // the late Music tab) keeps onItemSelect's flattened indices right.
     let entry!: LiveTemplate;
     const template = new ListTemplate({
       title,
-      sections: toListSections(sections, currentlyPlayingFileId()),
+      tabTitle: opts.tab?.title,
+      tabSystemImageName: opts.tab?.icon,
+      emptyViewTitleVariants: opts.empty ? [opts.empty.title] : undefined,
+      emptyViewSubtitleVariants: opts.empty ? [opts.empty.subtitle] : undefined,
+      sections: toListSections(sections, currentlyPlayingFileId()) as NativeSections,
       // The native side numbers items across all sections, so the index is
       // into the flattened rows.
       onItemSelect: async (e: { index: number }) => {
@@ -219,27 +270,40 @@ export function installCarPlayBrowseScreen(): void {
       // button can't push it below the root template itself.
       onBackButtonPressed: () => {
         templateDepth = Math.max(1, templateDepth - 1);
-        if (live.length > 1) live.pop();
+        pushed.pop();
       },
     });
     entry = { template, sections };
     return entry;
   }
 
-  async function pushList(sections: Section[], title: string) {
+  async function pushList(entry: LiveTemplate) {
     templateDepth += 1;
-    const entry = buildList(sections, title);
-    live.push(entry);
+    pushed.push(entry);
     await CarPlay.pushTemplate(entry.template);
     applyProgress(entry);
   }
 
+  /** One plain list as the root: the locked, signed-out and failed states. */
   async function setRoot(sections: Section[]): Promise<LiveTemplate> {
     const entry = buildList(sections, "dosya");
-    live = [entry];
+    tabs = [entry];
+    pushed = [];
+    tabBar = null;
     await CarPlay.setRootTemplate(entry.template);
     applyProgress(entry);
     return entry;
+  }
+
+  /** The signed-in root: a tab bar whose tabs are the lists given, Library first. */
+  async function setTabRoot(lists: LiveTemplate[]): Promise<InstanceType<typeof TabBarTemplate>> {
+    const bar = new TabBarTemplate({ templates: lists.map((l) => l.template), onTemplateSelect: () => {} });
+    tabs = lists;
+    pushed = [];
+    tabBar = bar;
+    await CarPlay.setRootTemplate(bar);
+    lists.forEach(applyProgress);
+    return bar;
   }
 
   /** App lock is on and not open: one inert row, no names (F51). */
@@ -260,73 +324,151 @@ export function installCarPlayBrowseScreen(): void {
    */
   function errorRowText(e: unknown): string {
     if (e instanceof ApiError && e.status === 401) return t("carplay.description.reconnectOnYourIPhoneToKeepBrowsing");
+    if (e instanceof BrowseTimeoutError) return t("carplay.error.dosyaDidnTAnswerInTime");
     return t("carplay.error.couldnTLoadYourFilesCheckYourConnection");
+  }
+
+  /** The one row a failed listing shows; a tap runs the listing again. */
+  function errorRow(e: unknown, retry: () => Promise<void>): RowItem {
+    return {
+      text: errorRowText(e),
+      detailText: t("carplay.action.tapToTryAgain"),
+      onSelect: async () => {
+        try {
+          await retry();
+        } catch (e2) {
+          console.warn("[carplay] retry failed", e2);
+        }
+      },
+    };
+  }
+
+  function noAudioHere(): EmptyView {
+    return {
+      title: t("carplay.label.noAudioHere"),
+      subtitle: t("carplay.description.addMusicOrRecordingsOnYourPhoneToHearThemHere"),
+    };
   }
 
   function folderRow(workspaceId: string, folder: FolderItem): RowItem {
     return {
       text: folder.name,
+      detailText: typeof folder.file_count === "number" ? t("common.label.item", { count: folder.file_count }) : undefined,
       image: folderIcon,
       showsDisclosureIndicator: true,
       onSelect: async () => pushFolder(workspaceId, folder),
     };
   }
 
-  function fileRow(file: FileItem, queue: FileItem[], sourceName: string, detailText?: string): RowItem {
+  function fileRow(
+    file: FileItem,
+    queue: FileItem[],
+    sourceName: string,
+    detailText?: string,
+    artistFor?: (f: FileItem) => string,
+  ): RowItem {
     return {
       text: file.name,
       detailText,
       image: audioIcon,
       fileId: file.id,
-      onSelect: async () => playFolderFile(queue, file.id, sourceName),
+      onSelect: async () => playFolderFile(queue, file.id, sourceName, artistFor),
     };
+  }
+
+  /**
+   * One tap to every audio file below this level, so a driver never has to
+   * walk a folder tree (Mobile Backup / iPhone 17 / Camera Roll ...) to reach
+   * a track. Only offered where there are subfolders to walk; a folder without
+   * any already lists everything it holds.
+   */
+  function allAudioRow(workspaceId: string, folderId: string | null, title: string): RowItem {
+    return {
+      text: t("carplay.action.allAudio"),
+      image: audioIcon,
+      showsDisclosureIndicator: true,
+      onSelect: async () => pushFlattened(workspaceId, folderId, title),
+    };
+  }
+
+  /** The rows of one folder level: All audio, subfolders, then the audio files. */
+  function levelRows(workspaceId: string, folderId: string | null, title: string, level: BrowseLevel): RowItem[] {
+    const rows: RowItem[] = [];
+    if (level.folders.length > 0) rows.push(allAudioRow(workspaceId, folderId, title));
+    for (const sub of level.folders) rows.push(folderRow(workspaceId, sub));
+    for (const file of level.audioFiles) rows.push(fileRow(file, level.audioFiles, title));
+    return rows;
+  }
+
+  async function folderSections(workspaceId: string, folder: FolderItem, retry: () => Promise<void>): Promise<Section[]> {
+    let level: BrowseLevel;
+    try {
+      level = await withTimeout(listBrowseLevel(workspaceId, folder.id), BROWSE_TIMEOUT_MS);
+    } catch (e) {
+      return [{ rows: [errorRow(e, retry)] }];
+    }
+    const rows = levelRows(workspaceId, folder.id, folder.name, level);
+    // No rows at all means the native empty view ("No audio here").
+    return rows.length > 0 ? [{ rows }] : [];
   }
 
   async function pushFolder(workspaceId: string, folder: FolderItem) {
     // The next screen is the deepest one allowed: show everything below this
     // folder flat, since folder rows on it could not be opened.
     if (templateDepth + 1 >= MAX_TEMPLATE_DEPTH) {
-      await pushFlattenedFolder(workspaceId, folder);
+      await pushFlattened(workspaceId, folder.id, folder.name);
       return;
     }
-    let level: BrowseLevel | { error: unknown };
-    try {
-      level = await listBrowseLevel(workspaceId, folder.id);
-    } catch (e) {
-      level = { error: e };
-    }
-    const rows: RowItem[] = [];
-    if ("error" in level) {
-      rows.push({ text: errorRowText(level.error), onSelect: async () => {} });
-    } else {
-      for (const sub of level.folders) rows.push(folderRow(workspaceId, sub));
-      for (const file of level.audioFiles) rows.push(fileRow(file, level.audioFiles, folder.name));
-    }
-    await pushList([{ rows }], folder.name);
+    let entry!: LiveTemplate;
+    const reload = async () => {
+      entry.sections = await folderSections(workspaceId, folder, reload);
+      redraw(entry);
+    };
+    const sections = await folderSections(workspaceId, folder, reload);
+    entry = buildList(sections, folder.name, { empty: noAudioHere() });
+    await pushList(entry);
   }
 
-  async function pushFlattenedFolder(workspaceId: string, folder: FolderItem) {
-    let level: DeepBrowseLevel | { error: unknown };
+  async function flattenedSections(
+    workspaceId: string,
+    folderId: string | null,
+    title: string,
+    retry: () => Promise<void>,
+  ): Promise<Section[]> {
+    let level: DeepBrowseLevel;
     try {
-      level = await listBrowseLevelDeep(workspaceId, folder.id);
+      level = await withTimeout(listBrowseLevelDeep(workspaceId, folderId), BROWSE_TIMEOUT_MS);
     } catch (e) {
-      level = { error: e };
+      return [{ rows: [errorRow(e, retry)] }];
     }
     const rows: RowItem[] = [];
-    if ("error" in level) {
-      rows.push({ text: errorRowText(level.error), onSelect: async () => {} });
-    } else {
-      const queue = level.audioFiles.map((a) => a.file);
-      for (const { file, path } of level.audioFiles) {
-        // The subfolder path stands in for the folder screens the stack has
-        // no room for; a direct child needs none.
-        rows.push(fileRow(file, queue, folder.name, path || undefined));
-      }
-      if (level.truncated) {
-        rows.push({ text: t("carplay.error.tooManyNestedFoldersBrowseThisOnYourIPhone"), onSelect: async () => {} });
-      }
+    const queue = level.audioFiles.map((a) => a.file);
+    // Now Playing's subtitle names the subfolder the track came from, not the
+    // folder the flat list was opened on, so a driver knows which recording
+    // is on. A direct child keeps the folder's own name.
+    const pathOf = new Map(level.audioFiles.map((a) => [a.file.id, a.path ? `${title} / ${a.path}` : title]));
+    const artistFor = (f: FileItem) => pathOf.get(f.id) ?? title;
+    for (const { file, path } of level.audioFiles) {
+      // The subfolder path stands in for the folder screens the stack has
+      // no room for; a direct child needs none.
+      rows.push(fileRow(file, queue, title, path || undefined, artistFor));
     }
-    await pushList([{ rows }], folder.name);
+    if (level.truncated) {
+      rows.push({ text: t("carplay.error.tooManyNestedFoldersBrowseThisOnYourIPhone"), onSelect: async () => {} });
+    }
+    return rows.length > 0 ? [{ rows }] : [];
+  }
+
+  /** Every audio file below a folder (or the workspace root) as one flat list. */
+  async function pushFlattened(workspaceId: string, folderId: string | null, title: string) {
+    let entry!: LiveTemplate;
+    const reload = async () => {
+      entry.sections = await flattenedSections(workspaceId, folderId, title, reload);
+      redraw(entry);
+    };
+    const sections = await flattenedSections(workspaceId, folderId, title, reload);
+    entry = buildList(sections, title, { empty: noAudioHere() });
+    await pushList(entry);
   }
 
   // True between connect and disconnect, so a language switch while the head
@@ -339,7 +481,7 @@ export function installCarPlayBrowseScreen(): void {
 
   let rootGen = 0;
 
-  /** Never rejects: a closed gate, a failure or a timeout is "no Music sections". */
+  /** Never rejects: a closed gate, a failure or a timeout is "no Music tab". */
   async function loadMusicSections(workspaceId: string): Promise<Section[]> {
     const work = (async (): Promise<Section[]> => {
       if (!(await musicOpenFor(workspaceId))) return [];
@@ -351,22 +493,79 @@ export function installCarPlayBrowseScreen(): void {
         kinds.map(([kind]) => listMusic(workspaceId, kind).catch(() => [] as MusicList[])),
       );
       const out: Section[] = [];
-      kinds.forEach(([, header], i) => {
+      for (const [i, [, header]] of kinds.entries()) {
         const lists = results[i].slice(0, MUSIC_SECTION_CAP);
-        if (lists.length === 0) return;
-        out.push({ header, rows: lists.map((list) => ({ text: list.title, onSelect: async () => playMusicList(workspaceId, list) })) });
-      });
+        if (lists.length === 0) continue;
+        const covers = await Promise.all(lists.map((list) => coverFileUri(list.cover_file_id ?? list.cover_file_ids?.[0])));
+        out.push({
+          header,
+          rows: lists.map((list, j) => ({
+            text: list.title,
+            detailText: musicDetail(list),
+            imgUrl: covers[j] ?? undefined,
+            onSelect: async () => playMusicList(workspaceId, list),
+          })),
+        });
+      }
       return out;
     })().catch(() => [] as Section[]);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<Section[]>((r) => {
-      timer = setTimeout(() => r([]), MUSIC_FETCH_TIMEOUT_MS);
-    });
-    try {
-      return await Promise.race([work, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+    return withTimeout(work, MUSIC_FETCH_TIMEOUT_MS).catch(() => [] as Section[]);
+  }
+
+  function continueListeningRow(current: CurrentPlayback): RowItem {
+    const progress =
+      current.durationSeconds && current.durationSeconds > 0
+        ? Math.min(1, Math.max(0, current.positionSeconds / current.durationSeconds))
+        : undefined;
+    return {
+      text: current.title,
+      detailText: current.sourceName,
+      image: audioIcon,
+      fileId: current.fileId,
+      playbackProgress: progress,
+      onSelect: async () => resumeSavedTrack(current.fileId, current.sourceName, current.positionSeconds),
+    };
+  }
+
+  function recentRow(entry: RecentEntry): RowItem {
+    return {
+      text: entry.title,
+      detailText: entry.sourceName,
+      image: audioIcon,
+      fileId: entry.fileId,
+      onSelect: async () => resumeSavedTrack(entry.fileId, entry.sourceName, null),
+    };
+  }
+
+  /** The Library tab: the track to resume, then the workspace's folders and root-level audio. */
+  function librarySections(
+    workspaceId: string,
+    current: CurrentPlayback | null,
+    level: BrowseLevel | { error: unknown },
+  ): Section[] {
+    const sections: Section[] = [];
+    if (current) sections.push({ header: t("carplay.label.continueListening"), rows: [continueListeningRow(current)] });
+    const rows =
+      "error" in level
+        ? [errorRow(level.error, buildRoot)]
+        : // "Personal" is wrong for any non-default/team workspace: useWorkspaceStore
+          // only exposes activeId here, not a display name, so there's no lookup to
+          // resolve the real workspace name at the root level. Fixing this properly
+          // needs a workspace-name accessor - out of scope for this task.
+          levelRows(workspaceId, null, t("common.label.personal"), level);
+    // No rows at all means the native empty view, which says more than a bare header would.
+    if (rows.length > 0) sections.push({ header: t("carplay.label.yourFolders"), rows });
+    return sections;
+  }
+
+  /** The Recent tab: the track to resume first, then what was played before it. */
+  function recentSections(current: CurrentPlayback | null, recent: RecentEntry[]): Section[] {
+    const rows: RowItem[] = [];
+    if (current) rows.push(continueListeningRow(current));
+    // The track in Continue Listening is also the newest recent; listing it
+    // twice on one screen would only cost the driver a row.
+    for (const entry of recent) if (entry.fileId !== current?.fileId) rows.push(recentRow(entry));
+    return rows.length > 0 ? [{ header: t("carplay.label.recentlyPlayed"), rows }] : [];
   }
 
   async function buildRoot() {
@@ -405,77 +604,42 @@ export function installCarPlayBrowseScreen(): void {
     ] = await Promise.all([
       getCurrentPlayback().catch(() => null),
       getRecent(workspaceId).catch(() => []),
-      listBrowseLevel(workspaceId, null).catch((e) => ({ error: e }) as const),
+      withTimeout(listBrowseLevel(workspaceId, null), BROWSE_TIMEOUT_MS).catch((e) => ({ error: e }) as const),
     ]);
 
-    const sections: Section[] = [];
     // getCurrentPlayback() is a single device-wide row and is NOT workspace
     // scoped by the query, so it's filtered here - otherwise the active
     // workspace's root would offer a track from a different workspace.
-    if (current && current.workspaceId === workspaceId) {
-      const progress =
-        current.durationSeconds && current.durationSeconds > 0
-          ? Math.min(1, Math.max(0, current.positionSeconds / current.durationSeconds))
-          : undefined;
-      sections.push({
-        header: t("carplay.label.continueListening"),
-        rows: [
-          {
-            text: current.title,
-            detailText: current.sourceName,
-            image: audioIcon,
-            fileId: current.fileId,
-            playbackProgress: progress,
-            onSelect: async () => resumeSavedTrack(current.fileId, current.sourceName, current.positionSeconds),
-          },
-        ],
-      });
-    }
-    // The track in Continue Listening is also the newest recent; listing it
-    // twice on one screen would only cost the driver a row.
-    const recentRows: RowItem[] = recent
-      .filter((entry) => entry.fileId !== current?.fileId)
-      .map((entry) => ({
-        text: entry.title,
-        detailText: entry.sourceName,
-        image: audioIcon,
-        fileId: entry.fileId,
-        onSelect: async () => resumeSavedTrack(entry.fileId, entry.sourceName, null),
-      }));
-    if (recentRows.length > 0) sections.push({ header: t("carplay.label.recentlyPlayed"), rows: recentRows });
+    const mine = current && current.workspaceId === workspaceId ? current : null;
 
-    const rows: RowItem[] = [];
-    if ("error" in level) {
-      rows.push({ text: errorRowText(level.error), onSelect: async () => {} });
-    } else {
-      for (const folder of level.folders) rows.push(folderRow(workspaceId, folder));
-      for (const file of level.audioFiles) {
-        // "Personal" is wrong for any non-default/team workspace: useWorkspaceStore
-        // only exposes activeId here, not a display name, so there's no lookup to
-        // resolve the real workspace name at the root level. Fixing this properly
-        // needs a workspace-name accessor - out of scope for this task.
-        rows.push(fileRow(file, level.audioFiles, t("common.label.personal")));
-      }
-    }
-    const foldersSection: Section = { header: t("carplay.label.yourFolders"), rows };
-    const base = [...sections];
-
-    const rootEntry = await setRoot([...base, foldersSection]);
+    const library = buildList(librarySections(workspaceId, mine, level), t("carplay.label.library"), {
+      tab: { title: t("carplay.label.library"), icon: "folder" },
+      empty: noAudioHere(),
+    });
+    const recentList = buildList(recentSections(mine, recent), t("carplay.label.recent"), {
+      tab: { title: t("carplay.label.recent"), icon: "clock" },
+      empty: {
+        title: t("carplay.label.nothingPlayedYet"),
+        subtitle: t("carplay.description.whatYouPlayInTheCarShowsUpHere"),
+      },
+    });
+    const bar = await setTabRoot([library, recentList]);
 
     // Music never delays the root: the gate and both lists are fetched after
-    // it is on screen, and the root is rebuilt only if Music turns out open
-    // and non-empty (and nothing newer has been built meanwhile).
-    // setRoot would replace the whole navigation stack and throw a driver who
-    // already browsed into a folder back to the top, so the sections are
-    // updated in place on the root template this build created.
+    // it is on screen, and the Music tab is slotted in between Library and
+    // Recent only if Music turns out open and non-empty (and nothing newer
+    // has been built meanwhile). The tab bar is updated in place, so a driver
+    // who already browsed into a folder is not thrown back to the top.
     void loadMusicSections(workspaceId).then((music) => {
-      if (music.length === 0 || gen !== rootGen || !connected || live[0] !== rootEntry) return;
+      if (music.length === 0 || gen !== rootGen || !connected || tabBar !== bar) return;
       try {
-        rootEntry.sections = [...base, ...music, foldersSection];
-        rootEntry.template.updateSections(toListSections(rootEntry.sections, currentlyPlayingFileId()));
-        applyProgress(rootEntry);
+        const musicList = buildList(music, t("music.label.music"), {
+          tab: { title: t("music.label.music"), icon: "music.note.list" },
+        });
+        tabs = [library, musicList, recentList];
+        bar.updateTemplates({ templates: tabs.map((l) => l.template), onTemplateSelect: () => {} });
       } catch (e) {
-        console.warn("[carplay] couldn't add the Music sections", e);
+        console.warn("[carplay] couldn't add the Music tab", e);
       }
     });
   }
@@ -493,7 +657,7 @@ export function installCarPlayBrowseScreen(): void {
       console.error("[carplay] couldn't build the root list", e);
       const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
       try {
-        await setRoot([{ rows: [{ text: t("carplay.error.couldnTLoadYourFilesCheckYourConnection"), detailText: detail, onSelect: async () => {} }] }]);
+        await setRoot([{ rows: [{ text: t("carplay.error.couldnTLoadYourFilesCheckYourConnection"), detailText: detail, onSelect: buildRootSafely }] }]);
       } catch (e2) {
         console.error("[carplay] couldn't even show the error row", e2);
       }
@@ -509,7 +673,9 @@ export function installCarPlayBrowseScreen(): void {
     // Templates are cheap to rebuild on the next connect, and
     // react-native-carplay has no per-template dispose() to call anyway.
     connected = false;
-    live = [];
+    tabs = [];
+    pushed = [];
+    tabBar = null;
   });
 
   onAppLockSessionChange(() => {
@@ -533,9 +699,6 @@ export function installCarPlayBrowseScreen(): void {
     if (now === lastPlayingFileId) return;
     lastPlayingFileId = now;
     if (!connected) return;
-    for (const entry of live) {
-      entry.template.updateSections(toListSections(entry.sections, now));
-      applyProgress(entry);
-    }
+    for (const entry of allLive()) redraw(entry);
   });
 }

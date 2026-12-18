@@ -38,7 +38,7 @@ describe("resolveVoiceQuery", () => {
     (search.searchAudio as jest.Mock).mockResolvedValue({ folders: [], files: [audioFile("a1", "Nvidia Pt 2.mp3")] });
     const result = await resolveVoiceQuery("ws1", "nvidia");
     expect(result).toEqual({ kind: "played", fileId: "a1" });
-    expect(controller.playFileQueue).toHaveBeenCalledWith([audioFile("a1", "Nvidia Pt 2.mp3")], "a1", "Search results");
+    expect(controller.playFileQueue).toHaveBeenCalledWith([audioFile("a1", "Nvidia Pt 2.mp3")], "a1", "Search results", { includeVideo: true });
   });
 
   it("reports ambiguous rather than guessing when multiple files match", async () => {

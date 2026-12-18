@@ -49,11 +49,22 @@ class NowPlayingTemplate {
   }
 }
 
+class TabBarTemplate {
+  constructor(config) {
+    this.config = config;
+    this.id = config.id ?? `tabbar-${Math.random()}`;
+  }
+  updateTemplates(config) {
+    this.config = config;
+  }
+}
+
 module.exports = {
   __esModule: true,
   CarPlay,
   ListTemplate,
   NowPlayingTemplate,
+  TabBarTemplate,
   __connect: (window = { width: 800, height: 480, scale: 2 }) =>
     connectCallbacks.forEach((cb) => cb(window)),
   __disconnect: () => disconnectCallbacks.forEach((cb) => cb()),
@@ -62,6 +73,9 @@ module.exports = {
       await template.config.onItemSelect({ templateId: template.id, index });
     }
   },
+  // The root is a TabBarTemplate when signed in; its tabs are plain lists.
+  __tabs: () => templateStack[0]?.config?.templates ?? [],
+  __tab: (title) => (templateStack[0]?.config?.templates ?? []).find((x) => x.config.tabTitle === title),
   __reset: () => {
     connectCallbacks.clear();
     disconnectCallbacks.clear();

@@ -10,11 +10,13 @@ enum DosyaAPIFailure: Error, LocalizedError {
   /// A presigned download answered 404.
   case notFound
 
+  /// In the device language: each extension that links this file carries the
+  /// three sentences in its String Catalog (_ui/ and files-provider/).
   var errorDescription: String? {
     switch self {
-    case .notSignedIn: return "Open the dosya.dev app to sign in."
-    case .unreachable: return "dosya.dev could not be reached."
-    case .notFound: return "That file no longer exists."
+    case .notSignedIn: return String(localized: "Open the dosya.dev app to sign in.")
+    case .unreachable: return String(localized: "dosya.dev is unreachable.")
+    case .notFound: return String(localized: "That file no longer exists.")
     }
   }
 }

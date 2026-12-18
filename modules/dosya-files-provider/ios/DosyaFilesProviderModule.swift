@@ -52,6 +52,13 @@ public class DosyaFilesProviderModule: Module {
       keychainDelete()
     }
 
+    // `json` = {enabled, open, lockAfter, awaySince}: what the app's lock looks
+    // like right now, for the Files, Messages and share extensions, which
+    // cannot see AppLockGate (AppLockState.swift).
+    Function("setAppLock") { (json: String) throws in
+      try AppLockWriter.apply(json)
+    }
+
     AsyncFunction("registerDomain") { (promise: Promise) in
       guard #available(iOS 16.0, *) else { promise.resolve(false); return }
       let domain = NSFileProviderDomain(identifier: domainIdentifier, displayName: domainDisplayName)

@@ -12,6 +12,7 @@ import { installHistoryHooks } from "./src/incar/historyHooks";
 import { startPlaysReporter } from "./src/music/playsReporter";
 import { useWorkspaceStore } from "./src/files/workspaceStore";
 import { installVoiceSearch } from "./src/incar/voice";
+import { installAppLockForExtensions } from "./src/filesProvider/appLock";
 import { logIntlProbe } from "./src/i18n/intl-probe";
 import { personasHeadlessTask } from "./src/personas/device/background";
 
@@ -38,5 +39,10 @@ installHistoryHooks();
 // queue when the workspace changes - same lifetime as the history hooks.
 startPlaysReporter(() => useWorkspaceStore.getState().activeId);
 installVoiceSearch();
+// App lock for the surfaces outside the React tree that hold their own session:
+// the Files location, the Messages and share extensions, and the Android file
+// picker. At module scope so a launch that never mounts the gate (a background
+// task, CarPlay) still reports "not unlocked".
+installAppLockForExtensions();
 
 if (__DEV__) logIntlProbe();
