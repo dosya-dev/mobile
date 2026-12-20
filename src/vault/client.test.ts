@@ -80,6 +80,11 @@ describe("chunkFetch", () => {
 });
 
 describe("buildVaultClient", () => {
+  it("pins the production OPRF public key (ct_BJ9K)", () => {
+    const { PRODUCTION_OPRF_PUBLIC_KEYS } = jest.requireActual("@dosya-dev/e2ee-client");
+    expect(buildVaultClient().api.oprfPublicKeyPins).toEqual(PRODUCTION_OPRF_PUBLIC_KEYS);
+  });
+
   it("binds the ApiClient to API_BASE_URL with auth, and the transport sends no auth", async () => {
     const seen: { url: string; init?: RequestInit }[] = [];
     __setVaultFetchForTests(async (u, init) => { seen.push({ url: String(u), init }); return ok({ ok: true, publicKey: "00" }); });

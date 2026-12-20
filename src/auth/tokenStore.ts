@@ -9,7 +9,13 @@ import * as SecureStore from "expo-secure-store";
  * prev-token grace is only one generation deep, so the next rotation past it
  * earns a 401 and the app signs the user out.
  */
-const TOKENS_KEY = "dosya.tokens";
+const TOKENS_KEY = "dosya.tokens.device";
+
+// The same single entry under its first name, written AFTER_FIRST_UNLOCK. The
+// native module updates an existing item with the value only, so an entry
+// keeps the class it was created with for ever; the device-only class needs a
+// fresh entry under a new name. Read (and migrated) for installs that have it.
+const PREVIOUS_TOKENS_KEY = "dosya.tokens";
 
 // The pre-single-key layout. Read (and migrated) for installs that predate it,
 // and still cleared on sign-out so nothing survives to be resurrected.
@@ -28,10 +34,21 @@ const USER_KEY = "dosya.user";
  * keeps the entry readable from the device's first unlock after boot onward,
  * which is the accessibility class background work actually needs.
  *
+ * The tokens use the `_THIS_DEVICE_ONLY` variant, the class the Files and
+ * Share extensions' copy of the session already has (targets/_core/Session.swift):
+ * readable at the same times, but left out of backups and never restored onto
+ * another phone, so a backup restored elsewhere does not carry a live refresh
+ * token with it (bounty report 2026-12-17, zizkingp). A new phone signs in
+ * again. The profile in USER_KEY is only a display cache and keeps its class.
+ *
  * No effect on Android, which has no equivalent lock state for these entries.
  */
 const OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+};
+
+const TOKEN_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 
 export interface Tokens {
@@ -41,18 +58,35 @@ export interface Tokens {
 
 /** One write, so the stored pair is always internally consistent. */
 export async function saveTokens(t: Tokens): Promise<void> {
-  await SecureStore.setItemAsync(TOKENS_KEY, JSON.stringify({ access: t.access, refresh: t.refresh }), OPTIONS);
+  await SecureStore.setItemAsync(TOKENS_KEY, JSON.stringify({ access: t.access, refresh: t.refresh }), TOKEN_OPTIONS);
+}
+
+async function readPair(key: string): Promise<Tokens | null> {
+  const raw = await SecureStore.getItemAsync(key);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<Tokens>;
+    if (parsed.access && parsed.refresh) return { access: parsed.access, refresh: parsed.refresh };
+  } catch {
+    /* corrupt entry - fall through to the older layouts, then to null */
+  }
+  return null;
 }
 
 export async function loadTokens(): Promise<Tokens | null> {
-  const raw = await SecureStore.getItemAsync(TOKENS_KEY);
-  if (raw) {
+  const current = await readPair(TOKENS_KEY);
+  if (current) return current;
+
+  // Copy before delete, so a kill in between loses nothing.
+  const previous = await readPair(PREVIOUS_TOKENS_KEY);
+  if (previous) {
     try {
-      const parsed = JSON.parse(raw) as Partial<Tokens>;
-      if (parsed.access && parsed.refresh) return { access: parsed.access, refresh: parsed.refresh };
+      await saveTokens(previous);
+      await SecureStore.deleteItemAsync(PREVIOUS_TOKENS_KEY);
     } catch {
-      /* corrupt entry - fall through to the legacy pair, then to null */
+      /* keep using the previous entry until a later save succeeds */
     }
+    return previous;
   }
 
   const access = await SecureStore.getItemAsync(LEGACY_ACCESS_KEY);
@@ -88,6 +122,7 @@ export async function loadUser<T>(): Promise<T | null> {
 
 export async function clearTokens(): Promise<void> {
   await SecureStore.deleteItemAsync(TOKENS_KEY);
+  await SecureStore.deleteItemAsync(PREVIOUS_TOKENS_KEY);
   await SecureStore.deleteItemAsync(LEGACY_ACCESS_KEY);
   await SecureStore.deleteItemAsync(LEGACY_REFRESH_KEY);
   await SecureStore.deleteItemAsync(USER_KEY);

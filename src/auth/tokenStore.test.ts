@@ -8,6 +8,7 @@ let mockWritesThisSave = 0;
 
 jest.mock("expo-secure-store", () => ({
   AFTER_FIRST_UNLOCK: "afterFirstUnlock",
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: "afterFirstUnlockThisDeviceOnly",
   WHEN_UNLOCKED: "whenUnlocked",
   setItemAsync: jest.fn(async (k: string, v: string) => {
     if (mockWritesThisSave >= mockFailWritesAfter) throw new Error("User interaction is not allowed.");
@@ -74,14 +75,16 @@ describe("tokenStore", () => {
   /**
    * iOS keychain items default to WHEN_UNLOCKED, which makes them unreadable
    * while the device is locked - exactly when a background backup runs. The
-   * tokens must survive a locked screen, so they are stored AFTER_FIRST_UNLOCK.
+   * tokens must survive a locked screen, so they are stored after first
+   * unlock, and in the device-only variant so a backup restored onto another
+   * phone does not carry them (bounty report 2026-12-17).
    */
   it("stores the pair so it stays readable while the device is locked", async () => {
     await saveTokens({ access: "dosm_a", refresh: "dosr_b" });
 
     expect(SecureStore.setItemAsync).toHaveBeenCalled();
     for (const call of (SecureStore.setItemAsync as jest.Mock).mock.calls) {
-      expect(call[2]).toMatchObject({ keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK });
+      expect(call[2]).toMatchObject({ keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
     }
   });
 
@@ -100,6 +103,31 @@ describe("tokenStore", () => {
 
     await clearTokens();
 
+    expect(await loadTokens()).toBeNull();
+  });
+
+  /** The first single-key entry was created AFTER_FIRST_UNLOCK; it moves to the device-only entry. */
+  it("moves a pair from the previous single-key entry to the device-only one", async () => {
+    store["dosya.tokens"] = JSON.stringify({ access: "dosm_prev", refresh: "dosr_prev" });
+
+    expect(await loadTokens()).toEqual({ access: "dosm_prev", refresh: "dosr_prev" });
+    expect(store["dosya.tokens"]).toBeUndefined();
+    expect(JSON.parse(store["dosya.tokens.device"])).toEqual({ access: "dosm_prev", refresh: "dosr_prev" });
+    const [, , opts] = (SecureStore.setItemAsync as jest.Mock).mock.calls.at(-1);
+    expect(opts).toMatchObject({ keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
+  });
+
+  it("keeps the previous entry when the move cannot write", async () => {
+    store["dosya.tokens"] = JSON.stringify({ access: "dosm_prev", refresh: "dosr_prev" });
+    mockFailWritesAfter = 0;
+
+    expect(await loadTokens()).toEqual({ access: "dosm_prev", refresh: "dosr_prev" });
+    expect(store["dosya.tokens"]).toBeDefined();
+  });
+
+  it("clears the previous entry on sign-out", async () => {
+    store["dosya.tokens"] = JSON.stringify({ access: "dosm_prev", refresh: "dosr_prev" });
+    await clearTokens();
     expect(await loadTokens()).toBeNull();
   });
 });
