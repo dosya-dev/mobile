@@ -50,7 +50,7 @@ export default function VaultAlbumScreen() {
   const { tokens } = useColorTheme();
   const status = useVault((s) => s.status);
   const enabled = useAlbumVaultEnabled(id);
-  useVaultSpaceOpen(id);
+  const here = useVaultSpaceOpen(id);
   useVaultAlbumSession();
   const albumQ = useVaultAlbum(id, albumId, enabled);
   const index = useVaultIndex(id, enabled);
@@ -85,6 +85,14 @@ export default function VaultAlbumScreen() {
 
   const onTile = (e: PhotoIndexEntry) => (selected ? toggle(e) : void openVaultPhoto(router, id, e));
   const onLong = canWrite ? (e: PhotoIndexEntry) => { if (!selected) setSelected(new Set([e.fileId])); } : undefined;
+
+  if (!here) {
+    return (
+      <View className="flex-1 bg-background">
+        <Stack.Screen options={{ title: "", headerRight: undefined }} />
+      </View>
+    );
+  }
 
   if (status !== "unlocked") {
     return (

@@ -22,7 +22,7 @@ describe("TransferBar", () => {
   it("shows the store's message on a failed transfer", () => {
     render(
       <TransferBar
-        transfers={[upload({ error: "Couldn't upload photo.jpg.", retry: { folderId: "root", fileUri: "file:///p.jpg" } })]}
+        transfers={[upload({ error: "Couldn't upload photo.jpg.", retry: { spaceId: "ws-1", folderId: "root", fileUri: "file:///p.jpg" } })]}
         onRetry={jest.fn()}
         onDismiss={jest.fn()}
       />,
@@ -32,7 +32,7 @@ describe("TransferBar", () => {
 
   it("offers Retry only for an upload that kept what it needs to retry", () => {
     const onRetry = jest.fn();
-    const retry = { folderId: "root", fileUri: "file:///p.jpg" };
+    const retry = { spaceId: "ws-1", folderId: "root", fileUri: "file:///p.jpg" };
     const { rerender } = render(
       <TransferBar transfers={[upload({ error: "Couldn't upload photo.jpg.", retry })]} onRetry={onRetry} onDismiss={jest.fn()} />,
     );

@@ -6,6 +6,9 @@ jest.mock("expo-secure-store", () => ({
 }));
 import { uploadOne, sweepUploadCache, __resetDirectCapability } from "./runner";
 import type { UploadItem } from "./types";
+import { ApiError } from "@/api/errors";
+import { UploadCancelledError } from "./cancel";
+import { NoAnswerError, UploadHttpError } from "./uploadError";
 
 jest.mock("@/api", () => ({ apiRequest: jest.fn(), API_BASE_URL: "https://api.dosya.dev" }));
 jest.mock("@/auth/authStore", () => ({ getAccessToken: () => "dosm_tok" }));
@@ -28,7 +31,9 @@ jest.mock("expo-file-system/legacy", () => ({
 import { apiRequest } from "@/api";
 import * as FS from "expo-file-system/legacy";
 
-const item: UploadItem = { id: "u1", name: "p.jpg", uri: "file://p", size: 100, mime: "image/jpeg", folderId: "fold1", workspaceId: "w1", status: "queued", progress: 0 };
+// Too large for one request: these are the cases of init and a PUT. The small
+// ones are in oneRequest.test.ts.
+const item: UploadItem = { id: "u1", name: "p.jpg", uri: "file://p", size: 9 * 1024 * 1024, mime: "image/jpeg", folderId: "fold1", workspaceId: "w1", status: "queued", progress: 0 };
 
 describe("uploadOne", () => {
   beforeEach(() => {
@@ -64,8 +69,17 @@ describe("uploadOne", () => {
     const staged = { ...item, uri: "file:///cache/upload-staged-u1" };
     await expect(uploadOne(staged, "w1", () => {})).rejects.toThrow(/Source file is missing/);
     expect(FS.createUploadTask).not.toHaveBeenCalled();
+    expect(apiRequest).not.toHaveBeenCalled();
     // Not a read failure of the device: it must not flip into copy mode.
     expect(mockMem.get("dosya.upload.directCapability")).toBeUndefined();
+  });
+
+  it("notices a source that goes while the server is asked", async () => {
+    (apiRequest as jest.Mock).mockResolvedValue({ ok: true, session_id: "s1", upload_url: "/api/upload/s1" });
+    (FS.getInfoAsync as jest.Mock).mockResolvedValueOnce({ exists: true }).mockResolvedValueOnce({ exists: false });
+    await expect(uploadOne({ ...item, uri: "file:///cache/upload-staged-u1" }, "w1", () => {})).rejects.toThrow(/Source file is missing/);
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    expect(FS.createUploadTask).not.toHaveBeenCalled();
   });
 
   it("does not stat a Photos-library source - the direct read decides that", async () => {
@@ -166,6 +180,7 @@ describe("uploadOne", () => {
         {
           savedSession: {
             sessionId: "s1",
+            fileSize: 122 * 1024 * 1024,
             partSize: 10 * 1024 * 1024,
             partUploadUrl: "/api/upload/s1/part",
             completeUrl: "/api/upload/s1/complete",
@@ -173,6 +188,25 @@ describe("uploadOne", () => {
           },
         },
       );
+    });
+
+    it("passes on that the server is ready for parts in any order", async () => {
+      (apiRequest as jest.Mock).mockResolvedValue({ ...resumableInit, resumable: { ...resumableInit.resumable, parallel_parts: true } });
+      mockUploadResumable.mockResolvedValue("file_big");
+      const onSession = jest.fn();
+      await uploadOne(big, "w1", () => {}, { onSession });
+      expect(onSession).toHaveBeenCalledWith(expect.objectContaining({ parallelParts: true }));
+      expect(mockUploadResumable.mock.calls[0][3].savedSession).toMatchObject({ sessionId: "s1", parallelParts: true });
+    });
+
+    it("lets a cancel reach the parts, of a new session and of a stored one", async () => {
+      (apiRequest as jest.Mock).mockResolvedValue(resumableInit);
+      mockUploadResumable.mockResolvedValue("file_big");
+      const { signal } = new AbortController();
+      await uploadOne(big, "w1", () => {}, { signal });
+      const { savedSession } = mockUploadResumable.mock.calls[0][3];
+      await uploadOne({ ...big, resumableSession: savedSession }, "w1", () => {}, { signal });
+      expect(mockUploadResumable.mock.calls.map((c) => c[3].signal === signal)).toEqual([true, true]);
     });
 
     it("reports part progress to the caller", async () => {
@@ -199,6 +233,7 @@ describe("uploadOne", () => {
 
       expect(onSession).toHaveBeenCalledWith({
         sessionId: "s1",
+        fileSize: 122 * 1024 * 1024,
         partSize: 10 * 1024 * 1024,
         partUploadUrl: "/api/upload/s1/part",
         completeUrl: "/api/upload/s1/complete",
@@ -221,20 +256,72 @@ describe("uploadOne", () => {
       expect(mockUploadResumable).toHaveBeenCalledWith(big2(stored), "w1", expect.any(Function), { savedSession: stored });
     });
 
-    // A stored session the server has already swept would fail forever. One
-    // resumed attempt, then the session is dropped so the next retry re-inits.
-    it("drops a stored session when resuming with it fails", async () => {
-      const stored = {
-        sessionId: "dead", partSize: 10, partUploadUrl: "/p", completeUrl: "/c", statusUrl: "/s",
-      };
-      mockUploadResumable.mockRejectedValue(new Error("Part 1 upload failed (404)"));
+    // A stored session the server has already swept would fail forever, so it is
+    // dropped and the next retry re-inits. Nothing else may cost the parts that
+    // are up: a phone that was offline for a minute sent a whole video again.
+    const stored = {
+      sessionId: "s1", partSize: 10, partUploadUrl: "/p", completeUrl: "/c", statusUrl: "/s",
+    };
+    const resumeFails = async (error: Error) => {
+      mockUploadResumable.mockRejectedValue(error);
       const onSession = jest.fn();
+      await expect(uploadOne({ ...big, resumableSession: stored }, "w1", () => {}, { onSession })).rejects.toBe(error);
+      return onSession.mock.calls;
+    };
 
-      await expect(
-        uploadOne({ ...big, resumableSession: stored }, "w1", () => {}, { onSession }),
-      ).rejects.toThrow(/404/);
+    it.each<[string, Error]>([
+      ["says that it is over", new ApiError("Upload session is no longer active - start the upload again", 409)],
+      ["refuses the file for its size", new ApiError("File too large", 413)],
+    ])("drops the stored session when the server %s", async (_what, error) => {
+      expect(await resumeFails(error)).toEqual([[null]]);
+    });
 
-      expect(onSession).toHaveBeenCalledWith(null);
+    // Without a second press: the retry is the person's word that they want the file up.
+    describe.each<[string, Error]>([
+      ["does not know the session any more", new UploadHttpError("Part 1 upload failed (404)", 404)],
+      ["has thrown its parts away", new ApiError("Upload session is no longer available - start the upload again", 404, "upload_session_gone")],
+    ])("when the server %s", (_what, gone) => {
+      const retry = (onSession: jest.Mock, signal?: AbortSignal) => uploadOne({ ...big, resumableSession: stored }, "w1", () => {}, { onSession, signal });
+
+      it("starts a new upload in the same try", async () => {
+        (apiRequest as jest.Mock).mockResolvedValue(resumableInit);
+        mockUploadResumable.mockRejectedValueOnce(gone).mockResolvedValueOnce("file_big");
+        const onSession = jest.fn();
+        await expect(retry(onSession)).resolves.toEqual({ fileId: "file_big", sizeBytes: null });
+        expect(onSession.mock.calls).toEqual([[null], [expect.objectContaining({ partUploadUrl: "/api/upload/s1/part" })]]);
+        expect(mockUploadResumable.mock.calls[1][3].savedSession.partUploadUrl).toBe("/api/upload/s1/part");
+      });
+
+      it("does so once", async () => {
+        (apiRequest as jest.Mock).mockResolvedValue(resumableInit);
+        mockUploadResumable.mockRejectedValue(gone);
+        await expect(retry(jest.fn())).rejects.toBe(gone);
+        expect(mockUploadResumable).toHaveBeenCalledTimes(2);
+        expect(apiRequest as jest.Mock).toHaveBeenCalledTimes(1);
+      });
+
+      it("opens nothing for an upload that was cancelled meanwhile", async () => {
+        const cancel = new AbortController();
+        mockUploadResumable.mockImplementation(async () => { cancel.abort(); throw gone; });
+        const onSession = jest.fn();
+        await expect(retry(onSession, cancel.signal)).rejects.toBeInstanceOf(UploadCancelledError);
+        expect(onSession.mock.calls).toEqual([[null]]);
+        expect(apiRequest as jest.Mock).not.toHaveBeenCalled();
+      });
+    });
+
+    it.each<[string, Error]>([
+      ["the connection broke", new NoAnswerError("The network connection was lost", false)],
+      ["the phone is offline", new ApiError("Network request failed", 0)],
+      ["the server failed", new UploadHttpError("Part 3 upload failed (500)", 500)],
+      ["the workspace is being moved", new ApiError("Workspace is being moved, retry shortly", 503)],
+      ["there were too many requests", new ApiError("Too many requests", 429)],
+      ["the sign-in ran out", new UploadHttpError("Part 3 upload failed (401)", 401)],
+      ["a check in front of the server stopped it", new UploadHttpError("Part 3 upload failed (403)", 403)],
+      ["somebody pressed Stop", new UploadCancelledError()],
+      ["a part could not be written on the phone", new Error("No space left on device")],
+    ])("keeps the stored session when %s", async (_what, error) => {
+      expect(await resumeFails(error)).toEqual([]);
     });
 
     it("never opens a native single-PUT task for it", async () => {
@@ -280,7 +367,7 @@ describe("uploadOne - the server's own byte count", () => {
   it("reads file.size_bytes out of the 201 the upload route returns", async () => {
     (apiRequest as jest.Mock).mockResolvedValue({ ok: true, session_id: "s1", upload_url: "/api/upload/s1" });
     mockUploadAsync.mockResolvedValue({ status: 201, body: body201 });
-    await expect(uploadOne(item, "w1", () => {})).resolves.toEqual({ fileId: "file_123", sizeBytes: 4096 });
+    await expect(uploadOne(item, "w1", () => {})).resolves.toEqual({ fileId: "file_123", sizeBytes: 4096, version: 1 });
   });
 
   it("reports no count when the response omits it or it is not a number", async () => {
@@ -293,12 +380,29 @@ describe("uploadOne - the server's own byte count", () => {
 });
 
 describe("sweepUploadCache", () => {
+  beforeEach(() => jest.clearAllMocks());
+
   it("deletes only orphaned upload-* temp files", async () => {
     (FS.readDirectoryAsync as jest.Mock).mockResolvedValue(["upload-a", "other.txt", "upload-b"]);
     await sweepUploadCache();
     expect(FS.deleteAsync).toHaveBeenCalledWith("file:///cache/upload-a", { idempotent: true });
     expect(FS.deleteAsync).toHaveBeenCalledWith("file:///cache/upload-b", { idempotent: true });
     expect(FS.deleteAsync).not.toHaveBeenCalledWith("file:///cache/other.txt", { idempotent: true });
+  });
+
+  // A part file goes with its part, unless the app was killed in between. This
+  // runs at launch, when a backup may already be sending parts of its own.
+  it("deletes the part files a killed upload left behind, but none that may be in use", async () => {
+    const now = Date.now() / 1000;
+    const age: Record<string, number | null> = { bk_part_old_1: 25 * 3600, bk_part_now_2: 60, bk_part_gone_3: null };
+    (FS.readDirectoryAsync as jest.Mock).mockResolvedValue(Object.keys(age));
+    (FS.getInfoAsync as jest.Mock).mockImplementation(async (p: string) => {
+      const a = age[p.replace("file:///cache/", "")];
+      return a == null ? { exists: false } : { exists: true, modificationTime: now - a };
+    });
+    await sweepUploadCache();
+    (FS.getInfoAsync as jest.Mock).mockImplementation(async () => ({ exists: true }));
+    expect((FS.deleteAsync as jest.Mock).mock.calls.map((c) => c[0])).toEqual(["file:///cache/bk_part_old_1"]);
   });
 
   it("leaves staged copies that the persisted upload queue still needs", async () => {

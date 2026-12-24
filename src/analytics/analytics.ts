@@ -197,9 +197,9 @@ export function trackScreen(segments: readonly string[]): void {
 export function recordApiActivity(method: string | undefined, path: string): void {
   if (!granted()) return;
   const activity = activityFromApi(method, path);
-  // Every upload starts with an init call, and camera backup makes thousands
-  // of them. Uploads the person sent are counted once each, when they finish
-  // (trackUpload); backup is not counted per file at all.
+  // Only larger files start with an init call, and camera backup makes
+  // thousands of them. Uploads the person sent are counted once each, when they
+  // finish (trackUpload); backup is not counted per file at all.
   if (!activity || activity.name === "upload_start") return;
   enqueue(activity.name, activity.params);
 }

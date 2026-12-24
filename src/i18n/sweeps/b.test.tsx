@@ -12,7 +12,7 @@ import { useWorkspaceStore } from "@/files/workspaceStore";
 import { useViewPrefs, DEFAULT_LIBRARY_LAYOUT } from "@/files/viewPrefs";
 import { useShareIntentStore } from "@/share-intent/store";
 import { useAuthStore } from "@/auth/authStore";
-import { useWorkspaces, useFileList, useSearch } from "@/files/hooks";
+import { useFile, useWorkspaces, useFileList, useSearch } from "@/files/hooks";
 import { getTrash, getFavourites } from "@/files/api";
 import { toast } from "@/ui/toast";
 import { toUploadDrafts } from "@/share-intent/copy";
@@ -156,6 +156,7 @@ beforeEach(() => {
   useViewPrefs.setState({ viewMode: "list", libraryLayout: { ...DEFAULT_LIBRARY_LAYOUT }, hydrated: true });
   (useWorkspaces as jest.Mock).mockReturnValue({ data: WS, isLoading: false, isPending: false });
   (useFileList as jest.Mock).mockReturnValue(listState());
+  (useFile as jest.Mock).mockReturnValue({ data: { ...file(), workspace_id: "w2" }, isError: false, refetch: jest.fn() });
   (useSearch as jest.Mock).mockReturnValue({ data: { files: [], folders: [] }, isFetching: false });
   (getTrash as jest.Mock).mockResolvedValue({
     folders: [], files: [file({ id: "a", name: "a.pdf" }), file({ id: "b", name: "b.pdf" })], breadcrumbs: [],

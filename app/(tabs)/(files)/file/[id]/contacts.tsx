@@ -200,9 +200,18 @@ export default function ContactsRoute() {
   // Guards a single in-flight load per mount, matching read.tsx's runIdRef.
   const runIdRef = useRef(0);
 
+  // The version `doc` was read from or last saved as. A save names it, and is
+  // refused when somebody else has made a newer one since. The details of `file`
+  // may be fetched again while the person types, so they do not tell.
+  const heldVersion = useRef<number | undefined>(undefined);
+  // We write UTF-8. A file in another encoding is shown as well as it can be
+  // read, but saving it would damage every name in it.
+  const [readable, setReadable] = useState(true);
+
   // A locked file cannot be versioned - /api/upload/init returns 403 for one -
   // so the screen is read-only rather than offering a save that must fail.
-  const editable = !!file && file.lock_mode === "none";
+  const locked = !!file && file.lock_mode !== "none";
+  const editable = !!file && !locked && readable;
   const tooBig = !!file && file.size_bytes > MAX_VCF_PARSE_BYTES;
 
   const load = useCallback(() => {
@@ -221,6 +230,8 @@ export default function ContactsRoute() {
       .then((text) => {
         if (runIdRef.current !== runId) return;
         setDoc(parseVCardFile(text));
+        setReadable(!text.includes("\ufffd"));
+        heldVersion.current = file.current_version;
         setDirty(false);
         setPhase("ready");
       })
@@ -276,7 +287,7 @@ export default function ContactsRoute() {
       const path = `${FileSystem.cacheDirectory}vcf-save-${file.id}.vcf`;
       await FileSystem.writeAsStringAsync(path, text);
       const info = await FileSystem.getInfoAsync(path);
-      await uploadOne(
+      const saved = await uploadOne(
         {
           id: `vcf-${file.id}`,
           name: file.name,
@@ -290,10 +301,15 @@ export default function ContactsRoute() {
           // Saves as a new VERSION, so the pre-edit address book stays
           // recoverable from the file's version list.
           versionOfFileId: file.id,
+          expectedVersion: heldVersion.current,
         },
         activeWsId,
         () => {},
+        // Somebody waits for this one: a server that can not be reached has to
+        // be an error, not a wait for a better network.
+        { askFirst: true },
       );
+      heldVersion.current = saved.version;
       await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
       setDirty(false);
       setEditingCard(null);
@@ -301,7 +317,12 @@ export default function ContactsRoute() {
       await queryClient.invalidateQueries({ queryKey: ["files"] });
       toast(t("contacts.status.contactsSaved"));
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("contacts.error.couldnTSaveContacts"), "error");
+      const message = e instanceof Error ? e.message : t("contacts.error.couldnTSaveContacts");
+      const outdated = message === "version_conflict";
+      // Nothing was saved. What was typed stays here, to be copied; opening the
+      // file again brings in the newer version.
+      if (outdated) void queryClient.invalidateQueries({ queryKey: ["file", file.id] });
+      toast(outdated ? t("editor.description.thisFileChangedSinceYouOpenedIt") : message, "error");
     } finally {
       setSaving(false);
     }
@@ -416,7 +437,7 @@ export default function ContactsRoute() {
         )}
       />
 
-      {!editable ? (
+      {locked ? (
         <View testID="contacts-readonly" className="border-t border-border px-4 py-3">
           <Text className="text-center text-xs text-muted-foreground">
             {canDownload(file)

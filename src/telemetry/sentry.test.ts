@@ -10,6 +10,7 @@ import {
   resolveEnvironment,
   scrubBreadcrumb,
   scrubEvent,
+  scrubTrace,
   setSentryUser,
 } from "./sentry";
 
@@ -90,6 +91,58 @@ describe("scrubEvent", () => {
     expect(scrubEvent(event)).toBe(event);
     expect(event.user).toBeUndefined();
   });
+
+  it("keeps the path of an address and drops its query and fragment", () => {
+    const event = scrubEvent({
+      message: "GET https://api.dosya.dev/api/search?q=passport failed",
+      extra: { url: "https://api.dosya.dev/api/search?q=passport#top" },
+    });
+    expect(event).toEqual({
+      message: "GET https://api.dosya.dev/api/search failed",
+      extra: { url: "https://api.dosya.dev/api/search" },
+    });
+  });
+});
+
+describe("scrubTrace", () => {
+  it("cleans a trace like an error and leaves the Vault's unlock ceremony out", () => {
+    const trace = scrubTrace({
+      user: { id: "usr_1", email: "a@b.c" },
+      spans: [
+        { description: "GET https://api.dosya.dev/api/search?q=passport" },
+        { description: "POST https://api.dosya.dev/api/e2ee/oprf-evaluate" },
+        {},
+      ],
+    });
+    expect(trace).toEqual({
+      user: { id: "usr_1" },
+      spans: [{ description: "GET https://api.dosya.dev/api/search" }, {}],
+    });
+    expect(scrubTrace({ message: "no spans" })).toEqual({ message: "no spans" });
+  });
+});
+
+describe("the trail of requests", () => {
+  // A small upload carries the name of the file in its address.
+  it("cuts the query off every request in the trail, and leaves the rest of the trail alone", () => {
+    const address = "https://api.dosya.dev/api/upload/file";
+    const event = scrubEvent({
+      breadcrumbs: [
+        { category: "http", data: { url: address, method: "PUT", "http.query": "workspace_id=ws_1&file_name=Payslip Jane & Joe=#1.pdf", status_code: 201 } },
+        { category: "fetch", data: { url: `${address}?file_name=Payslip%20Jane.pdf&folder_id=fld_1`, method: "PUT" } },
+        { category: "fetch", data: { url: "https://api.dosya.dev/api/upload/init", method: "POST" } },
+        { category: "navigation", data: { from: "/files", to: "/uploads" } },
+        { category: "console", message: "why?" },
+      ],
+    });
+    expect(event.breadcrumbs).toEqual([
+      { category: "http", data: { url: address, method: "PUT", status_code: 201 } },
+      { category: "fetch", data: { url: address, method: "PUT" } },
+      { category: "fetch", data: { url: "https://api.dosya.dev/api/upload/init", method: "POST" } },
+      { category: "navigation", data: { from: "/files", to: "/uploads" } },
+      { category: "console", message: "why?" },
+    ]);
+  });
 });
 
 describe("buildSentryOptions", () => {
@@ -101,9 +154,17 @@ describe("buildSentryOptions", () => {
       environment: "production",
       sendDefaultPii: false,
       beforeSend: scrubEvent,
+      // `beforeSend` is asked about errors only.
+      beforeSendTransaction: scrubTrace,
     });
     expect(release.integrations).toContain(navigationIntegration);
     expect(buildSentryOptions({}, true)).toMatchObject({ enabled: false, environment: "development" });
+  });
+
+  // It would note every upload with the file's name, and a native crash is sent
+  // with that trail before any JavaScript can look at it.
+  it("does not let the iOS library note network requests by itself", () => {
+    expect(buildSentryOptions({}, false)).toMatchObject({ enableNetworkBreadcrumbs: false });
   });
 });
 
@@ -148,6 +209,14 @@ describe("scrubBreadcrumb", () => {
     expect(scrubBreadcrumb(navigation)).toBe(navigation);
     const bare = { category: "fetch" };
     expect(scrubBreadcrumb(bare)).toBe(bare);
+  });
+
+  it("keeps the path of an address and drops its query and fragment", () => {
+    const request = { category: "xhr", data: { url: "https://api.dosya.dev/api/search?q=passport", status_code: 200 } };
+    expect(scrubBreadcrumb(request)).toEqual({
+      category: "xhr",
+      data: { url: "https://api.dosya.dev/api/search", status_code: 200 },
+    });
   });
 
   it("is the hook the SDK is initialised with", () => {

@@ -49,7 +49,8 @@ describe("fetchAllAudioTracks", () => {
 
   it("uses loaded pages without fetching when everything is already loaded", async () => {
     const res = await fetchAllAudioTracks({ ...base, loadedPages: [page([audio("a1", "a.mp3")], 1, 1)] });
-    expect(res).toEqual({ tracks: buildTracks([audio("a1", "a.mp3")], "Mix"), truncated: false });
+    expect(res).toEqual({ tracks: buildTracks([audio("a1", "a.mp3")], "Mix", { workspaceId: "w1" }), truncated: false });
+    expect(res.tracks[0]!.workspaceId).toBe("w1");
     expect(mockListFiles).not.toHaveBeenCalled();
   });
 

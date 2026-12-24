@@ -203,6 +203,13 @@ describe("helpers", () => {
     expect(toRows(months).map((r) => r.type)).toEqual(["month", "photos", "month", "photos"]);
   });
 
+  it("keeps a Live Photo's video: the viewer has only this row until the file's own record has loaded", () => {
+    expect(toFileItem(photoRow("a", { live_video_id: "v" }), "w1").live_video_id).toBe("v");
+    expect(toFileItem(photoRow("b", { live_video_id: null }), "w1").live_video_id).toBeNull();
+    // A listing that says nothing of it leaves the question to the record.
+    expect(toFileItem(photoRow("c"), "w1").live_video_id).toBeUndefined();
+  });
+
   it("turns a listing row into a file row the viewer and the thumbnail accept", () => {
     const f = toFileItem(photoRow("a", { current_version: 3 }), "w1");
     expect(f).toMatchObject({ id: "a", name: "a.jpg", mime_type: "image/jpeg", current_version: 3, folder_id: "fold1", workspace_id: "w1", lock_mode: "none" });

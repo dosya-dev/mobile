@@ -1,3 +1,4 @@
+import { ApiError } from "@/api/errors";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { RefreshControl, View } from "react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -537,6 +538,21 @@ describe("FileBrowser Videos chip", () => {
       expect(screen.queryByText("This folder is empty")).toBeNull();
       fireEvent.press(screen.getByTestId("browser-error-retry"));
       expect(refetch).toHaveBeenCalled();
+    });
+
+    it("says why the server refused a folder, instead of sending people to their connection", () => {
+      renderBrowser();
+      screen.unmount();
+      const failed = { data: undefined, isLoading: false, isPending: false, isError: true, isRefetching: false,
+        isFetchingNextPage: false, hasNextPage: false, refetch: jest.fn(), fetchNextPage: jest.fn() };
+      mockUseFileList.mockReturnValue({ ...failed, error: new ApiError("This folder is locked.", 403) });
+      renderFileBrowser("f1");
+      expect(screen.getByText("This folder is locked.")).toBeTruthy();
+      expect(screen.queryByText(/Check your connection/)).toBeNull();
+      screen.unmount();
+      mockUseFileList.mockReturnValue({ ...failed, error: new ApiError("internal detail", 500) });
+      renderFileBrowser("f1");
+      expect(screen.getByText(/Check your connection/)).toBeTruthy();
     });
   });
 

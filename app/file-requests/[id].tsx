@@ -78,7 +78,10 @@ export default function RequestDetailScreen() {
 
   const add = useMutation({
     mutationFn: (email: string) => addRecipient(requestId, email),
-    onSuccess: () => { setNewEmail(""); setAddError(null); invalidate(); },
+    onSuccess: (mailed, email) => {
+      setNewEmail(""); setAddError(null); invalidate();
+      if (mailed === false) toast(t("sharing.error.sentToSentOfEmailCountCouldNotReachFailed", { sent: localDigits(0), emailCount: localDigits(1), failed: email }), "notice");
+    },
     // 409 (already a recipient) and 410 (request closed) are both about the
     // address just typed, so they belong against the field rather than in a toast
     // that slides away before it is read.

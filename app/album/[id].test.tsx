@@ -48,7 +48,9 @@ jest.mock("@/files/mutations", () => ({ batchDelete: jest.fn(async () => ({ ok: 
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
 const mockFileThumb = jest.fn((_p: unknown) => null);
 jest.mock("@/files/FileThumb", () => ({ FileThumb: (p: unknown) => mockFileThumb(p) }));
-jest.mock("@/viewer/viewerStore", () => ({ useViewerList: (sel: (s: { setViewerList: () => void }) => unknown) => sel({ setViewerList: () => {} }) }));
+jest.mock("@/viewer/viewerStore", () => ({
+  useViewerList: Object.assign((sel: (s: { setViewerList: () => void }) => unknown) => sel({ setViewerList: () => {} }), { getState: () => ({ markChanged: () => {} }) }),
+}));
 
 const mockList = listLibrary as jest.Mock;
 const mockGet = getAlbum as jest.Mock;
@@ -94,6 +96,13 @@ async function selectFirst() {
   // Tiles toggle through LibraryBrowser's onToggleSelect while selecting.
   fireEvent.press(screen.getByTestId("photo-p1"));
 }
+
+/** The question about a photo's video comes second, and nothing goes to the trash before its answer. */
+const alertButtons = (alert: jest.SpyInstance, nth: number) => alert.mock.calls[nth][2] as { text: string; onPress?: () => void }[];
+const deleteBoth = async (alert: jest.SpyInstance) => {
+  expect(batchDelete).not.toHaveBeenCalled();
+  await act(async () => { alertButtons(alert, 1).find((b) => b.text === "Delete both")!.onPress!(); });
+};
 
 describe("Album detail", () => {
   it("lists the album's items through the album route and says when only you see it", async () => {
@@ -280,7 +289,7 @@ describe("Album detail", () => {
     expect(buttons.map((b) => b.text)).toEqual(["Move to folder", "Move to trash", "Cancel"]);
 
     buttons[0].onPress?.();
-    expect(mockPush).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { fileIds: "p1", mode: "move" } });
+    expect(mockPush).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { workspaceId: "w1", fileIds: "p1", mode: "move" } });
     await act(async () => { buttons[1].onPress?.(); });
     expect(batchDelete).toHaveBeenCalledWith(["p1"], "w1");
     alert.mockRestore();
@@ -307,8 +316,9 @@ describe("Album detail", () => {
     await waitFor(() => expect(alert).toHaveBeenCalled());
     const buttons = (alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]])[2];
     buttons[0].onPress?.();
-    expect(mockPush).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { fileIds: "p1", mode: "move", twinIds: "v1" } });
+    expect(mockPush).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { workspaceId: "w1", fileIds: "p1", mode: "move", twinIds: "v1", twinOf: "p1" } });
     await act(async () => { buttons[1].onPress?.(); });
+    await deleteBoth(alert);
     expect(batchDelete).toHaveBeenCalledWith(["p1", "v1"], "w1");
     alert.mockRestore();
   });
@@ -324,9 +334,11 @@ describe("Album detail", () => {
     await waitFor(() => expect(alert).toHaveBeenCalled());
     const buttons = (alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]])[2];
     await act(async () => { buttons[1].onPress?.(); });
-    // 500 held ids plus the twin: two requests, 500 and 1.
-    expect((batchDelete as jest.Mock).mock.calls.map((c) => (c[0] as string[]).length)).toEqual([500, 1]);
-    expect((batchDelete as jest.Mock).mock.calls[1][0]).toEqual(["v1"]);
+    await act(async () => { alertButtons(alert, 1).find((b) => b.text === "Move to trash")!.onPress!(); });
+    // 500 held ids plus the twin: too many for one request.
+    const sent = (batchDelete as jest.Mock).mock.calls.map((c) => c[0] as string[]);
+    expect(sent.every((ids) => ids.length <= 500)).toBe(true);
+    expect(sent.flat().sort()).toEqual(["p1", ...held.slice(1), "v1"].sort());
     alert.mockRestore();
   });
 
@@ -412,6 +424,7 @@ describe("Album detail", () => {
       await waitFor(() => expect(alert).toHaveBeenCalled());
       const buttons = (alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]])[2];
       await act(async () => { buttons[1].onPress?.(); });
+      await deleteBoth(alert);
       expect(batchDelete).toHaveBeenCalledWith(["p1", "v1"], "w1");
       alert.mockRestore();
     });

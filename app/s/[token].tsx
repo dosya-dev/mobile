@@ -184,7 +184,7 @@ export default function ShareView() {
         <View className="flex-1" style={{ backgroundColor: "#060b0f" }}>
           <SharePreview
             file={file}
-            uri={`${API_BASE_URL}/api/share/${token}/download`}
+            uri={`${API_BASE_URL}/api/share/${token}/download?preview=1`}
             scheme={scheme}
             viewOnly={viewOnly}
           />
@@ -423,7 +423,7 @@ function FolderBrowser({ payload, onOpenFolder }: { payload: SharePayload; onOpe
     <View className="flex-1">
       <View className="flex-row items-center gap-1.5 border-b border-border px-4 py-2">
         <Icon name="folder-outline" size={12} color={tokens.mutedForeground} />
-        <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>
+        <Text className="flex-1 text-[11px] text-muted-foreground" numberOfLines={1}>
           {folder.breadcrumb.map((b) => b.name).join(" / ") || folder.root_name}
         </Text>
       </View>

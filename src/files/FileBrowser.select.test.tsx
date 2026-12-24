@@ -169,7 +169,7 @@ describe("FileBrowser selection mode", () => {
     fireEvent.press(screen.getByText("doc.pdf"));
     fireEvent.press(screen.getByText("Shared"));
     fireEvent.press(screen.getByTestId("selection-move"));
-    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { fileIds: "f2,f1", folderIds: "d2", mode: "move", moveToken: expect.any(String) } });
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { workspaceId: "w1", fileIds: "f2,f1", folderIds: "d2", mode: "move", moveToken: expect.any(String) } });
   });
 
   it("the close button leaves selection mode and forgets the selection", () => {
@@ -479,6 +479,7 @@ describe("FileBrowser drag to move", () => {
     dragThrough("file-f1", [[100, 400], [100, 130]]);
     fireEvent.press(screen.getByText("Move"));
     fireEvent.press(screen.getByText("Move"));
+    await waitFor(() => expect(mockMoveFile).toHaveBeenCalled());
     await act(async () => { release(); });
     await waitFor(() => expect(mockToast).toHaveBeenCalled());
     expect(mockMoveFile).toHaveBeenCalledTimes(1);
@@ -540,7 +541,7 @@ describe("FileBrowser selection in the library views", () => {
     fireEvent.press(screen.getByTestId("selection-move"));
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: "/pick-destination",
-      params: { fileIds: "a,b", folderIds: "", mode: "move", twinIds: "b-live", moveToken: expect.any(String) },
+      params: { workspaceId: "w1", fileIds: "a,b", folderIds: "", mode: "move", twinIds: "b-live", twinOf: "b", moveToken: expect.any(String) },
     });
   });
 

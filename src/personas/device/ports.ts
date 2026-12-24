@@ -350,6 +350,10 @@ export interface PhotoRow {
   created_at?: number | null;
   is_hidden?: number | null;
   lock_mode?: string | null;
+  /** A Live Photo's video; null for any other photo. */
+  live_video_id?: string | null;
+  /** The photo that video belongs to; see FileItem. */
+  live_video_photo_id?: string | null;
 }
 
 /** Any lock at all, whether or not this user holds an unlock token for it. */

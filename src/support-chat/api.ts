@@ -48,8 +48,9 @@ export function fetchConversations(): Promise<ConversationListItem[]> {
   return apiRequest<{ ok: boolean; conversations: ConversationListItem[] }>("/api/support/chat/conversations").then((r) => r.conversations);
 }
 
-export function fetchConversationMessages(id: string): Promise<ChatMessage[]> {
-  return apiRequest<{ ok: boolean; messages: ChatMessage[] }>(`/api/support/chat/messages?conversation=${encodeURIComponent(id)}`)
+export function fetchConversationMessages(id: string, after?: number): Promise<ChatMessage[]> {
+  const q = after ? `&after=${after}` : "";
+  return apiRequest<{ ok: boolean; messages: ChatMessage[] }>(`/api/support/chat/messages?conversation=${encodeURIComponent(id)}${q}`)
     .then((r) => r.messages);
 }
 

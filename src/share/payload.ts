@@ -70,9 +70,9 @@ export interface EmailShareOpts extends LinkShareOpts {
 }
 
 /**
- * A blank password must not reach the API. Sending password: "" produces a link
- * flagged as protected that opens for anyone, which is worse than no protection
- * because the UI then claims a guarantee that is not there.
+ * The password as it is stored, or null when none was typed. Only after
+ * validateSharePassword has judged what was typed: it refuses spaces, which
+ * would read as "no password" here.
  */
 function cleanPassword(password: string | null | undefined): string | null {
   const trimmed = (password ?? "").trim();
@@ -163,15 +163,11 @@ export function buildShareUpdateBody(input: ShareUpdateOpts): Record<string, unk
     body.expires_at = input.expiresAt;
   }
   if ("password" in input && input.password !== undefined) {
-    const pw = cleanPassword(input.password);
-    // A blank string is the user clearing the field, which is a removal - the
-    // same reading cleanPassword gives it everywhere else. Only a real string
-    // is validated, because null has no length to check.
-    if (pw !== null) {
-      const problem = validateSharePassword(pw);
-      if (problem) throw new Error(translateExternal(problem));
-    }
-    body.password = pw;
+    // Empty or null is a removal. Spaces are not: whoever typed them meant to
+    // set a password, and the link would open for anyone.
+    const problem = validateSharePassword(input.password);
+    if (problem) throw new Error(translateExternal(problem));
+    body.password = cleanPassword(input.password);
   }
   if (input.lockMode !== undefined) body.lock_mode = input.lockMode;
   if ("maxDownloads" in input && input.maxDownloads !== undefined) {

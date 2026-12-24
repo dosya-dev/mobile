@@ -1,9 +1,11 @@
 import * as FileSystem from "expo-file-system/legacy";
+import { ApiError } from "@/api/errors";
 import { useUploadStore } from "./store";
 import { uploadOne } from "./runner";
+import { watchRemoval } from "./cancel";
 import { queryClient } from "@/lib/queryClient";
 import { useUploadBlock } from "./uploadBlock";
-import { UploadHttpError } from "./uploadError";
+import { NoAnswerError, UploadHttpError } from "./uploadError";
 import { t } from "@/lib/i18n";
 import { getConcurrencyCap, getBackupConcurrencyCap, startPacingMonitor } from "./pacing";
 
@@ -128,7 +130,8 @@ export type ErrorKind = "cap" | "fatal" | "transient" | "hard";
 /**
  * Which way a failure goes. The markers match the server's text and the native
  * error text; our own wording is translated, so an HTTP failure of ours is read
- * from its status (UploadHttpError), never from the words.
+ * from its status (UploadHttpError), and a connection that failed from the kind
+ * of error, never from the words.
  */
 export function classifyUploadError(msg: string, err?: unknown): ErrorKind {
   const m = msg.toLowerCase();
@@ -136,6 +139,11 @@ export function classifyUploadError(msg: string, err?: unknown): ErrorKind {
   if (FATAL_MARKERS.some(([f]) => m.includes(f))) return "fatal";
   if (TRANSIENT_MARKERS.some((marker) => m.includes(marker))) return "transient";
   if (err instanceof UploadHttpError && err.status !== null && err.status >= 500) return "transient";
+  // No answer at all, from the upload task or from the API client.
+  if ((err instanceof NoAnswerError && !err.local) || (err instanceof ApiError && err.status === 0)) return "transient";
+  // A server that failed or is busy, asked through the API client. Uploads that
+  // are switched off are not: nothing changes in the seconds between two tries.
+  if (err instanceof ApiError && err.status >= 500 && err.code !== "surface_disabled") return "transient";
   return "hard";
 }
 
@@ -159,6 +167,7 @@ function nextQueued(includeBackup: boolean) {
 async function runItem(id: string) {
   const item = useUploadStore.getState().items.find((i) => i.id === id);
   if (!item) { active -= 1; pump(); return; }
+  const removal = watchRemoval(id);
   try {
     // Throttle progress writes (~every 2%) so a fast upload doesn't flood the
     // store with re-renders; the dock's own 1s tick keeps speed/ETA moving.
@@ -172,14 +181,24 @@ async function runItem(id: string) {
           useUploadStore.getState().patch(id, { progress: p });
         }
       },
-      // A large file's multipart session lives on the item, so a retry resumes
-      // it rather than opening a second one and holding a second slot.
-      { onSession: (s) => useUploadStore.getState().patch(id, { resumableSession: s }) },
+      {
+        // A large file's multipart session lives on the item, so a retry resumes
+        // it rather than opening a second one and holding a second slot.
+        onSession: (s) => useUploadStore.getState().patch(id, { resumableSession: s }),
+        // So does the key a small file is sent under: a retry has to use it again.
+        onKey: (k) => useUploadStore.getState().patch(id, { uploadKey: k }),
+        // Waiting for a slot: ask with the small init call, as often as it takes,
+        // instead of sending the whole file each time only to hear no.
+        askFirst: capRetries.has(id),
+        signal: removal.signal,
+      },
     );
     transientRetries.delete(id);
     capRetries.delete(id);
     useUploadStore.getState().patch(id, {
-      status: "done", progress: 1, fileId, resumableSession: null,
+      // The key is used up as well: the backup sends a file again whose stored
+      // size is wrong, and must not be answered with that same file.
+      status: "done", progress: 1, fileId, resumableSession: null, uploadKey: undefined,
       ...(sizeBytes != null ? { uploadedBytes: sizeBytes } : {}),
     });
     // The extracted Live Photo video was only ever needed to reach the
@@ -189,6 +208,13 @@ async function runItem(id: string) {
     if (done?.pairedTempUri) void FileSystem.deleteAsync(done.pairedTempUri, { idempotent: true }).catch(() => {});
     invalidateFilesCoalesced();
   } catch (e) {
+    // Taken off the queue while it was on its way (Stop, sign-out). There is no
+    // row left to mark, and the others have no reason to wait for it.
+    if (removal.signal.aborted) {
+      transientRetries.delete(id);
+      capRetries.delete(id);
+      return;
+    }
     const msg = e instanceof Error ? e.message : t("common.error.uploadFailed");
     switch (classifyUploadError(msg, e)) {
       case "cap": {
@@ -225,6 +251,7 @@ async function runItem(id: string) {
         useUploadStore.getState().patch(id, { status: "error", error: msg });
     }
   } finally {
+    removal.done();
     active -= 1;
     pump();
   }

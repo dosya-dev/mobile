@@ -24,7 +24,8 @@ export interface CommentRow {
   created_at: number;
   updated_at: number;
   user_name: string;
-  user_email: string;
+  /** Null on other people's comments when the caller's role may not see the team. */
+  user_email: string | null;
   user_avatar: string | null;
 }
 

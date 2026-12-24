@@ -61,17 +61,28 @@ export function selectedBytes(groups: DuplicateGroup[], selected: Set<string>): 
 }
 
 /**
- * How many selected ids are still present in the groups.
+ * The selected copies that are still in the groups.
  *
- * Not `selected.size`: a refetch can drop a file that was deleted elsewhere
- * while it sat selected here, and a stale id would inflate the number the
- * confirm dialog promises to delete.
+ * Not the selection itself: a refetch can drop a file that was trashed, moved or
+ * changed elsewhere while it sat selected here, and a copy nobody can see on the
+ * screen must not be counted, confirmed or sent.
  */
-export function selectedCount(groups: DuplicateGroup[], selected: Set<string>): number {
-  const live = new Set(groups.flatMap((g) => g.files.map((f) => f.id)));
-  let n = 0;
-  for (const id of selected) if (live.has(id)) n++;
-  return n;
+export function selectedIds(groups: DuplicateGroup[], selected: ReadonlySet<string>): string[] {
+  return groups.flatMap((g) => g.files.map((f) => f.id)).filter((id) => selected.has(id));
+}
+
+/**
+ * What the confirm dialog asks, as one comparable value: which copies go, from
+ * which group, and whether a copy of it stays. When it differs after a refetch,
+ * the person agreed to something else and has to be asked again.
+ */
+export function deletionPlan(groups: DuplicateGroup[], selected: ReadonlySet<string>): string {
+  return groups
+    .map((g) => ({ g, going: selectedIds([g], selected).sort() }))
+    .filter(({ going }) => going.length > 0)
+    .map(({ g, going }) => `${g.content_hash} ${going.length === g.files.length ? "all" : "some"} ${going.join(",")}`)
+    .sort()
+    .join("\n");
 }
 
 export function chunk<T>(items: T[], size: number = DELETE_CHUNK): T[][] {

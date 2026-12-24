@@ -19,7 +19,7 @@ import { ActionSheet } from "@/ui/ActionSheet";
 import { useBlockPerson } from "@/moderation/useBlockPerson";
 import { openReport } from "@/moderation/openReport";
 import { useColorTheme } from "@/theme/useColorTheme";
-import { useWorkspaces } from "@/files/hooks";
+import { useFile, useWorkspaces } from "@/files/hooks";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { usePermissions } from "@/workspace/usePermissions";
 import {
@@ -60,14 +60,20 @@ type Row =
  */
 export default function CommentsScreen() {
   const t = useT();
-  const params = useLocalSearchParams<{ fileId?: string; name?: string }>();
+  const params = useLocalSearchParams<{ fileId?: string; name?: string; workspaceId?: string }>();
   const fileId = params.fileId ?? null;
   const fileName = params.name ?? t("common.label.thisFile");
 
   const { tokens } = useColorTheme();
   const workspaces = useWorkspaces();
-  const ws = useWorkspaceStore((s) => s.activeId) ?? workspaces.data?.[0]?.id ?? null;
-  const { userId, roleName } = usePermissions();
+  const openWs = useWorkspaceStore((s) => s.activeId) ?? workspaces.data?.[0]?.id ?? null;
+  // The conversation, and who may delete in it, belong to the file's own
+  // workspace, which need not be the open one. Whoever opened this screen
+  // says which it is, or else the file's record does.
+  const record = useFile(params.workspaceId || !fileId ? "" : fileId);
+  const findingWs = !params.workspaceId && !!fileId && !record.data && !record.isError;
+  const ws = params.workspaceId || (findingWs ? null : record.data?.workspace_id ?? openWs);
+  const { userId, roleId } = usePermissions(ws);
   const qc = useQueryClient();
   const listRef = useRef<FlatList<Row>>(null);
   // Keeps the composer above the keyboard on both platforms (see useKeyboardLift).
@@ -177,7 +183,7 @@ export default function CommentsScreen() {
                 mine={item.comment.user_id === userId}
                 quote={quotedParent(item.comment, comments)}
                 editable={canEdit(item.comment, userId)}
-                deletable={canDelete(item.comment, userId, roleName)}
+                deletable={canDelete(item.comment, userId, roleId)}
                 editing={editId === item.comment.id}
                 editBody={editBody}
                 busy={edit.isPending || remove.isPending}
@@ -196,7 +202,7 @@ export default function CommentsScreen() {
             )
           }
           ListEmptyComponent={
-            q.isLoading ? (
+            q.isLoading || findingWs ? (
               <View className="mt-16 items-center"><ActivityIndicator color={tokens.primary} /></View>
             ) : q.isError || !ready ? (
               <View className="mt-16 items-center px-8" testID="comments-error">
@@ -364,12 +370,14 @@ function Bubble(props: {
   const bubble = props.mine ? "bg-primary" : "bg-secondary";
   const text = props.mine ? "text-primary-foreground" : "text-foreground";
   const quiet = props.mine ? "text-primary-foreground/70" : "text-muted-foreground";
+  // An account can have an empty name, and the address is not for every reader.
+  const author = c.user_name || c.user_email || t("files.label.unknown");
 
   return (
     <View testID={`comment-${c.id}`} className={"mb-1.5 w-full " + align}>
       {props.header ? (
         <Text className="mb-1 px-1 text-[11px] text-muted-foreground" numberOfLines={1}>
-          <Text style={{ fontFamily: fonts.medium }}>{rtlLine(props.mine ? t("common.label.you") : c.user_name)}</Text>
+          <Text style={{ fontFamily: fonts.medium }}>{rtlLine(props.mine ? t("common.label.you") : author)}</Text>
           {` · ${clockTime(c.created_at)}`}
         </Text>
       ) : null}

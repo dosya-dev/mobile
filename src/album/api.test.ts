@@ -31,6 +31,21 @@ describe("album api", () => {
     expect(mockApiRequest).toHaveBeenLastCalledWith("/api/photos/archive", { method: "DELETE", body: { workspace_id: "w1", file_ids: ["f1"] } });
   });
 
+  it("setAlbumMembers sends the list the edit started from only when it is given, and answers what was stored", async () => {
+    const [can, dee] = [{ principal_type: "user" as const, principal_id: "can", role: "viewer" as const }, { principal_type: "user" as const, principal_id: "dee", role: "editor" as const }];
+    const sent = () => JSON.parse(JSON.stringify(mockApiRequest.mock.calls[mockApiRequest.mock.calls.length - 1][1].body)) as object;
+    mockApiRequest.mockResolvedValue({ ok: true, members: [dee] });
+    expect(await setAlbumMembers("w1", "alb_1", [can, dee], [can])).toEqual([dee]);
+    expect(sent()).toEqual({ workspace_id: "w1", members: [can, dee], base: [can] });
+    // An empty list is a list: "nobody was on it" is not the same as "not told".
+    await setAlbumMembers("w1", "alb_1", [can], []);
+    expect(sent()).toEqual({ workspace_id: "w1", members: [can], base: [] });
+    // An answer that carries no list says nothing about who is on the album.
+    mockApiRequest.mockResolvedValue({ ok: true });
+    expect(await setAlbumMembers("w1", "alb_1", [can])).toBeNull();
+    expect("base" in sent()).toBe(false);
+  });
+
   it("isAlbumNotEnabled is true only for a 404 album_not_enabled", () => {
     expect(isAlbumNotEnabled(new ApiError("album_not_enabled", 404))).toBe(true);
     expect(isAlbumNotEnabled(new ApiError("Trip not found", 404))).toBe(false);

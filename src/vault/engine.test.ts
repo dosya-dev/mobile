@@ -1,12 +1,12 @@
 jest.mock("@dosya-dev/e2ee-client", () => {
-  const listFolder = jest.fn(async () => new Map([
+  const listFolder = jest.fn(async (_a?: unknown, _s?: unknown, _w?: unknown, folderId?: string) => new Map(folderId === "" ? [] : [
     ["f2", { id: "f2", name: "b.txt", kind: "file", contentRef: "y", meta: { size: 7, record: "{}" }, writerId: "self", timestamp: 6 }],
     ["f1", { id: "f1", name: "A.jpg", kind: "file", contentRef: "x", meta: { size: 123, record: "{}" }, writerId: "self", timestamp: 5 }],
     ["d1", { id: "d1", name: "Sub", kind: "folder", contentRef: "", meta: {}, writerId: "self", timestamp: 4 }],
   ]));
   return {
   listFolder,
-  // One verified head per batch of album reads; each folder() reads the listFolder mock.
+  // One verified head per batch of reads; each folder() reads the listFolder mock.
   openHeadSnapshot: jest.fn(async (a: unknown, s: unknown, w: unknown) => ({ headVersion: 1, folder: (id: string) => (listFolder as unknown as (...x: unknown[]) => Promise<unknown>)(a, s, w, id) })),
   setupIdentity: jest.fn(async () => ({ session: { kek: new Uint8Array(32), identity: {} }, recoveryKey: new Uint8Array([0xab, 0xcd]) })),
   unlock: jest.fn(async () => ({ kek: new Uint8Array(32), identity: {} })),
@@ -95,9 +95,9 @@ describe("VaultEngine", () => {
     await e.unlock("p");
     await e.openWorkspace("ws-1", true);
     expect(await e.listFolder("root")).toEqual([
-      { id: "d1", name: "Sub", kind: "folder", size: null, timestamp: 4 },
-      { id: "f1", name: "A.jpg", kind: "file", size: 123, timestamp: 5 },
-      { id: "f2", name: "b.txt", kind: "file", size: 7, timestamp: 6 },
+      { id: "d1", name: "Sub", kind: "folder", size: null, timestamp: 4, folderId: "root" },
+      { id: "f1", name: "A.jpg", kind: "file", size: 123, timestamp: 5, folderId: "root" },
+      { id: "f2", name: "b.txt", kind: "file", size: 7, timestamp: 6, folderId: "root" },
     ]);
   });
 
@@ -262,9 +262,9 @@ describe("VaultEngine - Vault album (B3)", () => {
 
   it("listFolder hides the album system folder by id under root, and keeps a person's own .album folder", async () => {
     const e = await opened();
-    (client.listFolder as jest.Mock).mockResolvedValueOnce(sysRoot());
+    (client.listFolder as jest.Mock).mockResolvedValueOnce(sysRoot()).mockResolvedValueOnce(new Map());
     expect((await e.listFolder("root")).map((x) => x.id)).toEqual(["mine", "f1"]);
-    (client.listFolder as jest.Mock).mockResolvedValueOnce(sysRoot());
+    (client.listFolder as jest.Mock).mockResolvedValueOnce(new Map()).mockResolvedValueOnce(sysRoot());
     expect((await e.listFolder("")).map((x) => x.id)).toEqual(["mine", "f1"]);
     (client.listFolder as jest.Mock).mockResolvedValueOnce(new Map([
       ["album-sys-albums", { id: "album-sys-albums", name: "albums", kind: "folder", contentRef: "", meta: {}, writerId: "self", timestamp: 1 }],
@@ -357,5 +357,18 @@ describe("VaultEngine - Vault album (B3)", () => {
     e.lock();
     await expect(again.list("root")).rejects.toThrow();
     expect(client.uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("ops made for a Space go on working when that Space is opened again, and read what is there by then", async () => {
+    const e = await opened();
+    const ops = e.albumOps!("u1");
+    (client.openHeadSnapshot as jest.Mock).mockClear();
+    await ops.list("root");
+    await e.openWorkspace("ws-1", false);
+    expect(ops.canWrite()).toBe(true);
+    await expect(ops.list("root")).resolves.toHaveLength(3);
+    expect(client.openHeadSnapshot).toHaveBeenCalledTimes(2);
+    await ops.upload("album-sys-albums", "al_1.json", new Uint8Array([1]));
+    expect(client.uploadFile).toHaveBeenCalledTimes(1);
   });
 });

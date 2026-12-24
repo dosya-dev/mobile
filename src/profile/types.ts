@@ -70,6 +70,21 @@ export interface DeviceSession {
   created_at: number;
 }
 
+/** One row of GET /api/me/api-keys: what the password form looks at. */
+export interface ApiKeyUse {
+  /** Unix seconds, or null for a key that was never used. */
+  last_used_at: number | null;
+  /** Unix seconds, or null for a key that never expires. */
+  expires_at: number | null;
+}
+
+/** What else ended together with the old password. */
+export interface PasswordChange {
+  revokedApiKeys: number;
+  /** Null when the server ended all of them but did not count them all. */
+  disconnectedAiApps: number | null;
+}
+
 /** One row of GET /api/me/passkeys. */
 export interface Passkey {
   id: string;

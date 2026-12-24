@@ -3,8 +3,8 @@ import { intlTag } from "@/i18n/locales";
 import { formatDateWith } from "@/lib/format-locale";
 import { normalizeExt } from "@/files/format";
 import {
-  calendarWindow, dayKey, expandOccurrences, parseIcal,
-  type IcalCalendar, type IcalEvent, type IcalOccurrence, type IcalRule,
+  calendarWindow, dayKey, expandDates, PAGE_LIMITS, parseIcal,
+  type Expansion, type IcalCalendar, type IcalEvent, type IcalOccurrence, type IcalRule,
 } from "@/lib/ical.generated";
 
 /**
@@ -14,7 +14,7 @@ import {
  * ical.generated.ts), so a calendar reads the same here as on the web.
  */
 
-export type ParsedCalendar = { cal: IcalCalendar; occ: IcalOccurrence[] };
+export type ParsedCalendar = { cal: IcalCalendar } & Expansion;
 
 /**
  * Calendars up to this size are read on the calendar route. Google Takeout
@@ -38,19 +38,15 @@ export function isCalendarFile(mime: string, ext: string | null): boolean {
 }
 
 /**
- * Occurrences one calendar may expand into on the phone. Expansion runs on
- * the JS thread, and each occurrence costs a few microseconds to build and
- * sort; the shared default (250 000, sized for the web app's worker) would let
- * a small file of repeating events hold the thread for seconds.
+ * Parse and expand. Null when the text holds no events, so callers fall back
+ * to the text stage. This runs on the JS thread, so it keeps to the limits for
+ * reading in a page; the defaults are sized for the web app's worker.
  */
-export const MAX_CALENDAR_OCCURRENCES = 20_000;
-
-/** Parse and expand. Null when the text holds no events, so callers fall back to the text stage. */
 export function readCalendar(text: string, now = Date.now()): ParsedCalendar | null {
   try {
     const cal = parseIcal(text);
-    const occ = expandOccurrences(cal, { ...calendarWindow(cal, now), maxTotal: MAX_CALENDAR_OCCURRENCES });
-    return occ.length ? { cal, occ } : null;
+    const dates = expandDates(cal, { ...calendarWindow(cal, now), ...PAGE_LIMITS });
+    return dates.occ.length ? { cal, ...dates } : null;
   } catch {
     return null;
   }
@@ -81,8 +77,8 @@ export function firstOnOrAfter(occ: IcalOccurrence[], key: string): number {
 /** A calendar counts its events, not the occurrences a repeat expands into. */
 export const eventCount = (cal: IcalCalendar) => cal.events.filter((e) => !e.recurrenceId).length;
 
-/** A file with one event that does not repeat (an invite, a booking) shows as one card. */
-export const isSingleEvent = (cal: IcalCalendar) => cal.events.length === 1 && !cal.events[0].rule;
+/** A file with one event on one date (an invite, a booking) shows as one card. */
+export const isSingleEvent = (cal: IcalCalendar) => cal.events.length === 1 && !cal.events[0].rule && cal.events[0].rdates.length === 0;
 
 export const isCancelled = (ev: IcalEvent) => ev.status === "cancelled";
 

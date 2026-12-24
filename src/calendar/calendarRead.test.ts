@@ -1,7 +1,7 @@
 import { t } from "@/lib/i18n";
-import { parseIcal } from "@/lib/ical.generated";
+import { PAGE_LIMITS, parseIcal } from "@/lib/ical.generated";
 import { MAX_INLINE_TEXT_BYTES } from "@/viewer/useFilePreview";
-import { describeRule, ICS_INLINE_BYTES, isCalendarFile, MAX_CALENDAR_OCCURRENCES, readCalendar } from "./calendarRead";
+import { DAY_MS, describeRule, ICS_INLINE_BYTES, isCalendarFile, isSingleEvent, readCalendar } from "./calendarRead";
 
 const ics = (...lines: string[]) => ["BEGIN:VCALENDAR", ...lines, "END:VCALENDAR"].join("\r\n");
 
@@ -54,10 +54,54 @@ describe("readCalendar", () => {
     expect(timed(() => readCalendar(text, Date.UTC(2026, 0, 5)))).toBeLessThan(200);
   });
 
-  it("caps how many occurrences a calendar expands into on the phone", () => {
-    const events = Array.from({ length: 100 }, (_, i) => ["BEGIN:VEVENT", `UID:d${i}`, "SUMMARY:Daily", "DTSTART:20000101T090000Z", "RRULE:FREQ=DAILY", "END:VEVENT"]).flat();
-    const r = readCalendar(ics(...events), Date.UTC(2026, 0, 5));
-    expect(r!.occ.length).toBeLessThanOrEqual(MAX_CALENDAR_OCCURRENCES);
+  const event = (uid: string, start: string, ...more: string[]) => ["BEGIN:VEVENT", `UID:${uid}`, `SUMMARY:${uid}`, `DTSTART${start}`, ...more, "END:VEVENT"];
+  const d8 = (ms: number) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
+  const now = Date.UTC(2026, 11, 22, 9);
+
+  it("caps how many dates a calendar expands into on the phone, and says where the gaps begin", () => {
+    const daily = Array.from({ length: 100 }, (_, i) => event(`d${i}`, ":20000101T090000Z", "RRULE:FREQ=DAILY")).flat();
+    const r = readCalendar(ics(...daily), now)!;
+    expect(r.occ.length).toBe(PAGE_LIMITS.maxTotal);
+    // 500 dates each, from today outwards.
+    expect(new Date(r.cut!.from).toISOString().slice(0, 7)).toBe("2026-04");
+    expect(new Date(r.cut!.to).toISOString().slice(0, 7)).toBe("2027-08");
+  });
+
+  it("holds no more single events than that either, the nearest ones", () => {
+    const events = Array.from({ length: 60_000 }, (_, i) => event(`s${i}`, `;VALUE=DATE:${d8(Date.UTC(1900, 0, 1) + i * DAY_MS)}`).join("\r\n"));
+    const r = readCalendar(ics(events.join("\r\n")), now)!;
+    expect(r.occ.length).toBe(PAGE_LIMITS.maxSingle);
+    expect(r.occ.some((o) => o.start === Date.UTC(2026, 11, 22))).toBe(true);
+    expect(r.cut).not.toBeNull();
+  });
+
+  it("keeps the coming days and every single event when old repeats reach that cap", () => {
+    const daily = Array.from({ length: 6 }, (_, i) => event(`d${i}`, `:200001${10 + i}T080000Z`, "RRULE:FREQ=DAILY")).flat();
+    const r = readCalendar(ics(...daily, ...event("deadline", ":20270115T080000Z")), now)!;
+    const week = r.occ.filter((o) => o.start >= now && o.start < now + 7 * DAY_MS);
+    expect(week.map((o) => o.event.uid).sort().join()).toBe([0, 1, 2, 3, 4, 5].flatMap((i) => Array(7).fill(`d${i}`)).join());
+    expect(r.occ.filter((o) => o.event.uid === "deadline").length).toBe(1);
+    expect(r.occ.length).toBe(PAGE_LIMITS.maxTotal + 1);
+  });
+
+  it("reads a busy calendar of many years whole", () => {
+    const weekly = Array.from({ length: 60 }, (_, i) => event(`w${i}`, `:${d8(Date.UTC(2016, 0, 4) + (i % 7) * DAY_MS)}T080000Z`, "RRULE:FREQ=WEEKLY")).flat();
+    const single = Array.from({ length: 6_000 }, (_, i) => event(`s${i}`, `;VALUE=DATE:${d8(Date.UTC(2016, 0, 1) + (i % 4_000) * DAY_MS)}`)).flat();
+    const r = readCalendar(ics(...weekly, ...single), now)!;
+    expect(r.cut).toBeNull();
+    expect(r.occ.filter((o) => o.event.uid!.startsWith("s")).length).toBe(6_000);
+    const one = r.occ.filter((o) => o.event.uid === "w0");
+    expect(one[0].start).toBe(Date.UTC(2016, 0, 4, 8));
+    expect(one.length).toBe(Math.floor((one[one.length - 1].start - one[0].start) / (7 * DAY_MS)) + 1);
+    expect(one[one.length - 1].start).toBeGreaterThan(now + 350 * DAY_MS);
+  });
+
+  it("knows a file with one event, but not one whose event lists more dates", () => {
+    const one = readCalendar(ics(...event("a", ";VALUE=DATE:20270104")), now)!;
+    expect(isSingleEvent(one.cal)).toBe(true);
+    const more = readCalendar(ics(...event("a", ";VALUE=DATE:20270104", "RDATE;VALUE=DATE:20270118,20280201")), now)!;
+    expect(more.occ.map((o) => new Date(o.start).toISOString().slice(0, 10))).toEqual(["2027-01-04", "2027-01-18", "2028-02-01"]);
+    expect(isSingleEvent(more.cal)).toBe(false);
   });
 
   it("still expands an ordinary repeating event fully", () => {

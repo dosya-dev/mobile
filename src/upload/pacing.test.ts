@@ -31,7 +31,7 @@ jest.mock("expo-network", () => ({
   }),
 }));
 
-import { usePacing, getConcurrencyCap, getBackupConcurrencyCap, getBackupHold, backupCoolingDown, setPolicyOverride, beginManualRunOverride, endManualRunSequence, maybeWithdrawPolicyOverride, resetManualRunOverride, isCoolingDown, startPacingMonitor, __resetPacingMonitor, BASE_CONCURRENCY } from "./pacing";
+import { usePacing, getConcurrencyCap, getBackupConcurrencyCap, getBackupHold, getPartsInFlight, backupCoolingDown, setPolicyOverride, beginManualRunOverride, endManualRunSequence, maybeWithdrawPolicyOverride, resetManualRunOverride, isCoolingDown, startPacingMonitor, __resetPacingMonitor, BASE_CONCURRENCY } from "./pacing";
 import { useBackupSettings, DEFAULT_BACKUP_SETTINGS } from "@/backup/settings";
 import { useUploadStore } from "./store";
 import { usePlayerStore } from "@/player/playerStore";
@@ -102,6 +102,22 @@ describe("getConcurrencyCap", () => {
     expect(isCoolingDown()).toBe(true);
     usePacing.setState({ thermal: "critical", charging: false });
     expect(getConcurrencyCap()).toBe(0);
+  });
+});
+
+describe("getPartsInFlight", () => {
+  it("is two for a large file, and one while uploads are slowed down or paused", () => {
+    expect([getPartsInFlight(false), getPartsInFlight(true)]).toEqual([2, 2]);
+    usePacing.setState({ thermal: "fair", charging: false });
+    expect([getPartsInFlight(false), getPartsInFlight(true)]).toEqual([1, 1]);
+    usePacing.setState({ thermal: "serious", charging: true });
+    expect([getPartsInFlight(false), getPartsInFlight(true)]).toEqual([1, 1]);
+  });
+
+  it("is one for a backup that waits for Wi-Fi, and two for the user's own file", () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, wifiOnly: true } });
+    usePacing.setState({ onWifi: false });
+    expect([getPartsInFlight(false), getPartsInFlight(true)]).toEqual([2, 1]);
   });
 });
 

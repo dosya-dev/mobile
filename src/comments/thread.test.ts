@@ -86,23 +86,21 @@ describe("canEdit", () => {
 });
 
 describe("canDelete", () => {
-  it("allows the author whatever their role", () => {
-    expect(canDelete(c({ user_id: "u1" }), "u1", "member")).toBe(true);
+  it.each(["role_owner", "role_admin", "role_member", "role_viewer", "role_c4f1", null])("allows the author, whose role is %s", (roleId) => {
+    expect(canDelete(c({ user_id: "u1" }), "u1", roleId)).toBe(true);
   });
 
-  it("allows an owner or admin on someone else's comment", () => {
-    expect(canDelete(c({ user_id: "u2" }), "u1", "owner")).toBe(true);
-    expect(canDelete(c({ user_id: "u2" }), "u1", "admin")).toBe(true);
+  it.each(["role_owner", "role_admin"])("allows the built-in %s on someone else's comment", (roleId) => {
+    expect(canDelete(c({ user_id: "u2" }), "u1", roleId)).toBe(true);
   });
 
-  it("refuses a member on someone else's comment", () => {
-    expect(canDelete(c({ user_id: "u2" }), "u1", "member")).toBe(false);
+  it.each(["role_member", "role_viewer", "role_c4f1", "", null])("refuses %s on someone else's comment", (roleId) => {
+    expect(canDelete(c({ user_id: "u2" }), "u1", roleId)).toBe(false);
   });
 
-  it("matches a role name regardless of case", () => {
-    // /api/me/permissions returns role_name from the roles table; the API's own
-    // check is lowercase. Do not let capitalisation decide who can moderate.
-    expect(canDelete(c({ user_id: "u2" }), "u1", "Owner")).toBe(true);
+  it.each(["owner", "admin", "Owner", "Admin"])("gives nothing for a role that is only called %s", (name) => {
+    // A workspace can name a role of its own whatever it likes; the API goes by the built-in role's id.
+    expect(canDelete(c({ user_id: "u2" }), "u1", name)).toBe(false);
   });
 });
 

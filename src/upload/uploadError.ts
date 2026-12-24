@@ -23,7 +23,9 @@ export function itemErrorText(item: Pick<UploadItem, "error" | "errorMessage">, 
  * The message is shown to the person, so it is worded in the language chosen at
  * the time. The controller decides whether to retry from `status`, never from
  * the wording: a translated message must not stop a 5xx from being retried.
- * `status` is null when the message is the server's own text (shown as sent).
+ * `status` is null when the message is the server's own text (shown as sent),
+ * which the controller reads by its words. The one-request way hands over the
+ * status of a 5xx with the server's text too: it is retried whatever it says.
  */
 export class UploadHttpError extends Error {
   readonly status: number | null;
@@ -31,5 +33,22 @@ export class UploadHttpError extends Error {
     super(message);
     this.name = "UploadHttpError";
     this.status = status;
+  }
+}
+
+/**
+ * An upload that ended without any answer from the server.
+ *
+ * `local` when the phone could not read the file, so nothing went out. If not,
+ * the connection broke and nobody knows whether the file arrived. The controller
+ * retries that whatever the message says: the system's own words differ from
+ * phone to phone, and ours are translated.
+ */
+export class NoAnswerError extends Error {
+  readonly local: boolean;
+  constructor(message: string, local: boolean) {
+    super(message);
+    this.name = "NoAnswerError";
+    this.local = local;
   }
 }

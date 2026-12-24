@@ -29,6 +29,7 @@ export default function FileShareScreen() {
         target={{
           kind: "file",
           id: id ?? "",
+          workspaceId: file.data?.workspace_id,
           name: file.data?.name ?? t("common.label.thisFile"),
           sizeBytes: file.data?.size_bytes ?? null,
           extension: file.data?.extension ?? null,

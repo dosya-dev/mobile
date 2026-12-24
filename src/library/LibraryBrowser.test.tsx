@@ -148,7 +148,7 @@ describe("LibraryBrowser", () => {
     mockQuery();
     render(<LibraryBrowser workspaceId="ws_1" kind="photos" layout="grid" />);
     fireEvent.press(screen.getByTestId("photo-c"));
-    expect(mockSetViewerList).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "a" }), expect.objectContaining({ id: "d" })]), "Photos");
+    expect(mockSetViewerList).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "a" }), expect.objectContaining({ id: "d" })]), "Photos", "archive", undefined);
     expect(mockRouter.push).toHaveBeenCalled();
   });
 
@@ -241,7 +241,7 @@ describe("LibraryBrowser videos", () => {
     mockQuery({ data: { pages: [VIDEO_PAGE], pageParams: [null] }, hasNextPage: false });
     render(<LibraryBrowser workspaceId="ws_1" kind="videos" layout="grid" />);
     fireEvent.press(screen.getByTestId("video-v1"));
-    expect(mockSetViewerList).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "v1" })]), "Videos");
+    expect(mockSetViewerList).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "v1" })]), "Videos", "archive", undefined);
   });
 
   it("renders the videos empty state", () => {
@@ -271,11 +271,11 @@ describe("LibraryBrowser media (photos and videos mixed)", () => {
     mockQuery({ data: { pages: [MIXED], pageParams: [null] }, hasNextPage: false });
     const { unmount } = render(<LibraryBrowser workspaceId="ws_1" kind="media" layout="grid" viewerTitle="Archive" viewerArchiveMode="unarchive" />);
     fireEvent.press(screen.getByTestId("photo-p1"));
-    expect(mockSetViewerList).toHaveBeenLastCalledWith(expect.any(Array), "Archive", "unarchive");
+    expect(mockSetViewerList).toHaveBeenLastCalledWith(expect.any(Array), "Archive", "unarchive", undefined);
     unmount();
     render(<LibraryBrowser workspaceId="ws_1" kind="media" layout="grid" viewerTitle="Photos" />);
     fireEvent.press(screen.getByTestId("photo-p1"));
-    expect(mockSetViewerList).toHaveBeenLastCalledWith(expect.any(Array), "Photos");
+    expect(mockSetViewerList).toHaveBeenLastCalledWith(expect.any(Array), "Photos", "archive", undefined);
   });
 });
 

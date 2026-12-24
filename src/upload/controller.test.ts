@@ -1,6 +1,9 @@
 import { useUploadStore } from "./store";
-import { startUploads, retryItem, __setUploadRetryDelay, capBackoffMs } from "./controller";
+import { startUploads, retryItem, classifyUploadError, __setUploadRetryDelay, capBackoffMs } from "./controller";
+import { ApiError } from "@/api/errors";
+import { NoAnswerError, UploadHttpError } from "./uploadError";
 import type { UploadItem } from "./types";
+import type { UploadKey } from "./uploadKey";
 
 // Named with a `mock` prefix: babel-plugin-jest-hoist only allows a
 // jest.mock() factory to reference out-of-scope variables that are either
@@ -162,6 +165,172 @@ describe("controller", () => {
     const remaining = useUploadStore.getState().items;
     expect(remaining.map((i) => i.id).sort()).toEqual(["a", "c"]);
     expect(remaining.every((i) => i.status === "done")).toBe(true);
+  });
+});
+
+/** Wait for what the queue does in its own time, which can take a while on a busy machine. */
+const until = async (done: () => boolean) => {
+  for (const end = Date.now() + 4000; !done() && Date.now() < end;) await new Promise((r) => setTimeout(r, 2));
+};
+const statusOf = (id: string) => useUploadStore.getState().items.find((i) => i.id === id)?.status;
+
+describe("the progress of an upload that sends its bytes again", () => {
+  // It does so after a renewed sign-in, and when it changes from one request to
+  // init and a PUT: all within one try.
+  it("does not go back on the row", async () => {
+    mockUploadOne.mockImplementation(async (_i, _w, onP) => {
+      for (const p of [0.3, 0.8, 0.1, 0.5, 0.9, 1]) onP(p);
+      return { fileId: "file_p", sizeBytes: null };
+    });
+    useUploadStore.getState().enqueue([mk("a")]);
+    const seen: number[] = [];
+    const stop = useUploadStore.subscribe((s) => { if (s.items[0].progress !== seen[seen.length - 1]) seen.push(s.items[0].progress); });
+    startUploads();
+    await until(() => statusOf("a") === "done");
+    stop();
+    expect(seen).toEqual([0, 0.3, 0.8, 0.9, 1]);
+  });
+});
+
+describe("the key of a small file", () => {
+  const SLOTS_FULL = "You have 5 uploads in progress. Wait for them to finish before starting more.";
+  beforeEach(() => __setUploadRetryDelay(1));
+  afterEach(() => __setUploadRetryDelay(5000));
+
+  it("goes out again with every retry of a lost answer, and with a tap on Retry", async () => {
+    const seen: UploadKey[] = [];
+    mockUploadOne.mockImplementation(async (item: UploadItem, _w, _p, opts) => {
+      seen.push(item.uploadKey!);
+      opts.onKey({ key: item.uploadKey!.key, sentFor: "these bytes" });
+      throw new NoAnswerError("Ağ isteği başarısız oldu", false);
+    });
+    useUploadStore.getState().enqueue([mk("a")]);
+    startUploads();
+    await until(() => statusOf("a") === "error");
+    expect(seen).toHaveLength(4);
+    retryItem("a");
+    await until(() => statusOf("a") === "error");
+
+    expect(seen).toHaveLength(8);
+    expect(new Set(seen.map((k) => k.key)).size).toBe(1);
+    // What it was sent for is on the row from the first try on.
+    expect(seen.map((k) => k.sentFor)).toEqual([undefined, ...Array(7).fill("these bytes")]);
+  });
+
+  it("is the new one after a refusal", async () => {
+    mockUploadOne.mockImplementationOnce(async (_i, _w, _p, opts) => {
+      opts.onKey({ key: "the next one" });
+      throw new ApiError("Destination folder not found", 404);
+    }).mockResolvedValue({ fileId: "file_k", sizeBytes: null });
+    useUploadStore.getState().enqueue([mk("a")]);
+    startUploads();
+    await until(() => statusOf("a") === "error");
+    expect(useUploadStore.getState().items[0].error).toBe("Destination folder not found");
+    retryItem("a");
+    await until(() => statusOf("a") === "done");
+    expect(mockUploadOne.mock.calls[1][0].uploadKey).toEqual({ key: "the next one" });
+  });
+
+  // The backup turns a finished upload into a failed one when the server has
+  // stored fewer bytes than the file has. Under the old key a retry would only
+  // be told about that same file again.
+  it("is used up once the file is stored", async () => {
+    mockUploadOne.mockResolvedValue({ fileId: "file_short", sizeBytes: 7 });
+    useUploadStore.getState().enqueue([mk("a")]);
+    startUploads();
+    await until(() => statusOf("a") === "done");
+    useUploadStore.getState().patch("a", { status: "error", error: "size mismatch", fileId: undefined });
+    retryItem("a");
+    await until(() => statusOf("a") === "done");
+    expect(mockUploadOne.mock.calls[0][0].uploadKey).toBeDefined();
+    expect(mockUploadOne.mock.calls[1][0].uploadKey).toBeUndefined();
+  });
+
+  // The one-request way says no only after the whole file was sent, and an item
+  // that waits for a slot is told no again and again.
+  it("is not used while the item waits for a slot: it asks init first, until somebody taps Retry", async () => {
+    const asked: boolean[] = [];
+    mockUploadOne.mockImplementation(async (_i, _w, _p, opts) => {
+      asked.push(opts.askFirst);
+      if (asked.length <= 3) throw new Error(SLOTS_FULL);
+      if (asked.length === 4) throw new Error("nope");
+      return { fileId: "file_s", sizeBytes: null };
+    });
+    useUploadStore.getState().enqueue([mk("a")]);
+    startUploads();
+    await until(() => statusOf("a") === "error");
+    retryItem("a");
+    await until(() => statusOf("a") === "done");
+    expect(asked).toEqual([false, true, true, true, false]);
+  });
+});
+
+describe("an item taken off the queue while it is on its way", () => {
+  it("ends its upload, and the others do not wait for it", async () => {
+    usePacing.setState({ thermal: "fair", charging: false }); // one at a time
+    mockUploadOne.mockImplementationOnce((_i, _w, _p, opts) => new Promise((_resolve, reject) => {
+      // What a cut-off transfer says is not to be read as a failed connection.
+      opts.signal.addEventListener("abort", () => reject(new NoAnswerError("The network connection was lost.", false)));
+    })).mockResolvedValue({ fileId: "file_b", sizeBytes: null });
+    useUploadStore.getState().enqueue([mk("a"), mk("b")]);
+    startUploads();
+    expect(mockUploadOne).toHaveBeenCalledTimes(1);
+
+    useUploadStore.getState().remove("a");
+    await until(() => statusOf("b") === "done");
+
+    expect(useUploadStore.getState().items.map((i) => [i.id, i.status])).toEqual([["b", "done"]]);
+    expect(useUploadBlock.getState().reason).toBeNull();
+  });
+
+  it("leaves the others on their way alone", async () => {
+    const signals: Record<string, AbortSignal> = {};
+    mockUploadOne.mockImplementation((item: UploadItem, _w, _p, opts) => new Promise((_resolve, reject) => {
+      signals[item.id] = opts.signal;
+      opts.signal.addEventListener("abort", () => reject(new Error("cut off")));
+    }));
+    useUploadStore.getState().enqueue([mk("a"), mk("b")]);
+    startUploads();
+    useUploadStore.getState().patch("b", { progress: 0.5 });
+    useUploadStore.getState().remove("a");
+    expect([signals.a.aborted, signals.b.aborted]).toEqual([true, false]);
+    useUploadStore.getState().remove("b"); // ends the test's own upload
+    await new Promise((r) => setTimeout(r, 10));
+  });
+
+  // Rows stay on the screen when they are done, and each one still watched for
+  // would look through the whole queue at every step of the others.
+  it("is not watched for any longer once it has ended, whichever way", async () => {
+    const watching = new Set<() => void>();
+    const { subscribe } = useUploadStore;
+    const spy = jest.spyOn(useUploadStore, "subscribe").mockImplementation((listener) => {
+      const stop = subscribe(listener);
+      watching.add(stop);
+      return () => { watching.delete(stop); stop(); };
+    });
+    mockUploadOne.mockResolvedValueOnce({ fileId: "file_a", sizeBytes: null }).mockRejectedValueOnce(new Error("nope"));
+    useUploadStore.getState().enqueue([mk("a"), mk("b")]);
+    startUploads();
+    expect(watching.size).toBe(2);
+    await until(() => statusOf("a") === "done" && statusOf("b") === "error");
+    expect(watching.size).toBe(0);
+    spy.mockRestore();
+  });
+});
+
+describe("classifyUploadError", () => {
+  // The words are in the phone's language, so the kind of error has to decide.
+  it.each<[string, Error, string]>([
+    ["a lost connection of the upload task", new NoAnswerError("Ağ isteği başarısız oldu", false), "transient"],
+    ["a lost connection of the API client", new ApiError("Ağ isteği başarısız oldu", 0), "transient"],
+    ["a file the phone can not read", new NoAnswerError("open failed: EACCES", true), "hard"],
+    ["a server that failed, whatever it says", new UploadHttpError("Could not start the upload", 500), "transient"],
+    ["the server's own words without a status", new UploadHttpError("Too large", null), "hard"],
+    ["a server that is busy, asked through the API client", new ApiError("Workspace is being moved, retry shortly", 503), "transient"],
+    ["uploads that are switched off", new ApiError("Back soon", 503, "surface_disabled"), "hard"],
+    ["a refusal", new ApiError("version_conflict", 409), "hard"],
+  ])("reads %s as it is meant", (_what, err, kind) => {
+    expect(classifyUploadError(err.message, err)).toBe(kind);
   });
 });
 

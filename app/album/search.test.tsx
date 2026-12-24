@@ -165,6 +165,20 @@ describe("Album search screen", () => {
     expect(mockSetViewerList).toHaveBeenCalledWith([expect.not.objectContaining({ archived: expect.anything() }), expect.anything()], "Anna", "byItem");
   });
 
+  it("a person's Live Photo opens in the viewer with its video", async () => {
+    mockPhotoRows.mockResolvedValue(new Map([
+      ["f1", { id: "f1", name: "f1.heic", mime_type: "image/heic", extension: "heic", folder_id: "d1", taken_at: 100, live_video_id: "v1" }],
+      ["f3", { id: "f3", name: "f3.jpg", mime_type: "image/jpeg", extension: "jpg", folder_id: "d1", taken_at: 200, live_video_id: null }],
+    ]));
+    render(<AlbumSearchScreen />);
+    await act(async () => {});
+    await type("Anna");
+    await settle();
+    fireEvent.press(await screen.findByTestId("photo-f1"));
+    expect(mockSetViewerList).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: "f3", live_video_id: null }), expect.objectContaining({ id: "f1", live_video_id: "v1" })], "Anna", "byItem");
+  });
+
   it("suggests people named on this phone as the person types", async () => {
     render(<AlbumSearchScreen />);
     await act(async () => {});

@@ -43,7 +43,7 @@ export async function createRequest(input: {
   maxFileSizeMb?: number | null;
   allowedExtensions?: string;
   emails?: string[];
-}): Promise<{ url: string }> {
+}): Promise<{ url: string; notMailed: string[] }> {
   const body: Record<string, unknown> = { workspace_id: input.workspaceId };
   if (input.title) body.title = input.title;
   if (input.message) body.message = input.message;
@@ -54,12 +54,12 @@ export async function createRequest(input: {
   if (input.allowedExtensions) body.allowed_extensions = input.allowedExtensions;
   if (input.emails?.length) body.emails = input.emails;
 
-  const res = await apiRequest<{ ok: true; url?: string; request?: { url?: string } }>(
+  const res = await apiRequest<{ ok: true; url?: string; request?: { url?: string }; not_mailed?: string[] }>(
     "/api/file-requests/create",
     { method: "POST", body },
   );
   // The endpoint has been seen answering with both shapes.
-  return { url: res.url ?? res.request?.url ?? "" };
+  return { url: res.url ?? res.request?.url ?? "", notMailed: res.not_mailed ?? [] };
 }
 
 /** Only the keys given are written. `password: ""` removes it; `expires_in_days: 0` clears the expiry. */
@@ -83,12 +83,17 @@ export async function listRecipients(id: string): Promise<RecipientRow[]> {
   return res.recipients ?? [];
 }
 
-/** 409 when the address is already a recipient, 410 when the request is closed. */
-export async function addRecipient(id: string, email: string): Promise<void> {
-  await apiRequest(`/api/file-requests/${id}/recipients`, {
+/**
+ * 409 when the address is already a recipient, 410 when the request is closed.
+ * Answers whether the invitation went out; without it the person is on the
+ * request and has not heard of it.
+ */
+export async function addRecipient(id: string, email: string): Promise<boolean> {
+  const res = await apiRequest<{ email_sent?: boolean }>(`/api/file-requests/${id}/recipients`, {
     method: "POST",
     body: { email: email.trim().toLowerCase() },
   });
+  return res.email_sent !== false;
 }
 
 export async function removeRecipient(id: string, recipientId: string): Promise<void> {

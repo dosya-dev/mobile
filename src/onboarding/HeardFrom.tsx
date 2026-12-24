@@ -161,7 +161,7 @@ export function HeardFrom() {
             value={detail}
             maxLength={DETAIL_MAX}
             onChangeText={(v) => { setDetail(v); setSaved(false); }}
-            onSubmitEditing={() => { if (detail.trim()) void save("other", detail.trim()); }}
+            onSubmitEditing={() => { void save("other", detail.trim()); }}
             returnKeyType="done"
             placeholder={t("onboarding.placeholder.heardFromWhere")}
             placeholderTextColor={tokens.mutedForeground}
@@ -172,10 +172,8 @@ export function HeardFrom() {
           <Pressable
             testID="heard-from-save"
             accessibilityRole="button"
-            accessibilityState={{ disabled: !detail.trim() }}
-            disabled={!detail.trim()}
             onPress={() => { void save("other", detail.trim()); }}
-            className={"min-h-10 justify-center rounded-lg border border-border px-3 " + (detail.trim() ? "" : "opacity-50")}
+            className="min-h-10 justify-center rounded-lg border border-border px-3"
           >
             <Text className="text-sm text-foreground" style={{ fontFamily: fonts.medium }}>{t("common.save")}</Text>
           </Pressable>

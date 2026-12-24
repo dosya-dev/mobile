@@ -2,7 +2,7 @@ import { Pressable } from "react-native";
 import { Icon } from "@/ui/Icon";
 import { useColorTheme } from "@/theme/useColorTheme";
 
-export function Checkbox(props: { checked: boolean; onChange: (v: boolean) => void; testID?: string; accessibilityLabel?: string }) {
+export function Checkbox(props: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; testID?: string; accessibilityLabel?: string }) {
   const { tokens } = useColorTheme();
   return (
     <Pressable
@@ -10,6 +10,7 @@ export function Checkbox(props: { checked: boolean; onChange: (v: boolean) => vo
       accessibilityRole="checkbox"
       accessibilityState={{ checked: props.checked }}
       accessibilityLabel={props.accessibilityLabel}
+      disabled={props.disabled}
       onPress={() => props.onChange(!props.checked)}
       // 22pt box + 11 on each side: the 44pt target.
       hitSlop={11}

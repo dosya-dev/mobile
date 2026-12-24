@@ -127,6 +127,8 @@ const mockPatch = jest.fn();
 // Mutable, module-scoped so Fix 2's start-of-run filter (useUploadStore.setState)
 // has real store state to operate on; reset before every test for isolation.
 let mockItems: unknown[] = [];
+type MockListener = (s: { items: unknown[] }, prev: { items: unknown[] }) => void;
+const mockStoreListeners = new Set<MockListener>();
 let mockBatchStartedAt: number | null = null;
 beforeEach(() => {
   mockItems = [];
@@ -148,7 +150,13 @@ jest.mock("@/upload/store", () => ({
       items: mockItems,
     }),
     setState: (updater: (s: { items: unknown[] }) => { items: unknown[] }) => {
-      mockItems = updater({ items: mockItems }).items;
+      const prev = { items: mockItems };
+      mockItems = updater(prev).items;
+      for (const fn of [...mockStoreListeners]) fn({ items: mockItems }, prev);
+    },
+    subscribe: (fn: MockListener) => {
+      mockStoreListeners.add(fn);
+      return () => mockStoreListeners.delete(fn);
     },
   },
 }));
@@ -179,7 +187,9 @@ import { useWorkspaceStore } from "@/files/workspaceStore";
 import { scanAssets } from "./scanner";
 import { checkFingerprints, recordFingerprint } from "./api";
 import { computeFingerprint } from "./fingerprint";
+import { resolveBackupFolder } from "./folders";
 import { uploadResumable } from "@/upload/resumable";
+import { UploadCancelledError } from "@/upload/cancel";
 import { backupLocalIdsInStore } from "./completion";
 import { getWatermark, advanceWatermark } from "./watermark";
 import { ApiError } from "@/api";
@@ -1136,6 +1146,69 @@ describe("runBackup - a 0-byte asset is recorded, not re-stat'd every run", () =
     const res = await runBackup("w1");
     expect(res.unreadable).toBe(1);
     expect((setStatus as jest.Mock).mock.calls.find((c) => c[1] === "icloudy")).toBeUndefined();
+  });
+});
+
+describe("a large file and Stop", () => {
+  const SIZE = 60 * 1024 * 1024;
+  const video = (id: string) => ({ id, filename: `${id}.mp4`, uri: `file://${id}`, size: SIZE, createdAt: 1710000000, mediaType: "video" });
+  const run = (...ids: string[]) => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch(ids.map(video)); return true; });
+    return runBackup("w1");
+  };
+  const upload = uploadResumable as jest.Mock;
+  beforeEach(() => { upload.mockClear(); (setStatus as jest.Mock).mockClear(); mockEnqueue.mockClear(); });
+
+  it("ends the one on its way, which costs no attempt, and goes on from its parts next time", async () => {
+    let atStop: boolean[] = [];
+    let listening = 0;
+    upload.mockImplementationOnce(async (_i, _w, _p, opts) => {
+      listening = mockStoreListeners.size;
+      await opts.onSession({ sessionId: "upl_stop", fileSize: SIZE });
+      atStop = [opts.signal.aborted];
+      stopBackup();
+      atStop.push(opts.signal.aborted);
+      throw new UploadCancelledError();
+    });
+    const res = await run("stop_1", "stop_2");
+
+    expect(atStop).toEqual([false, true]);
+    expect(res).toMatchObject({ largeUploaded: 0, largeFailed: 0 });
+    expect(upload).toHaveBeenCalledTimes(1); // the second one is not started
+    expect((setStatus as jest.Mock).mock.calls.filter((c) => c[2] === "error")).toEqual([]);
+    expect(mockStoreListeners.size).toBe(listening - 1); // nobody watches for its row any more
+
+    await run("stop_1");
+    expect(upload.mock.calls[1][3].savedSession).toEqual({ sessionId: "upl_stop", fileSize: SIZE });
+    expect((await getAsset("w1", "stop_1"))?.status).toBe("uploaded");
+    expect(mockStoreListeners.size).toBe(listening - 1); // the same after one that went well
+  });
+
+  it("does not start one when Stop comes while its folder is looked up", async () => {
+    (resolveBackupFolder as jest.Mock).mockImplementationOnce(async () => { stopBackup(); return "backup_folder_1"; });
+    await run("stop_3");
+    expect(upload).not.toHaveBeenCalled();
+    expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+
+  it("does not mix the parts of two versions of a video that was edited in between", async () => {
+    upload.mockImplementationOnce(async (_i, _w, _p, opts) => {
+      await opts.onSession({ sessionId: "upl_before", fileSize: SIZE - 1 });
+      throw new Error("network dropped");
+    });
+    await run("edited");
+    await run("edited");
+    expect(upload.mock.calls[1][3].savedSession).toBeNull();
+  });
+
+  it("still goes on with a session from before the size was stored in it", async () => {
+    upload.mockImplementationOnce(async (_i, _w, _p, opts) => {
+      await opts.onSession({ sessionId: "upl_older" });
+      throw new Error("network dropped");
+    });
+    await run("older");
+    await run("older");
+    expect(upload.mock.calls[1][3].savedSession).toEqual({ sessionId: "upl_older" });
   });
 });
 

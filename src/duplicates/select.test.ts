@@ -1,5 +1,5 @@
 import {
-  allButNewest, chunk, fullySelectedGroups, selectedBytes, selectedCount,
+  allButNewest, chunk, deletionPlan, fullySelectedGroups, selectedBytes, selectedIds,
   toggle, DELETE_CHUNK, type DuplicateGroup,
 } from "./select";
 
@@ -71,11 +71,28 @@ describe("selectedBytes", () => {
   });
 });
 
-describe("selectedCount", () => {
-  it("counts only ids that are still in the groups", () => {
+describe("selectedIds", () => {
+  it("keeps only ids that are still in the groups", () => {
     // A refetch can drop a file that was selected before it was deleted
-    // elsewhere; a stale id must not inflate the count the confirm dialog shows.
-    expect(selectedCount(GROUPS, new Set(["a2", "gone"]))).toBe(1);
+    // elsewhere; a stale id must not be counted in the confirm dialog, or sent.
+    expect(selectedIds(GROUPS, new Set(["b2", "gone", "a2"]))).toEqual(["a2", "b2"]);
+    expect(selectedIds([], new Set(["a2"]))).toEqual([]);
+  });
+});
+
+describe("deletionPlan", () => {
+  const selected = new Set(["a2", "a3", "gone"]);
+  const before = deletionPlan(GROUPS, selected);
+
+  it("stays the same while the same copies go and one of them stays", () => {
+    expect(deletionPlan([g("c", 1, ["c1", "c2"]), g("a", 100, ["new", "a3", "a2"])], selected)).toBe(before);
+  });
+
+  it("changes when a copy has gone, has other content, or would be the last one", () => {
+    expect(deletionPlan([g("a", 100, ["a1", "a2"])], selected)).not.toBe(before);
+    expect(deletionPlan([g("z", 100, ["a1", "a2", "a3"])], selected)).not.toBe(before);
+    expect(deletionPlan([g("a", 100, ["a2", "a3"])], selected)).not.toBe(before);
+    expect(deletionPlan([], selected)).not.toBe(before);
   });
 });
 

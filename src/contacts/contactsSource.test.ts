@@ -2,12 +2,13 @@ jest.mock("expo-contacts", () => ({
   requestPermissionsAsync: jest.fn(async () => ({ granted: true, status: "granted" })),
   getContactsAsync: jest.fn(),
   addContactAsync: jest.fn(async () => "new-id"),
-  Fields: { Name: "name", FirstName: "firstName", LastName: "lastName", PhoneNumbers: "phoneNumbers", Emails: "emails" },
+  Fields: { Name: "name", FirstName: "firstName", MiddleName: "middleName", LastName: "lastName", PhoneNumbers: "phoneNumbers", Emails: "emails" },
   ContactTypes: { Person: "person", Company: "company" },
 }));
 
 import * as Contacts from "expo-contacts";
 import { readAllContacts, addContact, requestContactsPermission } from "./contactsSource";
+import { parseVCards, serializeVCards } from "./vcard";
 
 const getContactsAsync = Contacts.getContactsAsync as jest.Mock;
 const requestPermissionsAsync = Contacts.requestPermissionsAsync as jest.Mock;
@@ -77,6 +78,23 @@ describe("addContact", () => {
       phoneNumbers: [{ label: "mobile", number: "+1 555 0100" }],
       emails: [{ label: "home", email: "ada@example.com" }],
     });
+  });
+});
+
+describe("a name in parts", () => {
+  it("gives a contact without parts, such as a company, its name", async () => {
+    await addContact({ name: "Harbour Taxi", phones: [{ label: "work", number: "1" }], emails: [] });
+    expect(addContactAsync.mock.calls[0][0]).toMatchObject({ firstName: "Harbour Taxi" });
+  });
+
+  it("keeps a middle name on the way out and on the way back", async () => {
+    getContactsAsync.mockResolvedValueOnce({
+      data: [{ id: "4", contactType: "person", name: "Ada King Lovelace", firstName: "Ada", middleName: "King", lastName: "Lovelace" }],
+      hasNextPage: false, hasPreviousPage: false,
+    });
+    const [c] = parseVCards(serializeVCards(await readAllContacts()));
+    await addContact(c);
+    expect(addContactAsync.mock.calls[0][0]).toMatchObject({ firstName: "Ada", middleName: "King", lastName: "Lovelace" });
   });
 });
 

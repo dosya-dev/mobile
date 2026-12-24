@@ -1,5 +1,5 @@
 import {
-  requestStatus, statusLabel, describeLimits, validatePassword, parseEmails,
+  requestStatus, statusLabel, describeLimits, validatePassword, splitEmails, parseEmails,
   recipientState, destinationLabel, MIN_REQUEST_PASSWORD,
   type RequestRow, type RecipientRow,
 } from "./status";
@@ -104,18 +104,79 @@ describe("validatePassword", () => {
     expect(validatePassword("x".repeat(MIN_REQUEST_PASSWORD - 1))).toContain("8");
   });
 
+  it.each([[" "], [" ".repeat(8)], ["\u00a0".repeat(9)], ["\u200b".repeat(8)], ["   abc   "]])("refuses %j, which the server finds too short", (typed) => {
+    expect(validatePassword(typed)).toContain("8");
+  });
+
   it("accepts the floor itself", () => {
     expect(validatePassword("x".repeat(MIN_REQUEST_PASSWORD))).toBeNull();
   });
 });
 
+describe("splitEmails", () => {
+  it.each<[string, string[], string]>([
+    ['Ada Lovelace <ada@example.com>, Bob Ray <bob@example.com>', ['ada@example.com', 'bob@example.com'], ''],
+    ['Ada Lovelace <Ada@Example.com> Bob Ray <bob@example.com>', ['ada@example.com', 'bob@example.com'], ''],
+    ['"Lovelace, Ada" <ada@example.com>; "Ray, Bob" <bob@example.com>', ['ada@example.com', 'bob@example.com'], ''],
+    ['bob@example.com Ada Lovelace <ada@example.com>', ['bob@example.com', 'ada@example.com'], ''],
+    ['"Ada Lovelace <ada@example.com>"', ['ada@example.com'], ''],
+    ["Conan O'Brien <o'brien@example.com>", ["o'brien@example.com"], ''],
+    ['李雷 <li@example.com>', ['li@example.com'], ''],
+    ['<ada@example.com>', ['ada@example.com'], ''],
+    ['<ada@example.com, bob@example.com>', ['ada@example.com', 'bob@example.com'], ''],
+    ['"ada@example.com" <ada@example.com>', ['ada@example.com'], ''],
+    ['ada@example.com <mailto:ada@example.com>', ['ada@example.com'], ''],
+    ['"ada@example.com", \'bob@example.com\'; \u201ccy@example.com\u201d', ['ada@example.com', 'bob@example.com', 'cy@example.com'], ''],
+    ['mailto:ada@example.com MAILTO:bob@example.com', ['ada@example.com', 'bob@example.com'], ''],
+    ["o'brien@example.com", ["o'brien@example.com"], ''],
+    ['', [], ''],
+    [' , ; ', [], ''],
+  ])('takes every address of %s', (text, found, rest) => {
+    expect(splitEmails(text)).toEqual({ found, rest });
+  });
+
+  it.each<[string, string[], string]>([
+    // The name goes only with an address that was taken.
+    ['Ada <ada@example>', [], 'Ada <ada@example>'],
+    ['Ada <ada@example>, Bob <bob@example.com>', ['bob@example.com'], 'Ada <ada@example>'],
+    ['joan@example Ada <ada@example.com>', ['ada@example.com'], 'joan@example'],
+    ['joan@example, Ada <ada@example.com>', ['ada@example.com'], 'joan@example'],
+    ['"joan@example" <ada@example.com>', ['ada@example.com'], '"joan@example"'],
+    ['ada@example.com, joan', ['ada@example.com'], 'joan'],
+    ['joan, Ada <ada@example.com>', ['ada@example.com'], 'joan'],
+    ['Ada <ada@example.com', ['ada@example.com'], 'Ada'],
+    ['mailto:ada@example', [], 'mailto:ada@example'],
+    ['Ada', [], 'Ada'],
+    ['Ada <>', [], 'Ada'],
+  ])('leaves what is no address of %s', (text, found, rest) => {
+    expect(splitEmails(text)).toEqual({ found, rest });
+    // Read again, as it is when the field is left, the rest stays what it is.
+    expect(splitEmails(rest)).toEqual({ found: [], rest });
+  });
+
+  it('reads a long text without an address quickly', () => {
+    const started = performance.now();
+    for (const part of ['a', 'a ', '<', '<a', '"', '" ', 'a@', ', ']) splitEmails(part.repeat(100_000));
+    splitEmails('Ada <ada@example.com> '.repeat(5_000));
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  it("keeps a word on the line above a contact", () => {
+    expect(splitEmails("joan\nAda <ada@example.com>")).toEqual({ found: ["ada@example.com"], rest: "joan" });
+  });
+});
+
 describe("parseEmails", () => {
   it("splits a pasted list on commas, spaces and newlines", () => {
-    expect(parseEmails("a@b.c, d@e.f\ng@h.i j@k.l")).toEqual(["a@b.c", "d@e.f", "g@h.i", "j@k.l"]);
+    expect(parseEmails("a@b.co, d@e.fr\ng@h.io j@k.li")).toEqual(["a@b.co", "d@e.fr", "g@h.io", "j@k.li"]);
   });
 
   it("lowercases and drops duplicates", () => {
-    expect(parseEmails("A@B.c, a@b.c")).toEqual(["a@b.c"]);
+    expect(parseEmails("A@B.co, a@b.co")).toEqual(["a@b.co"]);
+  });
+
+  it("follows the server's rule, which leaves out what fails it", () => {
+    expect(parseEmails("ada@example.c, ada@exam_ple.com, ada@example.com")).toEqual(["ada@example.com"]);
   });
 
   it("keeps the valid addresses and drops the rubbish", () => {

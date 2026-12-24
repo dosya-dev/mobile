@@ -60,9 +60,14 @@ export function __resetFavouriteOverridesForTests(): void {
   useFavouriteOverrides.setState({ map: {} });
 }
 
-/** Favourite state + toggle for one file, backed by the workspace favourites list. */
-export function useFavourite(fileId: string | null): { isFav: boolean; toggle: () => void; busy: boolean } {
-  const workspaceId = useWorkspaceStore((s) => s.activeId);
+/**
+ * Favourite state + toggle for one file, backed by the favourites list of the
+ * workspace the file is in. That need not be the open one, and the server
+ * finds a file only in its own: whoever knows it passes it.
+ */
+export function useFavourite(fileId: string | null, fileWorkspaceId?: string | null): { isFav: boolean; toggle: () => void; busy: boolean } {
+  const openId = useWorkspaceStore((s) => s.activeId);
+  const workspaceId = fileWorkspaceId ?? openId;
   const qc = useQueryClient();
   const queryKey = ["favourites", workspaceId];
   const q = useQuery({

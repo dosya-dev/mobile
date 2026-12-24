@@ -109,6 +109,13 @@ describe("mergeInboxPages", () => {
   it("returns [] for no pages", () => {
     expect(mergeInboxPages([])).toEqual([]);
   });
+
+  it("keeps the read copy of one that is on two pages", () => {
+    const read = item({ id: "a", read_at: 9 });
+    const old = item({ id: "a", read_at: null });
+    expect(mergeInboxPages([[old], [read]])).toEqual([read]);
+    expect(mergeInboxPages([[read], [old]])).toEqual([read]);
+  });
 });
 
 describe("groupByDay", () => {

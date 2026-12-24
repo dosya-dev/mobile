@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/ui/toast";
 import { t } from "@/lib/i18n";
+import { localDigits } from "@/lib/format-locale";
 import {
   createShareLink, shareViaEmail, listMyShares, revokeShare, createFolderShareLink, shareFolderViaEmail,
   updateShare, getShareAnalytics, getFolderShareExclusions, getWorkspaceDefaultExpiryDays,
@@ -81,12 +82,26 @@ export function useShareMutations() {
     qc.invalidateQueries({ queryKey: ["share-analytics"] });
   };
 
+  /**
+   * The mail to one address can fail while the others get theirs. A dialog
+   * names it, not a message that slides away: the link has to reach that
+   * person some other way.
+   */
+  const onEmailed = (failed: string[], { opts }: { opts: EmailOpts }) => {
+    invalidate();
+    if (failed.length === 0) { toast(t("common.status.emailSent")); return; }
+    const all = opts.emails.length;
+    toast(t("sharing.error.sentToSentOfEmailCountCouldNotReachFailed", {
+      sent: localDigits(all - failed.length), emailCount: localDigits(all), failed: failed.join(", "),
+    }), "notice");
+  };
+
   return {
     createLink: useMutation({ mutationFn: (v: { fileId: string; opts: CreateLinkOpts }) => createShareLink(v.fileId, v.opts), onSuccess: invalidate, onError }),
-    email: useMutation({ mutationFn: (v: { fileId: string; opts: EmailOpts }) => shareViaEmail(v.fileId, v.opts), onSuccess: () => { invalidate(); toast(t("common.status.emailSent")); }, onError }),
+    email: useMutation({ mutationFn: (v: { fileId: string; opts: EmailOpts }) => shareViaEmail(v.fileId, v.opts), onSuccess: onEmailed, onError }),
     revoke: useMutation({ mutationFn: (linkId: string) => revokeShare(linkId), onSuccess: () => { invalidate(); toast(t("common.status.revoked")); }, onError }),
     createFolderLink: useMutation({ mutationFn: (v: { folderId: string; opts: CreateLinkOpts }) => createFolderShareLink(v.folderId, v.opts), onSuccess: invalidate, onError }),
-    folderEmail: useMutation({ mutationFn: (v: { folderId: string; opts: EmailOpts }) => shareFolderViaEmail(v.folderId, v.opts), onSuccess: () => { invalidate(); toast(t("common.status.emailSent")); }, onError }),
+    folderEmail: useMutation({ mutationFn: (v: { folderId: string; opts: EmailOpts }) => shareFolderViaEmail(v.folderId, v.opts), onSuccess: onEmailed, onError }),
     update: useMutation({
       mutationFn: (v: { linkId: string; input: ShareUpdateInput }) => updateShare(v.linkId, v.input),
       onSuccess: () => { invalidate(); toast(t("common.status.linkUpdated")); },

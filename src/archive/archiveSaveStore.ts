@@ -12,7 +12,9 @@ export type ArchiveSaveJob = {
   /** The archive being read from. */
   fileId: string;
   archiveName: string;
-  version?: string;
+  /** The query that names the version the entries were listed from, and the
+   *  unlock token of a locked file. An entry is a number inside that version. */
+  from: string;
 } & (
   | { kind: "entry"; index: number; name: string }
   | { kind: "folder"; plan: SavePlan }

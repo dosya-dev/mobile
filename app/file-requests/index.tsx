@@ -13,6 +13,7 @@ import { useT } from "@/lib/i18n";
 import { useWorkspaces } from "@/files/hooks";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { formatDate } from "@/files/format";
+import { localDigits } from "@/lib/format-locale";
 import { listRequests, createRequest, type RequestRow } from "@/requests/api";
 import { requestStatus, statusLabel, describeLimits, destinationLabel } from "@/requests/status";
 import { CreateRequestSheet, type CreateRequestValues } from "@/requests/CreateRequestSheet";
@@ -60,7 +61,11 @@ export default function RequestsScreen() {
       // With invites there is nothing to hand over - the mail carries the link.
       // Without them the link IS the deliverable, so the sheet stays to offer it.
       if (v.emails.length) {
-        toast(t("file-requests.status.invitedEmailsCountPluralOnePersonOtherPeople", { emailsCount: v.emails.length }));
+        const all = v.emails.length;
+        if (res.notMailed.length) toast(t("sharing.error.sentToSentOfEmailCountCouldNotReachFailed", {
+          sent: localDigits(all - res.notMailed.length), emailCount: localDigits(all), failed: res.notMailed.join(", "),
+        }), "notice");
+        else toast(t("file-requests.status.invitedEmailsCountPluralOnePersonOtherPeople", { emailsCount: v.emails.length }));
         setSheetOpen(false);
       } else {
         setResultUrl(res.url);

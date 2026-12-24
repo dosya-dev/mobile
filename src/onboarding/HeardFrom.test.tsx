@@ -93,4 +93,14 @@ describe("HeardFrom", () => {
     await waitFor(() => expect(apiRequest).toHaveBeenCalled());
     expect(screen.queryByTestId("heard-from-thanks")).toBeNull();
   });
+
+  it("takes Other without a text: the box is optional", async () => {
+    apiRequest.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ ok: true });
+    renderCard();
+    choose("other");
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1));
+    fireEvent.press(screen.getByTestId("heard-from-save"));
+    await waitFor(() => expect(screen.getByTestId("heard-from-thanks")).toBeTruthy());
+    expect(apiRequest.mock.calls[1]).toEqual(["/api/onboarding", { method: "PATCH", body: { heard_from: "other" } }]);
+  });
 });

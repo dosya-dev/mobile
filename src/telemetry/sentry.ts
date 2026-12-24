@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/react-native";
 import { stripBidi } from "@/lib/i18n";
+import { scrubAddresses } from "./scrubAddresses.generated";
 
 /**
  * Crash and error reporting (Sentry, org dosya-pty-ltd, project react-native).
@@ -17,9 +18,12 @@ import { stripBidi } from "@/lib/i18n";
  *
  * What is NOT sent: the account's email or name. `setSentryUser` records the
  * opaque user id only, and `scrubEvent` strips anything an integration adds
- * on top (sendDefaultPii is off, so that is belt and braces). The DSN is a
- * public write-only key, so a checked-in default is fine; EXPO_PUBLIC_SENTRY_DSN
- * overrides it for a different project, and an EMPTY value turns reporting off.
+ * on top (sendDefaultPii is off, so that is belt and braces). Nor the query or
+ * the fragment of any address: that is what somebody typed into the search
+ * box, a share token, the key of a Vault link, or the name of a small file on
+ * its way up. The DSN is a public write-only key, so a checked-in default is
+ * fine; EXPO_PUBLIC_SENTRY_DSN overrides it for a different project, and an
+ * EMPTY value turns reporting off.
  *
  * Off in dev builds by default - the red box already shows the error, and a
  * dev session's crashes would drown the dashboard. Set EXPO_PUBLIC_SENTRY_DEV=1
@@ -78,6 +82,17 @@ interface Scrubbable {
   contexts?: Record<string, Record<string, unknown> | null | undefined>;
 }
 
+/**
+ * Takes the query off a request in the trail, in place: a file's name can stand
+ * in it. The iOS library hands it over as a field of its own and decoded, where
+ * nobody can tell any more which part of it is the name, so all of it goes.
+ */
+function dropQuery(data: Record<string, unknown> | undefined): void {
+  if (!data) return;
+  delete data["http.query"];
+  if (typeof data["url"] === "string") data["url"] = data["url"].split("?")[0];
+}
+
 /** stripBidi over the string values of one record, in place. Deeper values are left alone. */
 function stripBidiValues(record: Record<string, unknown> | null | undefined): void {
   if (!record || typeof record !== "object") return;
@@ -87,9 +102,10 @@ function stripBidiValues(record: Record<string, unknown> | null | undefined): vo
 }
 
 /**
- * Drops personal fields an integration may have attached. The user id set by
- * `setSentryUser` survives; email, username and IP do not. Exported so the
- * rule is testable without a real SDK.
+ * Drops personal fields an integration may have attached (the user id set by
+ * `setSentryUser` survives; email, username and IP do not) and the query and
+ * fragment of every address. Exported so the rule is testable without a real
+ * SDK.
  */
 export function scrubEvent<E extends Scrubbable>(event: E): E {
   if (event.user) {
@@ -104,12 +120,13 @@ export function scrubEvent<E extends Scrubbable>(event: E): E {
   }
   for (const crumb of event.breadcrumbs ?? []) {
     if (typeof crumb.message === "string") crumb.message = stripBidi(crumb.message);
+    dropQuery(crumb.data);
     // Console breadcrumbs carry the logged values in data.arguments.
     stripBidiValues(crumb.data);
   }
   stripBidiValues(event.extra);
   for (const ctx of Object.values(event.contexts ?? {})) stripBidiValues(ctx);
-  return event;
+  return scrubAddresses(event);
 }
 
 /** The slice of a breadcrumb the breadcrumb scrubber touches. */
@@ -129,12 +146,27 @@ interface BreadcrumbLike {
  */
 const VAULT_BREADCRUMB_PATHS = ["/api/e2ee/oprf-evaluate", "/api/e2ee/user-keys"];
 
+function isVaultRequest(address: unknown): boolean {
+  return typeof address === "string" && VAULT_BREADCRUMB_PATHS.some((path) => address.includes(path));
+}
+
 /** Exported so the rule is testable without a real SDK. */
 export function scrubBreadcrumb<B extends BreadcrumbLike>(breadcrumb: B): B | null {
-  if (breadcrumb.category !== "fetch" && breadcrumb.category !== "xhr") return breadcrumb;
-  const url = breadcrumb.data?.["url"];
-  if (typeof url === "string" && VAULT_BREADCRUMB_PATHS.some((path) => url.includes(path))) return null;
-  return breadcrumb;
+  const isRequest = breadcrumb.category === "fetch" || breadcrumb.category === "xhr";
+  if (isRequest && isVaultRequest(breadcrumb.data?.["url"])) return null;
+  // Not left to `scrubEvent`: the SDK copies every breadcrumb to the native
+  // side, which reports a native crash without asking us. What was logged is
+  // still raw here, and no report shows more than four levels of it.
+  return scrubAddresses(breadcrumb, { depth: 4 });
+}
+
+/**
+ * `scrubEvent` for a performance trace, which the SDK does not show to
+ * `beforeSend`. A trace lists the requests as well, so the Vault's go here too.
+ */
+export function scrubTrace<E extends Scrubbable & { spans?: { description?: string }[] }>(event: E): E {
+  if (event.spans) event.spans = event.spans.filter((span) => !isVaultRequest(span.description));
+  return scrubEvent(event);
 }
 
 /**
@@ -152,8 +184,21 @@ export const navigationIntegration = Sentry.reactNavigationIntegration({
   enableTimeToInitialDisplay: false,
 });
 
+/**
+ * For the SDK's iOS library, which finds its options by name in what we pass;
+ * the option types do not know this one.
+ *
+ * By itself it notes every request of the system's network layer, query and
+ * all, also the uploads no JavaScript ever sees. A native crash is sent with
+ * that trail and passes neither `scrubEvent` nor `scrubBreadcrumb`. Our own
+ * requests are in the trail without it: the JavaScript side notes them and
+ * shares them with the native one. The Android library notes no requests.
+ */
+const NATIVE_OPTIONS = { enableNetworkBreadcrumbs: false };
+
 export function buildSentryOptions(env: SentryEnv = process.env, dev: boolean = __DEV__): Sentry.ReactNativeOptions {
   return {
+    ...NATIVE_OPTIONS,
     dsn: resolveDsn(env) ?? "",
     enabled: isSentryEnabled(env, dev),
     environment: resolveEnvironment(env, dev),
@@ -161,6 +206,7 @@ export function buildSentryOptions(env: SentryEnv = process.env, dev: boolean = 
     tracesSampleRate: TRACES_SAMPLE_RATE,
     integrations: [navigationIntegration],
     beforeSend: scrubEvent,
+    beforeSendTransaction: scrubTrace,
     beforeBreadcrumb: scrubBreadcrumb,
   };
 }

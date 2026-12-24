@@ -14,6 +14,8 @@ export interface PlayerTrack {
    * offline copy older than this is skipped while the newer one can be fetched.
    */
   version?: number;
+  /** The workspace the file is in, when the source knows it: a queue plays on after another one was opened. */
+  workspaceId?: string;
   /** "music" for queues started from Music: only those report plays. */
   source?: "music";
   /** The playlist or music album the song was played from (play reporting). */

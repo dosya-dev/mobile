@@ -236,6 +236,35 @@ describe("Vault folder browser", () => {
     });
   });
 
+  it("opens, saves and deletes a file in the folder it is really in", async () => {
+    const calls: string[] = [];
+    engine = fakeEngine({
+      listFolder: async () => [{ ...FILE, folderId: "" }],
+      downloadFileTo: async (folder: string, id: string) => { calls.push(`download:"${folder}":${id}`); return { totalSize: 2048 }; },
+      deleteEntry: async (folder: string, id: string) => { calls.push(`delete:"${folder}":${id}`); },
+    });
+    resetVault();
+    render(<SpaceFolderScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-entry-f1")).toBeTruthy());
+
+    fireEvent.press(screen.getByTestId("vault-entry-f1"));
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: "/vault/file",
+      params: { spaceId: "ws-1", folderId: "", entryId: "f1", name: "photo.jpg", size: "2048" },
+    });
+
+    fireEvent.press(screen.getByTestId("vault-entry-more-f1"));
+    fireEvent.press(screen.getByText("Save to device"));
+    finishSheetDismissal();
+    await waitFor(() => expect(calls).toEqual(['download:"":f1']));
+
+    fireEvent.press(screen.getByTestId("vault-entry-more-f1"));
+    fireEvent.press(screen.getByText("Delete"));
+    finishSheetDismissal();
+    fireEvent.press(screen.getByTestId("confirm"));
+    await waitFor(() => expect(calls).toContain('delete:"":f1'));
+  });
+
   it("passes an unknown size along as nothing rather than as zero", async () => {
     engine = fakeEngine({ listFolder: async () => [{ id: "f2", name: "mystery.bin", kind: "file", size: null, timestamp: 3 }] });
     resetVault();
@@ -305,7 +334,7 @@ describe("Vault folder browser", () => {
     });
     resetVault({
       transfers: {
-        "up-1": { id: "up-1", name: "a.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload a.jpg.", retry: { folderId: "root", fileUri: "file:///tmp/a.jpg" } },
+        "up-1": { id: "up-1", name: "a.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload a.jpg.", retry: { spaceId: "ws-1", folderId: "root", fileUri: "file:///tmp/a.jpg" } },
       },
     });
     render(<SpaceFolderScreen />);
@@ -402,7 +431,7 @@ describe("Vault folder browser", () => {
     // button - pressing that again uploads a second copy of the same file.
     resetVault({
       transfers: {
-        "up-1": { id: "up-1", name: "a.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload a.jpg.", retry: { folderId: "root", fileUri: "file:///tmp/a.jpg" } },
+        "up-1": { id: "up-1", name: "a.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload a.jpg.", retry: { spaceId: "ws-1", folderId: "root", fileUri: "file:///tmp/a.jpg" } },
       },
     });
     render(<SpaceFolderScreen />);
@@ -418,7 +447,7 @@ describe("Vault folder browser", () => {
     engine = fakeEngine({ uploadFile: async () => { throw new Error("no"); } });
     resetVault({
       transfers: {
-        "up-1": { id: "up-1", name: "a.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload a.jpg.", retry: { folderId: "root", fileUri: "file:///tmp/a.jpg" } },
+        "up-1": { id: "up-1", name: "a.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload a.jpg.", retry: { spaceId: "ws-1", folderId: "root", fileUri: "file:///tmp/a.jpg" } },
       },
     });
     render(<SpaceFolderScreen />);
@@ -428,7 +457,7 @@ describe("Vault folder browser", () => {
 
     await waitFor(() => expect(useVault.getState().transfers["up-1"]?.error).toBe("Couldn't upload a.jpg."));
     expect(Object.keys(useVault.getState().transfers)).toEqual(["up-1"]);
-    expect(useVault.getState().transfers["up-1"].retry).toEqual({ folderId: "root", fileUri: "file:///tmp/a.jpg" });
+    expect(useVault.getState().transfers["up-1"].retry).toEqual({ spaceId: "ws-1", folderId: "root", fileUri: "file:///tmp/a.jpg" });
     expect(mockDeleted).toEqual([]);
   });
 
@@ -437,7 +466,7 @@ describe("Vault folder browser", () => {
     // in the app cache until a purge or a manual cache clear.
     resetVault({
       transfers: {
-        "up-1": { id: "up-1", name: "a.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload a.jpg.", retry: { folderId: "root", fileUri: "file:///tmp/a.jpg" } },
+        "up-1": { id: "up-1", name: "a.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload a.jpg.", retry: { spaceId: "ws-1", folderId: "root", fileUri: "file:///tmp/a.jpg" } },
       },
     });
     render(<SpaceFolderScreen />);

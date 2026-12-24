@@ -10,6 +10,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { fonts } from "@/theme/fonts";
 import { toast } from "@/ui/toast";
 import { useWorkspaceStore } from "@/files/workspaceStore";
+import { splitEmails } from "@/requests/status";
 import { useShareMutations, useFolderShareExclusions, useWorkspaceShareDefault, useIsFreePlan } from "./hooks";
 import { Sheet, FieldLabel, Segmented, ExpiryPicker, ToggleRow, Notice, EmailChips, FreeExpiryHint } from "./controls";
 import {
@@ -33,10 +34,8 @@ import { inputStartAlign } from "@/lib/direction";
  */
 
 export type ShareTarget =
-  | { kind: "file"; id: string; name: string; sizeBytes?: number | null; extension?: string | null }
+  | { kind: "file"; id: string; name: string; workspaceId?: string; sizeBytes?: number | null; extension?: string | null }
   | { kind: "folder"; id: string; name: string; itemCount?: number | null };
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function CreateShareSheet({ visible, target, onClose }: {
   visible: boolean;
@@ -46,7 +45,9 @@ export function CreateShareSheet({ visible, target, onClose }: {
   const { tokens } = useColorTheme();
   const t = useT();
   const { locale } = useLocale();
-  const workspaceId = useWorkspaceStore((s) => s.activeId);
+  const openId = useWorkspaceStore((s) => s.activeId);
+  // The default expiry is a setting of the workspace the file is in, which need not be the open one.
+  const workspaceId = (target.kind === "file" ? target.workspaceId : undefined) ?? openId;
   const { createLink, createFolderLink, email, folderEmail } = useShareMutations();
 
   const isFolder = target.kind === "folder";
@@ -103,15 +104,18 @@ export function CreateShareSheet({ visible, target, onClose }: {
     setCustomExpiry(null); setDatePickerOpen(false); setMaxDownloads("");
   }, [visible]);
 
-  const addEmail = (raw: string) => {
-    for (const part of raw.split(/[,;\s]+/)) {
-      const e = part.trim().toLowerCase();
-      if (!e) continue;
-      if (!EMAIL_RE.test(e)) { setError(t("sharing.error.partIsNotAValidEmailAddress", { part: part.trim() })); return; }
-      setEmails((prev) => (prev.includes(e) ? prev : [...prev, e]));
-    }
-    setEmailDraft("");
-    setError("");
+  // What is still in the field counts as typed: a tap on Send does not leave it.
+  const typed = splitEmails(emailDraft);
+  const recipients = [...new Set([...emails, ...typed.found])];
+
+  /**
+   * Moves the addresses in the field to the chips. What is no address stays,
+   * with the error: vanished, it would look as if it had been added.
+   */
+  const addEmails = () => {
+    setEmails(recipients);
+    setEmailDraft(typed.rest);
+    setError(typed.rest ? t("sharing.error.partIsNotAValidEmailAddress", { part: typed.rest }) : "");
   };
 
   const opts = () => {
@@ -162,7 +166,11 @@ export function CreateShareSheet({ visible, target, onClose }: {
       setError(t("common.error.enterAPasswordOrTurnPasswordProtectionOff"));
       return false;
     }
-    if (tab === "email" && emails.length === 0) {
+    if (tab === "email" && typed.rest) {
+      addEmails();
+      return false;
+    }
+    if (tab === "email" && recipients.length === 0) {
       setError(t("sharing.error.addAtLeastOneEmailAddress"));
       return false;
     }
@@ -187,7 +195,7 @@ export function CreateShareSheet({ visible, target, onClose }: {
     setError("");
     if (!guard()) return;
     try {
-      const o = { ...opts(), emails, message: message.trim(), restrictToRecipients: accessMode === "restricted" };
+      const o = { ...opts(), emails: recipients, message: message.trim(), restrictToRecipients: accessMode === "restricted" };
       if (isFolder) await folderEmail.mutateAsync({ folderId: target.id, opts: o });
       else await email.mutateAsync({ fileId: target.id, opts: o });
       onClose();
@@ -294,8 +302,8 @@ export function CreateShareSheet({ visible, target, onClose }: {
                 testID="email-input"
                 value={emailDraft}
                 onChangeText={setEmailDraft}
-                onSubmitEditing={() => addEmail(emailDraft)}
-                onBlur={() => emailDraft.trim() && addEmail(emailDraft)}
+                onSubmitEditing={addEmails}
+                onBlur={() => { if (emailDraft.trim()) addEmails(); }}
                 placeholder={emails.length ? t("sharing.placeholder.addAnotherAddress") : t("common.placeholder.nameExampleCom")}
                 placeholderTextColor={tokens.mutedForeground}
                 keyboardType="email-address"
@@ -424,7 +432,7 @@ export function CreateShareSheet({ visible, target, onClose }: {
 
       <Button
         title={tab === "email"
-          ? (emails.length ? t("sharing.action.sendToCountPluralOnePersonOtherPeople", { count: emails.length }) : t("sharing.action.sendToPeople"))
+          ? (recipients.length ? t("sharing.action.sendToCountPluralOnePersonOtherPeople", { count: recipients.length }) : t("sharing.action.sendToPeople"))
           : t("sharing.action.createLink")}
         onPress={() => void (tab === "email" ? onSendEmail() : onCreateLink())}
         loading={busy}

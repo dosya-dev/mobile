@@ -1,4 +1,4 @@
-import { apiRequest, setTokenProvider, setRefreshHandler } from "./client";
+import { apiRequest, contextHeaders, noteBookmark, readAnswer, setTokenProvider, setRefreshHandler } from "./client";
 
 function mockFetchOnce(status: number, body: unknown) {
   (globalThis as any).fetch = jest.fn(async () => ({
@@ -24,6 +24,13 @@ describe("apiRequest", () => {
       name: "ApiError",
       status: 401,
       message: "Invalid or expired API key",
+    });
+  });
+
+  it("a locked folder is a sentence, with the code still on the body", async () => {
+    mockFetchOnce(403, { ok: false, error: "folder_locked", folder_id: "f1", lock_mode: "full_lock" });
+    await expect(apiRequest("/api/files")).rejects.toMatchObject({
+      status: 403, message: "This folder is locked. Unlock it in the web app to open it here.", data: { error: "folder_locked", folder_id: "f1" },
     });
   });
 
@@ -148,5 +155,38 @@ describe("apiRequest edge challenge", () => {
       code: "edge_challenge",
       message: "Our security check blocked this request. Wait a few minutes and try again.",
     });
+  });
+});
+
+// An upload that a native task sends does not go through apiRequest, but it is
+// the same conversation with the same server.
+describe("what an upload outside apiRequest shares with it", () => {
+  afterEach(() => jest.restoreAllMocks());
+  const head = (status: number, headers: Record<string, string> = {}) => ({ status, ok: status >= 200 && status < 300, headers: new Headers(headers) });
+
+  it("the database bookmark, in both directions", async () => {
+    const spy = jest.fn(async (_url: string, _init: { headers: Record<string, string> }) => ({
+      status: 200, ok: true, headers: new Headers({ "x-d1-bookmark": "bm_1" }), json: async () => ({ ok: true }),
+    }));
+    (globalThis as any).fetch = spy;
+    await apiRequest("/api/thing");
+    expect(contextHeaders()["X-D1-Bookmark"]).toBe("bm_1");
+
+    noteBookmark("bm_2");
+    noteBookmark(null); // an answer without one changes nothing
+    await apiRequest("/api/thing");
+    expect(spy.mock.calls[1][1].headers["X-D1-Bookmark"]).toBe("bm_2");
+  });
+
+  it("the reading of an answer", () => {
+    expect(readAnswer(head(201), { ok: true, file: { id: "f" } })).toEqual({ ok: true, file: { id: "f" } });
+    const refusal = (status: number, json: unknown, headers?: Record<string, string>) => {
+      try { return readAnswer(head(status, headers), json); } catch (e) { return e; }
+    };
+    expect(refusal(400, { ok: false, error: "Storage limit reached", code: "quota_exceeded" })).toMatchObject({ name: "ApiError", status: 400, message: "Storage limit reached", code: "quota_exceeded" });
+    expect(refusal(200, { ok: false, error: "no" })).toMatchObject({ status: 200, message: "no" });
+    expect(refusal(429, { ok: false, error: "Too many requests" }, { "Retry-After": "7" })).toMatchObject({ status: 429, retryAfterS: 7 });
+    expect(refusal(502, undefined)).toMatchObject({ status: 502, message: "Malformed server response" });
+    expect(refusal(403, undefined, { "cf-mitigated": "challenge" })).toMatchObject({ code: "edge_challenge" });
   });
 });

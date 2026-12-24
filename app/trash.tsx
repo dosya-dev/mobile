@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import { Text } from "@/ui/Text";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,12 +9,14 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { useWorkspaces } from "@/files/hooks";
 import { getTrash } from "@/files/api";
+import { ApiError } from "@/api/errors";
 import { deleteFile, deleteFolder, restoreFile, restoreFolder } from "@/files/mutations";
 import { usePermissions } from "@/workspace/usePermissions";
 import { FolderIcon } from "@/files/FolderIcon";
 import { formatBytes, formatDate } from "@/files/format";
 import { purgeSequence, describePurgeReport } from "@/files/purge";
 import { purgeTrashedFolder } from "@/files/folderPurge";
+import { markFilesChanged } from "@/files/filesChanged";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { toast } from "@/ui/toast";
 import type { FileItem, FileListPage, FolderItem } from "@/files/types";
@@ -70,6 +72,22 @@ export default function TrashScreen() {
     ...files.map((f) => ({ type: "file" as const, item: f })),
   ];
 
+  // What the trash left out is said, or somebody whose unlock has run out would
+  // take a deleted file for gone.
+  const lockedItemsNote = pages.some((p) => p.locked_items_hidden)
+    ? t("trash.description.someItemsAreNotShownBecauseTheyWereDeletedFromALockedFolder")
+    : null;
+
+  // A page can have nothing to show while more follow, and the list only asks
+  // for more when it has grown. So a page without a row asks for the next one.
+  const lastPage = pages[pages.length - 1];
+  const lastPageHasNoRow = !!lastPage && lastPage.folders.length === 0 && lastPage.files.length === 0;
+  const { hasNextPage, isFetchingNextPage, isError, fetchNextPage } = q;
+  useEffect(() => {
+    if (lastPageHasNoRow && hasNextPage && !isFetchingNextPage && !isError) void fetchNextPage();
+    // pages.length: two such pages in a row can arrive without a render between.
+  }, [pages.length, lastPageHasNoRow, hasNextPage, isFetchingNextPage, isError, fetchNextPage]);
+
   // Same rule as the web trash and the server's restore/purge: delete_any_file
   // covers everything, delete_own_files only what this member put there.
   const canDeleteFile = (f: FileItem) => can("delete_any_file") || (can("delete_own_files") && f.uploaded_by === userId);
@@ -80,7 +98,7 @@ export default function TrashScreen() {
   const [restoring, setRestoring] = useState<Set<string>>(() => new Set());
 
   const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["files"] });
+    await markFilesChanged(queryClient);
     await q.refetch();
   };
 
@@ -214,6 +232,9 @@ export default function TrashScreen() {
       {!folderId ? (
         <View className="border-b border-border bg-secondary/40 px-5 py-2">
           <Text className="text-xs text-muted-foreground">{t("files.description.itemsInTheTrashStillCountAgainstYourStorage")}</Text>
+          {lockedItemsNote && rows.length > 0 ? (
+            <Text className="mt-1 text-xs text-foreground">{lockedItemsNote}</Text>
+          ) : null}
         </View>
       ) : null}
 
@@ -342,8 +363,15 @@ export default function TrashScreen() {
         contentContainerStyle={{ flexGrow: 1 }}
         ListEmptyComponent={
           q.isError ? (
-            <ErrorState testID="trash-error" title={t("trash.error.weCouldntLoadTheTrash")} onRetry={() => void q.refetch()} />
-          ) : !q.data ? (
+            <ErrorState
+              testID="trash-error"
+              title={t("trash.error.weCouldntLoadTheTrash")}
+              // A refusal (a locked folder) says its own reason; the usual line
+              // about the connection would send the person the wrong way.
+              body={q.error instanceof ApiError && q.error.status === 403 ? q.error.message : undefined}
+              onRetry={() => void q.refetch()}
+            />
+          ) : !q.data || q.hasNextPage ? (
             <ActivityIndicator className="mt-8" color={tokens.primary} />
           ) : folderId ? (
             // Inside a trashed folder that has nothing left in it.
@@ -353,12 +381,12 @@ export default function TrashScreen() {
               testID="trash-empty"
               icon="trash-outline"
               cards="files"
-              title={t("trash.label.trashIsEmpty")}
-              body={t("trash.description.filesYouDeleteComeHereFirst")}
+              title={lockedItemsNote ? t("trash.heading.trash") : t("trash.label.trashIsEmpty")}
+              body={lockedItemsNote ?? t("trash.description.filesYouDeleteComeHereFirst")}
             />
           )
         }
-        ListFooterComponent={q.isFetchingNextPage ? <View className="py-4"><ActivityIndicator color={tokens.primary} /></View> : null}
+        ListFooterComponent={q.isFetchingNextPage && rows.length > 0 ? <View className="py-4"><ActivityIndicator color={tokens.primary} /></View> : null}
       />
 
       {purging ? (

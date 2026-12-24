@@ -35,8 +35,20 @@ export const moveFile = (id: string, folderId: string | null) =>
 export const copyFile = (id: string, folderId?: string) =>
   apiRequest<{ ok: true }>(`/api/files/${id}/copy`, { method: "POST", body: folderId ? { folder_id: folderId } : {} });
 
+/**
+ * Moves a file to the trash. One that is already there, trashed on another
+ * device or by a second tap, stays there: without `trash_only` the server takes
+ * a DELETE on a trashed file as the permanent delete.
+ */
+export const trashFile = (id: string) =>
+  apiRequest<{ ok: true }>(`/api/files/${id}?trash_only=1`, { method: "DELETE" });
+
+/**
+ * The trash screen's delete, for good. Everywhere else, trashFile. A file that
+ * somebody has put back in the meantime stays (409 `not_in_trash`).
+ */
 export const deleteFile = (id: string) =>
-  apiRequest<{ ok: true }>(`/api/files/${id}`, { method: "DELETE" });
+  apiRequest<{ ok: true }>(`/api/files/${id}?if_trashed=1`, { method: "DELETE" });
 
 export const restoreFile = (id: string) =>
   apiRequest<{ ok: true }>(`/api/files/${id}`, { method: "PUT" });
@@ -50,8 +62,21 @@ export const restoreFile = (id: string) =>
 export const restoreFolder = (id: string) =>
   apiRequest<{ ok: true; name?: string; restored_to_root?: boolean }>(`/api/folders/${id}`, { method: "PUT" });
 
+export interface BatchDeleteAnswer {
+  ok: true;
+  deleted?: number;
+  deleted_ids?: string[];
+  /** Files that were in the trash before. Missing when there were none, and from an older API. */
+  already_trashed?: number;
+}
+
+/**
+ * Moves at most 500 files to the trash. `deleted` is how many really went: the
+ * server answers ok and leaves out, without a reason, a file that is already
+ * there, hidden, or somebody else's when the role may delete only its own.
+ */
 export const batchDelete = (ids: string[], workspaceId: string) =>
-  apiRequest<{ ok: true }>(`/api/files/batch-delete`, { method: "POST", body: { workspace_id: workspaceId, file_ids: ids } });
+  apiRequest<BatchDeleteAnswer>(`/api/files/batch-delete`, { method: "POST", body: { workspace_id: workspaceId, file_ids: ids } });
 
 /** `name` may be a path - the route splits it and creates the missing segments. */
 export const createFolder = (workspaceId: string, parentId: string | null, name: string) => {
@@ -66,17 +91,21 @@ export const renameFolder = (id: string, name: string) => {
   return apiRequest<{ ok: true }>(`/api/folders/${id}/rename`, { method: "PUT", body: { name } });
 };
 
+/** Moves a folder to the trash, and never further: see trashFile. */
+export const trashFolder = (id: string) =>
+  apiRequest<PurgeResponse>(`/api/folders/${id}?trash_only=1`, { method: "DELETE" });
+
 /**
- * One pass of the folder delete.
+ * One pass of the trash screen's folder delete.
  *
- * The first call trashes the folder and answers a plain `{ ok: true }`. A
- * second call on an already-trashed folder is the permanent purge, which is
- * BOUNDED: it answers 202 `{ complete: false, remaining, files_affected }`
- * when its round-trip budget ran out. Callers must not read that as "deleted" -
- * see files/folderPurge.ts, which loops this until it reports complete.
+ * On a folder in the trash this is the permanent purge, which is BOUNDED: it
+ * answers 202 `{ complete: false, remaining, files_affected }` when its
+ * round-trip budget ran out. Callers must not read that as "deleted" - see
+ * files/folderPurge.ts, which loops this until it reports complete. Everywhere
+ * else, trashFolder.
  */
 export const deleteFolder = (id: string) =>
-  apiRequest<PurgeResponse>(`/api/folders/${id}`, { method: "DELETE" });
+  apiRequest<PurgeResponse>(`/api/folders/${id}?if_trashed=1`, { method: "DELETE" });
 
 /** null = move to the workspace root. The server rejects moving a folder into itself. */
 export const moveFolder = (id: string, parentId: string | null) =>

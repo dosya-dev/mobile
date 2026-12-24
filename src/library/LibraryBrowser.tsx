@@ -234,8 +234,7 @@ export function LibraryBrowser({ workspaceId, kind, sort = "taken_desc", layout,
   const sticky = useStickyHeaders(headers);
 
   const openFile = (f: LibraryItem) => {
-    if (viewerArchiveMode) setViewerList(lib.files, viewerTitle ?? t(keys.title), viewerArchiveMode);
-    else setViewerList(lib.files, viewerTitle ?? t(keys.title));
+    setViewerList(lib.files, viewerTitle ?? t(keys.title), viewerArchiveMode ?? "archive", q.dataUpdatedAt);
     router.push(fileOpenPath(f) as never);
   };
 

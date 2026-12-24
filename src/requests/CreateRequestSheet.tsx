@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Modal, ScrollView, View } from "react-native";
 import { Icon } from "@/ui/Icon";
 import { Text } from "@/ui/Text";
@@ -8,7 +8,7 @@ import { TextField } from "@/ui/TextField";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { useT } from "@/lib/i18n";
-import { parseEmails, validatePassword } from "./status";
+import { splitEmails, validatePassword } from "./status";
 import { localDigits } from "@/lib/format-locale";
 import { IconButton } from "@/ui/IconButton";
 
@@ -31,8 +31,9 @@ const EMPTY: CreateRequestValues = {
 /**
  * The create form.
  *
- * Values live here and are cleared only by the caller, on success: a failed
- * create must not cost someone the eight fields they just filled in.
+ * Values live here until the sheet closes, which the caller does only on
+ * success: a failed create must not cost someone the eight fields they just
+ * filled in.
  *
  * The password floor is checked before the mutation rather than after. The
  * server's 400 would arrive with the sheet already dismissed, which reads as the
@@ -40,7 +41,7 @@ const EMPTY: CreateRequestValues = {
  *
  * Emails are chips rather than a free-text field, so a typo is visible before the
  * invite goes out instead of after. Pasting a whole list works, because people
- * paste lists.
+ * paste lists. An address nobody added yet is invited all the same.
  */
 export function CreateRequestSheet(props: {
   visible: boolean;
@@ -58,38 +59,52 @@ export function CreateRequestSheet(props: {
   // Whether the password failed its check; the message is produced at render so a
   // language switch reaches it (typing clears the flag, so the text stays current).
   const [pwBad, setPwBad] = useState(false);
+  // The last try was stopped at the address; goes away when the field changes.
+  const [emailBad, setEmailBad] = useState(false);
 
   const set = <K extends keyof CreateRequestValues>(key: K, value: CreateRequestValues[K]) =>
     setV((prev) => ({ ...prev, [key]: value }));
 
+  // What is still in the field counts as typed.
+  const typed = splitEmails(emailDraft);
+  const recipients = [...new Set([...v.emails, ...typed.found])];
+
+  /**
+   * Moves the addresses in the field to the chips. What is no address stays:
+   * vanished, it would look as if it had been added, and that person would
+   * never hear of the request.
+   */
   const addEmails = () => {
-    const parsed = parseEmails(emailDraft);
-    if (!parsed.length) return;
-    setV((prev) => ({ ...prev, emails: [...new Set([...prev.emails, ...parsed])] }));
-    setEmailDraft("");
+    set("emails", recipients);
+    setEmailDraft(typed.rest);
+    setEmailBad(typed.rest !== "");
   };
 
   const submit = () => {
     const problem = validatePassword(v.password) !== null;
     setPwBad(problem);
-    if (problem) return;
-    props.onSubmit(v);
+    if (typed.rest) addEmails();
+    if (problem || typed.rest) return;
+    props.onSubmit({ ...v, emails: recipients });
   };
 
-  const close = () => {
+  // Emptied whenever it goes away: after a request with invites the caller
+  // closes it, and the next one would start with the same people.
+  useEffect(() => {
+    if (props.visible) return;
     setV(EMPTY);
     setEmailDraft("");
     setPwBad(false);
-    props.onClose();
-  };
+    setEmailBad(false);
+  }, [props.visible]);
 
   return (
-    <Modal visible={props.visible} transparent animationType="slide" onRequestClose={close}>
+    <Modal visible={props.visible} transparent animationType="slide" onRequestClose={props.onClose}>
       <View className="flex-1 justify-end bg-black/50">
         {/* A Modal renders in its own window, outside the screen's SafeAreaView -
             the bottom inset has to be asked for here or the submit button sits
             behind Android's three-button navigation bar. */}
-        <View testID="create-sheet-panel" className="max-h-[88%] rounded-t-[22px] bg-card px-5 pt-5" style={{ paddingBottom: sheetPad }} onAccessibilityEscape={close}>
+        <View testID="create-sheet-panel" className="max-h-[88%] rounded-t-[22px] bg-card px-5 pt-5" style={{ paddingBottom: sheetPad }} onAccessibilityEscape={props.onClose}>
           <View className="mb-4 flex-row items-center justify-between">
             <Text className="text-lg text-foreground" style={{ fontFamily: fonts.medium }}>
               {t("file-requests.label.newFileRequest")}
@@ -98,7 +113,7 @@ export function CreateRequestSheet(props: {
               testID="create-cancel"
               accessibilityLabel={t("common.close")}
               hitSlop={10}
-              onPress={close}
+              onPress={props.onClose}
               icon="close"
               size={20}
               color={tokens.mutedForeground}
@@ -124,7 +139,7 @@ export function CreateRequestSheet(props: {
                   <Button title={t("common.action.copyLink")} onPress={props.onCopyResult} testID="create-copy" />
                 </View>
                 <View className="flex-1">
-                  <Button title={t("common.done")} variant="ghost" onPress={close} testID="create-done" />
+                  <Button title={t("common.done")} variant="ghost" onPress={props.onClose} testID="create-done" />
                 </View>
               </View>
             </View>
@@ -217,7 +232,8 @@ export function CreateRequestSheet(props: {
                 <View className="flex-1">
                   <TextField
                     value={emailDraft}
-                    onChangeText={setEmailDraft}
+                    onChangeText={(text) => { setEmailDraft(text); if (emailBad) setEmailBad(false); }}
+                    error={emailBad ? t("file-requests.error.enterAValidEmailAddress") : null}
                     keyboardType="email-address"
                     autoCapitalize="none"
                     placeholder={t("common.placeholder.nameExampleCom")}
@@ -260,7 +276,7 @@ export function CreateRequestSheet(props: {
 
               <View className="mt-2">
                 <Button
-                  title={v.emails.length ? t("file-requests.action.createAndInviteEmailsCount", { emailsCount: localDigits(v.emails.length) }) : t("file-requests.action.createRequest")}
+                  title={recipients.length ? t("file-requests.action.createAndInviteEmailsCount", { emailsCount: localDigits(recipients.length) }) : t("file-requests.action.createRequest")}
                   onPress={submit}
                   loading={props.busy}
                   testID="create-submit"

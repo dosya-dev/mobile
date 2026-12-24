@@ -85,6 +85,28 @@ export function foldLine(line: string, eol: string): string {
 }
 
 /**
+ * A line in quoted-printable, the way a vCard 2.1 file holds text beyond ASCII:
+ * every byte that is not a plain character as =XX, and a "=" at the end of a
+ * line that goes on in the next one. The bytes are UTF-8, so the head says so.
+ */
+export function quotedPrintableLine(prefix: string, value: string, eol: string): string {
+  const [name, ...params] = prefix.split(";");
+  const unsaid = /[\u0080-\uffff]/.test(value) && !params.some((p) => /^CHARSET="?UTF-8"?$/i.test(p));
+  const head = unsaid ? [name, ...params.filter((p) => !/^CHARSET=/i.test(p)), "CHARSET=UTF-8"].join(";") : prefix;
+  const lines: string[] = [];
+  let cur = `${head}:`;
+  for (const token of encodeURIComponent(wellFormed(value)).match(/%..|[^%]/g) ?? []) {
+    if (cur.length + token.length > FOLD_OCTETS) {
+      lines.push(cur);
+      cur = "";
+    }
+    cur += token.replace("%", "=");
+  }
+  lines.push(cur);
+  return lines.join(`=${eol}`);
+}
+
+/**
  * The mailto: URL for an EMAIL value from a contact card, or null when the value
  * is not exactly one valid address. The value comes from a file someone else
  * may have written, so `bob@example.com?bcc=x@evil.test` must not become a

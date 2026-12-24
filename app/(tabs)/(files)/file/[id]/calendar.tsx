@@ -6,6 +6,7 @@ import { Text } from "@/ui/Text";
 import { Button } from "@/ui/Button";
 import { toast } from "@/ui/toast";
 import { useT } from "@/lib/i18n";
+import { formatDateWith } from "@/lib/format-locale";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useFile } from "@/files/hooks";
 import { getDownloadUrl } from "@/files/api";
@@ -56,6 +57,8 @@ function BigSource({ file, text }: { file: FileDetail; text: string }) {
     </View>
   );
 }
+
+const fmtDate = (ms: number) => formatDateWith(new Date(ms), { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 /**
  * A .ics read as a calendar: agenda, month and source. Opened from the
@@ -157,6 +160,7 @@ export default function CalendarRoute() {
     );
   }
 
+  const cut = loaded.parsed?.cut;
   const source = file.size_bytes > ICS_INLINE_BYTES
     ? <BigSource file={file} text={loaded.text} />
     : <TextStage text={loaded.text} mimeType={file.mime_type} extension={file.extension} mutedColor={tokens.mutedForeground} />;
@@ -164,6 +168,11 @@ export default function CalendarRoute() {
   return (
     <View className="flex-1 bg-background">
       <Stack.Screen options={{ headerShown: true, title: file.name }} />
+      {cut ? (
+        <Text testID="calendar-cut" className="px-4 pt-3 text-xs text-muted-foreground">
+          {t("common.description.eventsOutsideRangeMissing", { from: fmtDate(cut.from), to: fmtDate(cut.to) })}
+        </Text>
+      ) : null}
       {loaded.parsed ? (
         <CalendarView parsed={loaded.parsed} text={loaded.text} fileName={file.name} source={source} canExport={canDownload(file)} />
       ) : (

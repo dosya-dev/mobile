@@ -11,9 +11,15 @@ jest.mock("@/vault/fileSource", () => ({ fileSourceFromUri: async () => ({ total
 const mockParams: Record<string, string> = { spaceId: "ws-1", folderId: "root", entryId: "f1", name: "photo.jpg", size: "2048" };
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
+const mockDismissTo = jest.fn();
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
-  useRouter: () => ({ push: jest.fn(), back: mockBack, replace: mockReplace }),
+  useRouter: () => ({ push: jest.fn(), back: mockBack, replace: mockReplace, dismissTo: mockDismissTo }),
+  // A focused screen runs the callback on mount, and again when it changes.
+  useFocusEffect: (cb: () => void | (() => void)) => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("react").useEffect(cb, [cb]);
+  },
 }));
 
 const mockVideoStage = jest.fn((_props: unknown) => null);
@@ -32,6 +38,7 @@ import { act, render, screen, fireEvent, waitFor, within } from "@testing-librar
 import VaultFileScreen from "./file";
 import { useVault } from "@/vault/store";
 import type { VaultEngine } from "@/vault/engine";
+import { useWorkspaceStore } from "@/files/workspaceStore";
 import { saveToDevice, SaveCancelled } from "@/files/saveToDevice";
 import { shareFile } from "@/files/download";
 import { toast } from "@/ui/toast";
@@ -70,6 +77,7 @@ function resetVault(): void {
 beforeEach(() => {
   mockBack.mockClear();
   mockReplace.mockClear();
+  mockDismissTo.mockClear();
   mockVideoStage.mockClear();
   (saveToDevice as jest.Mock).mockClear();
   (saveToDevice as jest.Mock).mockResolvedValue({ kind: "gallery" });
@@ -80,6 +88,7 @@ beforeEach(() => {
   mockParams.entryId = "f1";
   mockParams.name = "photo.jpg";
   mockParams.size = "2048";
+  useWorkspaceStore.setState({ activeId: null });
   engine = fakeEngine();
   resetVault();
 });
@@ -89,6 +98,12 @@ describe("Vault file screen", () => {
     render(<VaultFileScreen />);
     await waitFor(() => expect(engine.calls).toContain("download:root:f1"));
     await waitFor(() => expect(screen.getByTestId("image-stage")).toBeTruthy());
+  });
+
+  it("reads a file of the folder without a name, also when the route drops the empty value", async () => {
+    delete mockParams.folderId;
+    render(<VaultFileScreen />);
+    await waitFor(() => expect(engine.calls).toContain("download::f1"));
   });
 
   it("reports the transfer while the bytes are still coming", async () => {
@@ -110,7 +125,7 @@ describe("Vault file screen", () => {
     // Same NAME as this file on purpose: the row is matched by the store's own
     // transfer id (dl-<entryId>), not by what it is called.
     useVault.setState({
-      transfers: { "up-9": { id: "up-9", name: "photo.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload photo.jpg.", retry: { folderId: "root", fileUri: "file:///tmp/photo.jpg" } } },
+      transfers: { "up-9": { id: "up-9", name: "photo.jpg", kind: "upload", done: 0, total: 0, error: "Couldn't upload photo.jpg.", retry: { spaceId: "ws-1", folderId: "root", fileUri: "file:///tmp/photo.jpg" } } },
     });
 
     render(<VaultFileScreen />);
@@ -274,6 +289,39 @@ describe("Vault file screen - the Vault locking under it", () => {
     render(<VaultFileScreen />);
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/vault"));
+    expect(engine.calls).toEqual([]);
+  });
+});
+
+describe("Vault file screen - another storage workspace, which does not have its Space", () => {
+  beforeEach(() => {
+    useVault.setState({ spaces: [{ id: "ws-1", name: "Holiday", selfFounded: true, globalWorkspaceId: "gw-1", shared: false }] });
+  });
+
+  it("takes the file off the stage and leaves for the Vault index", async () => {
+    useWorkspaceStore.setState({ activeId: "gw-1" });
+    render(<VaultFileScreen />);
+    await waitFor(() => expect(screen.getByTestId("image-stage")).toBeTruthy());
+    expect(mockDismissTo).not.toHaveBeenCalled();
+
+    act(() => useWorkspaceStore.setState({ activeId: "gw-2" }));
+
+    expect(screen.queryByTestId("image-stage")).toBeNull();
+    expect(screen.queryByText("photo.jpg")).toBeNull();
+    expect(mockDismissTo).toHaveBeenCalledWith("/vault");
+  });
+
+  it("opens neither the Space nor the file when the screen comes up only now", async () => {
+    const opened: string[] = [];
+    engine = fakeEngine({ openWorkspace: async (id: string) => { opened.push(id); } });
+    useVault.getState().__setEngine(engine);
+    useVault.setState({ activeSpaceId: null });
+    useWorkspaceStore.setState({ activeId: "gw-2" });
+
+    render(<VaultFileScreen />);
+
+    await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith("/vault"));
+    expect(opened).toEqual([]);
     expect(engine.calls).toEqual([]);
   });
 });

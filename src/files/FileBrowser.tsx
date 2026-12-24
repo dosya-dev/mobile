@@ -41,10 +41,11 @@ import { setFolderHidden, setFileHidden } from "./mutations";
 import { AddToGroupSheet } from "@/groups/AddToGroupSheet";
 import { LibraryBrowser } from "@/library/LibraryBrowser";
 import { kindForFilter, librarySortOptions, plural, type LibraryItem, type LibrarySort } from "@/library/api";
-import { useLibraryTotal } from "@/library/hooks";
+import { mergeLibraryPages } from "@/library/grouping";
+import { libraryQueryOptions, useLibraryTotal } from "@/library/hooks";
 import { ViewToggleButton } from "./ViewToggleButton";
 import type { FileFilter, FileSort, FileItem, FolderItem } from "./types";
-import { collapseLiveTwins, twinsUnderStills, isLiveStill } from "./livePhotos";
+import { collapseLiveTwins, twinsUnderStills, isLiveStill, travellingVideoId } from "./livePhotos";
 import { useT } from "@/lib/i18n";
 import type { MessageKey } from "@/i18n/keys";
 import { MoveConfirmDialog, type MoveTarget } from "./MoveConfirmDialog";
@@ -54,7 +55,8 @@ import { useDragMove } from "./useDragMove";
 import { useFilesInteraction } from "./menu/interactionStore";
 import { DragGhost } from "./DragGhost";
 import { canDragInView, moveCount, type DragItem, type MoveItems } from "./dragMove";
-import { describeMoveOutcome, liveTwinIds, moveItems } from "./bulkMove";
+import { describeMoveOutcome, liveTwins, moveItems } from "./bulkMove";
+import { markFilesChanged } from "./filesChanged";
 import { SwipeRow } from "./SwipeRow";
 import { useScreenReaderEnabled } from "@/lib/useScreenReader";
 import { useFilesView } from "./filesViewStore";
@@ -65,10 +67,15 @@ import { useKeyedCallbacks } from "./selection/useKeyedCallbacks";
 import { nextMoveToken, useSelectionMoves } from "./selection/selectionMoveStore";
 import { IconButton } from "@/ui/IconButton";
 import { EmptyState, ErrorState } from "@/ui/EmptyState";
+import { ApiError } from "@/api/errors";
 import { NewFolderPrompt } from "./NewFolderPrompt";
 import { useOrbitSheetRequest } from "@/orbit/orbitSheetRequest";
 
-type OperationTarget = { kind: "file" | "folder"; id: string; name: string };
+/** `file` is the row a file's action was opened from: a library view has no folder listing to look it up in. */
+type OperationTarget = { kind: "folder"; id: string; name: string } | { kind: "file"; id: string; name: string; file: FileItem };
+
+/** Why the server refused the folder, in its words. Undefined when it gave no such answer: then the connection may be to blame. */
+const refusedBecause = (e: unknown): string | undefined => (e instanceof ApiError && (e.status === 403 || e.status === 404) ? e.message : undefined);
 
 /** Web's six, verbatim - same values, same labels, same order. */
 const SORTS: { key: FileSort; label: MessageKey }[] = [
@@ -285,18 +292,40 @@ export function FileBrowser({
     },
   });
 
+  // The rows an action takes its Live Photo videos from. The listing is read
+  // again after every change made here, before anything can be pressed. When
+  // that read failed the rows still name the pairs of before, so it is tried
+  // once more first; `null` says the pairs are not known, and then the videos
+  // stay where they are.
+  const withPresentRows = (then: (rows: readonly FileItem[] | null) => void) => {
+    const queryKey = libraryKind
+      ? libraryQueryOptions(activeId, libraryKind, librarySort).queryKey
+      : ["files", activeId, folderId, filter, sort];
+    const outdated = () => queryClient.getQueryState(queryKey)?.isInvalidated === true;
+    if (!outdated() || queryClient.isFetching({ queryKey, exact: true }) > 0) return then(selectableFiles);
+    void queryClient.refetchQueries({ queryKey, exact: true }).then(() => {
+      if (outdated()) return then(null);
+      const read = queryClient.getQueryData<{ pages: never[] }>(queryKey)?.pages ?? [];
+      then(libraryKind ? mergeLibraryPages(read).files : filesFromPages(read));
+    });
+  };
+  /** One file as it is now: without its video when nobody can say whether it still is its video. */
+  const withPresentFile = (f: FileItem, then: (f: FileItem) => void) =>
+    withPresentRows((rows) => then(rows === selectableFiles ? f : rows?.find((r) => r.id === f.id) ?? { ...f, live_video_id: null }));
+
   const runDropMove = async () => {
     const m = dropMove;
     if (!m || moving) return;
     setMoving(true);
     try {
-      const outcome = await moveItems(m.items, m.target.id, liveTwinIds(files, new Set(m.items.fileIds)));
+      const twins = await new Promise<ReturnType<typeof liveTwins>>((resolve) =>
+        withPresentRows((rows) => resolve(liveTwins(rows ?? [], new Set(m.items.fileIds)))));
+      const outcome = await moveItems(m.items, m.target.id, twins);
       setDropMove(null);
       clearSelection();
       // The destination's own listing is cached too, so every folder listing
       // goes stale, and this one is refetched now so the rows leave at once.
-      void queryClient.invalidateQueries({ queryKey: ["files"] });
-      void queryClient.invalidateQueries({ queryKey: ["library"] });
+      void markFilesChanged(queryClient);
       await q.refetch();
       const { message, kind } = describeMoveOutcome(outcome, t);
       toast(message, kind);
@@ -304,6 +333,13 @@ export function FileBrowser({
       setMoving(false);
     }
   };
+
+  // The destination picker shows the folders of the workspace it is told: the
+  // one these rows are in, also when another one is opened meanwhile.
+  const pickDestination = (params: Record<string, string>) => router.push({
+    pathname: "/pick-destination",
+    params: { ...(activeId ? { workspaceId: activeId } : {}), ...params },
+  });
 
   // Move to... for a ticked selection: the destination picker does the move,
   // with the Live Photo videos it cannot look up itself passed along. A Cancel
@@ -314,18 +350,17 @@ export function FileBrowser({
   const moveToken = useRef<string | null>(null);
   const moveSelection = () => {
     if (selectedCount === 0) return;
-    const twins = liveTwinIds(isLibraryView ? libraryFiles : files, selectedFiles);
-    const token = nextMoveToken();
-    moveToken.current = token;
-    router.push({
-      pathname: "/pick-destination",
-      params: {
+    withPresentRows((rows) => {
+      const twins = liveTwins(rows ?? [], selectedFiles);
+      const token = nextMoveToken();
+      moveToken.current = token;
+      pickDestination({
         fileIds: [...selectedFiles].join(","),
         folderIds: [...selectedFolders].join(","),
         mode: "move",
-        ...(twins.length ? { twinIds: twins.join(",") } : {}),
+        ...(twins.length ? { twinIds: twins.map((tw) => tw.id).join(","), twinOf: twins.map((tw) => tw.still).join(",") } : {}),
         moveToken: token,
-      },
+      });
     });
   };
   const movedToken = useSelectionMoves((s) => s.moved);
@@ -334,6 +369,14 @@ export function FileBrowser({
     moveToken.current = null;
     clearSelection();
   }, [movedToken]);
+
+  // Move and Copy from one file's sheet: a still names the Live Photo video
+  // that goes with it, for the same reason.
+  const pickForFile = (f: FileItem, mode: "move" | "copy") => withPresentFile(f, (now) => {
+    const videoId = travellingVideoId(now);
+    pickDestination({ fileId: f.id, mode, ...(videoId ? { twinIds: videoId } : {}) });
+  });
+  const askDelete = (f: FileItem) => withPresentFile(f, (now) => setDeleteTarget({ kind: "file", id: f.id, name: f.name, file: now }));
 
   // A new view (Images -> Videos, a library -> All) is a new list: the ticks
   // from the old one end with it rather than leaving a partial subset.
@@ -381,7 +424,7 @@ export function FileBrowser({
   // tags, duration - was unreachable. Playback is now one tap further on, and
   // the "Play all" control above still queues the whole folder in one go.
   const openFile = (f: FileItem) => {
-    setViewerList(files, sourceName);
+    setViewerList(files, sourceName, "archive", q.dataUpdatedAt);
     router.push(fileOpenPath(f) as never);
   };
 
@@ -549,7 +592,7 @@ export function FileBrowser({
       ) : resolvingWorkspace || q.isLoading ? (
         <View testID="browser-loading" className="flex-1 items-center justify-center"><ActivityIndicator /></View>
       ) : q.isError ? (
-        <ErrorState testID="browser-error" title={t("files.error.weCouldntLoadYourFiles")} onRetry={() => void q.refetch()} />
+        <ErrorState testID="browser-error" title={t("files.error.weCouldntLoadYourFiles")} body={refusedBecause(q.error)} onRetry={() => void q.refetch()} />
       ) : (
         // The area the drag ghost is positioned in; its window rectangle is
         // what the edge auto-scroll measures against.
@@ -634,7 +677,7 @@ export function FileBrowser({
             // Same rule as the file sheet and files/[id]: delete_any_file
             // covers everything, delete_own_files only this member's uploads.
             const canDeleteFile = can("delete_any_file") || (can("delete_own_files") && f.uploaded_by === userId);
-            const deleteFile = cb(`delete:file:${f.id}`, () => setDeleteTarget({ kind: "file", id: f.id, name: f.name }));
+            const deleteFile = cb(`delete:file:${f.id}`, () => askDelete(f));
             const shared = {
               selectable: selecting,
               checks: motion.checksMounted,
@@ -706,13 +749,13 @@ export function FileBrowser({
       {sheetFile ? (
         <FileActionsSheet
           file={sheetFile} visible onClose={() => setSheetFile(null)}
-          onMove={(f) => { setSheetFile(null); router.push({ pathname: "/pick-destination", params: { fileId: f.id, mode: "move" } }); }}
-          onCopy={(f) => { setSheetFile(null); router.push({ pathname: "/pick-destination", params: { fileId: f.id, mode: "copy" } }); }}
+          onMove={(f) => { setSheetFile(null); pickForFile(f, "move"); }}
+          onCopy={(f) => { setSheetFile(null); pickForFile(f, "copy"); }}
           onVersions={(f) => { setSheetFile(null); router.push(`/file/${f.id}/versions`); }}
-          onComments={(f) => { setSheetFile(null); router.push({ pathname: "/comments", params: { fileId: f.id, name: f.name } }); }}
+          onComments={(f) => { setSheetFile(null); router.push({ pathname: "/comments", params: { fileId: f.id, name: f.name, ...(activeId ? { workspaceId: activeId } : {}) } }); }}
           onShare={(f) => { setSheetFile(null); router.push(`/file/${f.id}/share`); }}
-          onRename={(f) => { setSheetFile(null); setRenameTarget({ kind: "file", id: f.id, name: f.name }); }}
-          onDelete={(f) => { setSheetFile(null); setDeleteTarget({ kind: "file", id: f.id, name: f.name }); }}
+          onRename={(f) => { setSheetFile(null); setRenameTarget({ kind: "file", id: f.id, name: f.name, file: f }); }}
+          onDelete={(f) => { setSheetFile(null); askDelete(f); }}
           onLock={(f) => { setSheetFile(null); setLockTarget({ kind: "file", id: f.id, name: f.name, lock_mode: f.lock_mode, size_bytes: f.size_bytes, extension: f.extension }); }}
           onToggleHidden={(f) => { setSheetFile(null); setHideFile(f); }}
           onSelect={canSelect ? (f) => { setSheetFile(null); selectOne({ id: f.id, kind: "file" }); } : undefined}
@@ -727,7 +770,7 @@ export function FileBrowser({
           onOpen={(f) => { setSheetFolder(null); router.push({ pathname: "/folder/[id]", params: { id: f.id, name: f.name } }); }}
           onInfo={(f) => { setSheetFolder(null); setInfoFolder(f); }}
           onRename={(f) => { setSheetFolder(null); setRenameTarget({ kind: "folder", id: f.id, name: f.name }); }}
-          onMove={(f) => { setSheetFolder(null); router.push({ pathname: "/pick-destination", params: { folderId: f.id, mode: "move" } }); }}
+          onMove={(f) => { setSheetFolder(null); pickDestination({ folderId: f.id, mode: "move" }); }}
           onAddToGroup={(f) => { setSheetFolder(null); setGroupTarget({ kind: "folder", id: f.id, name: f.name }); }}
           onShare={(f) => { setSheetFolder(null); router.push({ pathname: "/folder/[id]/share", params: { id: f.id, name: f.name, itemCount: f.file_count ?? "" } }); }}
           onLock={(f) => { setSheetFolder(null); setLockTarget({ kind: "folder", id: f.id, name: f.name, lock_mode: f.lock_mode, file_count: f.file_count }); }}
@@ -832,7 +875,6 @@ export function FileBrowser({
         <OperationDialogs
           renameTarget={renameTarget}
           deleteTarget={deleteTarget}
-          files={files}
           onDoneRename={() => setRenameTarget(null)}
           onDoneDelete={() => setDeleteTarget(null)}
         />
@@ -867,13 +909,22 @@ export function FileBrowser({
 // - this component's or not - needs a real QueryClientProvider in FileBrowser.test.tsx.
 // Same pattern as NewFolderPrompt.
 function OperationDialogs({
-  renameTarget, deleteTarget, files, onDoneRename, onDoneDelete,
+  renameTarget, deleteTarget, onDoneRename, onDoneDelete,
 }: {
-  renameTarget: OperationTarget | null; deleteTarget: OperationTarget | null; files: FileItem[];
+  renameTarget: OperationTarget | null; deleteTarget: OperationTarget | null;
   onDoneRename: () => void; onDoneDelete: () => void;
 }) {
   const t = useT();
   const mut = useFileMutations();
+  // This component goes away with its dialog, before the server answers, and
+  // mutate() skips its callbacks once the component is gone. The promise still
+  // settles. A refusal is on screen already: the hook's own onError shows it.
+  const whenDone = <R,>(answer: Promise<R>, say: (result: R) => void) => void answer.then(say, () => {});
+  const trashPhoto = (file: FileItem, withTwin: boolean) =>
+    whenDone(mut.removeWithTwin.mutateAsync({ file, withTwin }), ({ twinDeleted }) => {
+      // A video that stayed is announced by the mutation itself.
+      if (twinDeleted !== false) toast(t("files.status.movedToTrash"));
+    });
   return (
     <>
       <PromptDialog
@@ -886,8 +937,8 @@ function OperationDialogs({
           const target = renameTarget;
           onDoneRename();
           if (!name || !target) return;
-          if (target.kind === "file") mut.rename.mutate({ id: target.id, name }, { onSuccess: () => toast(t("files.label.renamed")) });
-          else mut.renameFolder.mutate({ id: target.id, name }, { onSuccess: () => toast(t("files.label.renamed")) });
+          const rename = target.kind === "file" ? mut.rename : mut.renameFolder;
+          whenDone(rename.mutateAsync({ id: target.id, name }), () => toast(t("files.label.renamed")));
         }}
       />
       <ConfirmDialog
@@ -907,19 +958,17 @@ function OperationDialogs({
           const target = deleteTarget;
           onDoneDelete();
           if (!target) return;
-          if (target.kind === "file") {
-            const row = files.find((f) => f.id === target.id);
-            if (row && isLiveStill(row)) {
-              Alert.alert(t("files.description.deletePhoto"), t("files.description.alsoDeleteItsLivePhotoVideo"), [
-                { text: t("files.action.keepVideo"), onPress: () => mut.removeWithTwin.mutate({ file: row, withTwin: false }, { onSuccess: (outcome) => toast(outcome.twinDeleted === false ? t("files.error.photoMovedToTrashButItsVideoCouldNotBeDeleted") : t("files.status.movedToTrash")) }) },
-                { text: t("files.action.deleteBoth"), style: "destructive", onPress: () => mut.removeWithTwin.mutate({ file: row, withTwin: true }, { onSuccess: (outcome) => toast(outcome.twinDeleted === false ? t("files.error.photoMovedToTrashButItsVideoCouldNotBeDeleted") : t("files.status.movedToTrash")) }) },
-                { text: t("common.cancel"), style: "cancel" },
-              ]);
-            } else {
-              mut.remove.mutate(target.id, { onSuccess: () => toast(t("files.status.movedToTrash")) });
-            }
+          if (target.kind === "folder") {
+            whenDone(mut.removeFolder.mutateAsync(target.id), (outcome) =>
+              toast(outcome.complete ? t("files.status.movedToTrash") : describeFolderPurge(outcome)));
+          } else if (travellingVideoId(target.file)) {
+            Alert.alert(t("files.description.deletePhoto"), t("files.description.alsoDeleteItsLivePhotoVideo"), [
+              { text: t("files.action.keepVideo"), onPress: () => trashPhoto(target.file, false) },
+              { text: t("files.action.deleteBoth"), style: "destructive", onPress: () => trashPhoto(target.file, true) },
+              { text: t("common.cancel"), style: "cancel" },
+            ]);
           } else {
-            mut.removeFolder.mutate(target.id, { onSuccess: (outcome) => toast(describeFolderPurge(outcome)) });
+            whenDone(mut.remove.mutateAsync(target.id), () => toast(t("files.status.movedToTrash")));
           }
         }}
       />

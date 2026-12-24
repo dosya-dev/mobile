@@ -5,6 +5,7 @@ import { useWorkspaceStore } from "@/files/workspaceStore";
 import { createVaultEngine, type VaultEngine, type VaultEntry } from "./engine";
 import { fileSourceFromUri } from "./fileSource";
 import { cachePathFor, cachedFile, createCacheSink, wipeVaultCache } from "./cache";
+import type { PlainChunkSource } from "@dosya-dev/e2ee-core";
 // The workspace menu reads the Vault's lock state from here rather than from
 // this store, which would put the e2ee bundle on the boot path.
 import { t as translate } from "@/lib/i18n";
@@ -42,9 +43,15 @@ export type KnownSpace = {
 };
 export type Transfer = {
   id: string; name: string; kind: "upload" | "download"; done: number; total: number; error: string | null;
-  /** For a failed upload: what to hand back to `uploadFromUri` on Retry. */
-  retry?: { folderId: string; fileUri: string };
+  /** For a failed upload: the Space and folder it goes to, and what to hand back to `uploadFromUri` on Retry. */
+  retry?: { spaceId: string | null; folderId: string; fileUri: string };
 };
+/**
+ * Where an upload goes, settled for all its files when it begins
+ * (`uploadTarget`). While they are on their way the person may open another
+ * Space, switch the storage workspace (`gw`) or lock the Vault (`gen`).
+ */
+export type UploadTarget = { spaceId: string | null; gw: string | null; gen: number };
 
 export interface VaultState {
   status: VaultStatus;
@@ -74,8 +81,11 @@ export interface VaultState {
   refreshFolder(folderId: string): Promise<void>;
   clearEntries(): void;
   createFolder(parentFolderId: string, name: string): Promise<boolean>;
-  /** `retryOf` reuses an existing (failed) transfer row instead of minting a second one. */
-  uploadFromUri(folderId: string, name: string, fileUri: string, retryOf?: string): Promise<boolean>;
+  /**
+   * `retryOf` reuses an existing (failed) transfer row instead of minting a second one.
+   * `target` is that of the upload this file belongs to; left out, the file goes into the open Space.
+   */
+  uploadFromUri(folderId: string, name: string, fileUri: string, retryOf?: string, target?: UploadTarget): Promise<boolean>;
   downloadToCache(folderId: string, entry: VaultEntry): Promise<string | null>;
   deleteEntry(folderId: string, entry: VaultEntry): Promise<boolean>;
   dismissTransfer(id: string): void;
@@ -106,6 +116,36 @@ const inFlightDownloadAborts = new Set<() => Promise<void>>();
 // whoever signed in after the sign-out that made this continuation stale.
 let lockGen = 0;
 const stale = (gen: number) => gen !== lockGen;
+
+/**
+ * The last question of each kind: which Space to open, which folder to list.
+ * Only its answer counts. One that comes in after a newer question, or after a
+ * lock, belongs to a screen that is gone.
+ */
+const asked: { space: object | null; folder: { spaceId: string | null; folderId: string } | null } = { space: null, folder: null };
+/** Whether that folder is the one the person is looking at: the last one listed, or the root of a Space that just opened. */
+const onScreen = (spaceId: string | null, folderId: string) =>
+  asked.folder !== null && asked.folder.spaceId === spaceId && asked.folder.folderId === folderId;
+
+/** The target of an upload into `spaceId` that begins now. */
+export function uploadTarget(spaceId: string | null): UploadTarget {
+  return { spaceId, gw: useWorkspaceStore.getState().activeId, gen: lockGen };
+}
+
+/**
+ * The files that are not uploaded when the Vault is locked: the ones it cut
+ * short, and the ones that had failed before. Their rows, each with its Retry,
+ * join the list once the Vault is unlocked: the state of a locked one names no
+ * file. An upload from before the last sign-out is not this account's.
+ */
+let cutShort: Record<string, Transfer> = {};
+let signedOutAt = 0;
+function offerCutShort(): void {
+  const rows = cutShort;
+  if (Object.keys(rows).length === 0 || !engine.isUnlocked()) return;
+  cutShort = {};
+  useVault.setState((s) => ({ transfers: { ...s.transfers, ...rows } }));
+}
 
 function patchTransfer(transfers: Record<string, Transfer>, id: string, patch: Partial<Transfer>): Record<string, Transfer> {
   // Tolerates a row that is no longer there (dismissed, or wiped by a lock()
@@ -240,6 +280,7 @@ export const useVault = create<VaultState>((set, get) => ({
       if (stale(gen)) return false;
       setVaultLocked(false);
       set({ status: "unlocked", hasIdentity: true, busy: false });
+      offerCutShort();
       return true;
     } catch {
       if (stale(gen)) return false;
@@ -260,6 +301,7 @@ export const useVault = create<VaultState>((set, get) => ({
       if (stale(gen)) return false;
       setVaultLocked(false);
       set({ status: "unlocked", hasIdentity: true, busy: false });
+      offerCutShort();
       return true;
     } catch {
       if (stale(gen)) return false;
@@ -270,6 +312,9 @@ export const useVault = create<VaultState>((set, get) => ({
 
   async lock() {
     lockGen += 1;
+    asked.space = null;
+    asked.folder = null;
+    for (const row of Object.values(get().transfers)) if (row.retry) cutShort[row.id] = row;
     // Forget the session immediately, before anything async: no later
     // continuation can observe a "locked" store next to a still-open engine.
     engine.lock();
@@ -283,6 +328,8 @@ export const useVault = create<VaultState>((set, get) => ({
 
   async createSpace(name) {
     const gen = lockGen;
+    const ask = (asked.space = {});
+    asked.folder = null;
     set({ busy: true, error: null });
     const gw = useWorkspaceStore.getState().activeId;
     const id = `ws-${crypto.randomUUID()}`;
@@ -292,7 +339,8 @@ export const useVault = create<VaultState>((set, get) => ({
     } catch {
       // The engine forgets any open Space on a failed create (see engine.ts):
       // the store must match that, not keep whatever was open before this call.
-      if (!stale(gen)) set({ busy: false, error: translate("vault.error.couldnTCreateTheSpace"), activeSpaceId: null, entries: [] });
+      // One opened since then stays.
+      if (!stale(gen)) set({ error: translate("vault.error.couldnTCreateTheSpace"), ...(asked.space === ask ? { busy: false, activeSpaceId: null, entries: [] } : {}) });
       return null;
     }
     // Scoping is a SEPARATE failure. The Space exists on the server and is
@@ -309,7 +357,13 @@ export const useVault = create<VaultState>((set, get) => ({
     }
     if (stale(gen)) return null;
     const spaces = [...get().spaces, { id, name, selfFounded: true, globalWorkspaceId: scoped ? gw : null, shared: false, stub: false }];
-    set({ spaces, activeSpaceId: id, entries: [], busy: false, error: scoped ? null : scopeError() });
+    if (asked.space === ask) {
+      asked.folder = { spaceId: id, folderId: "root" };
+      set({ spaces, activeSpaceId: id, entries: [], busy: false, error: scoped ? null : scopeError() });
+    } else {
+      // Another Space was opened meanwhile: this one is in the list, and that one stays on screen.
+      set({ spaces });
+    }
     // Outside the try above and in its own: a keychain write failure here must
     // never be reported as "Couldn't create the Space" - the Space exists, is
     // open, and is in state; only the on-disk copy of the list failed to save.
@@ -318,19 +372,23 @@ export const useVault = create<VaultState>((set, get) => ({
     } catch {
       if (!stale(gen)) set({ error: translate("vault.error.couldnTSaveYourSpacesListOnThisPhone") });
     }
-    return id;
+    return asked.space === ask ? id : null;
   },
 
   async openSpace(id) {
     const gen = lockGen;
+    const ask = (asked.space = {});
+    asked.folder = null;
     set({ busy: true, error: null });
     try {
       const known = get().spaces.find((s) => s.id === id);
       await engine.openWorkspace(id, known?.selfFounded ?? false);
       // A lock() that landed while this awaited must not report success into
       // a store the user can no longer act on, or the caller could navigate
-      // into a Space the store (and the engine) no longer consider open.
-      if (stale(gen)) return false;
+      // into a Space the store (and the engine) no longer consider open. The
+      // same goes for another Space the person asked for since.
+      if (asked.space !== ask) return false;
+      asked.folder = { spaceId: id, folderId: "root" };
       set({ activeSpaceId: id, entries: [], busy: false });
       void reconcileSpaceName(id, gen);
       return true;
@@ -338,7 +396,7 @@ export const useVault = create<VaultState>((set, get) => ({
       // Same reasoning as createSpace: the engine forgets any open Space on a
       // failed open, so a stale activeSpaceId/entries here would point at a
       // Space the engine no longer considers open.
-      if (!stale(gen)) set({ busy: false, error: translate("vault.error.couldnTOpenTheSpace"), activeSpaceId: null, entries: [] });
+      if (asked.space === ask) set({ busy: false, error: translate("vault.error.couldnTOpenTheSpace"), activeSpaceId: null, entries: [] });
       return false;
     }
   },
@@ -404,13 +462,13 @@ export const useVault = create<VaultState>((set, get) => ({
   },
 
   async refreshFolder(folderId) {
-    const gen = lockGen;
+    const ask = (asked.folder = { spaceId: get().activeSpaceId, folderId });
     set({ busy: true, error: null });
     try {
       const entries = await engine.listFolder(folderId);
-      if (!stale(gen)) set({ entries, busy: false });
+      if (asked.folder === ask) set({ entries, busy: false });
     } catch {
-      if (!stale(gen)) set({ busy: false, error: translate("vault.error.couldnTLoadThisFolder") });
+      if (asked.folder === ask) set({ busy: false, error: translate("vault.error.couldnTLoadThisFolder") });
     }
   },
 
@@ -418,18 +476,22 @@ export const useVault = create<VaultState>((set, get) => ({
    * Empty the listing now, without waiting for a re-list. The store keeps ONE
    * `entries` array for the whole Vault, so a screen coming back into focus
    * would otherwise show the subfolder's rows under the parent's title - and
-   * a tap in that window navigates with the wrong folderId.
+   * a tap in that window navigates with the wrong folderId. A listing still on
+   * its way was for the screen before this one.
    */
   clearEntries() {
+    asked.folder = null;
     set({ entries: [] });
   },
 
   async createFolder(parentFolderId, name) {
     const gen = lockGen;
+    const spaceId = get().activeSpaceId;
     set({ busy: true, error: null });
     try {
       await engine.createFolder(parentFolderId, name);
-      await get().refreshFolder(parentFolderId);
+      if (!stale(gen)) set({ busy: false });
+      if (onScreen(spaceId, parentFolderId)) await get().refreshFolder(parentFolderId);
       return true;
     } catch {
       if (!stale(gen)) set({ busy: false, error: translate("vault.error.couldnTCreateTheFolder") });
@@ -437,15 +499,27 @@ export const useVault = create<VaultState>((set, get) => ({
     }
   },
 
-  async uploadFromUri(folderId, name, fileUri, retryOf) {
-    const gen = lockGen;
+  async uploadFromUri(folderId, name, fileUri, retryOf, target = uploadTarget(get().activeSpaceId)) {
+    const { spaceId, gw, gen } = target;
     // Retry reuses the row it was pressed on: a second row would leave the
     // failed one behind with a live Retry button, and pressing that again
     // uploads a second copy of the same file into the Space.
     const id = retryOf ?? `up-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    set((s) => ({ transfers: { ...s.transfers, [id]: { id, name, kind: "upload", done: 0, total: 0, error: null } }, error: null }));
+    /** Another folder's screen is not the place for this upload's `error`: its row, shown on all of them, tells. */
+    const say = (error: string | null) => (onScreen(spaceId, folderId) ? { error } : {});
+    /** A lock ends the whole upload, the files that did not begin yet too, and for good: unlocking again does not resume it. */
+    const live = () => { if (stale(gen)) throw new Error("vault: locked"); };
+    const send = (plain: PlainChunkSource) => {
+      live();
+      // Not into one that was opened since, either.
+      if (spaceId === null) throw new Error("vault: no open Space");
+      const selfFounded = get().spaces.find((s) => s.id === spaceId)?.selfFounded ?? false;
+      return engine.uploadFile(folderId, name, plain, { id: spaceId, selfFounded });
+    };
     let source: Awaited<ReturnType<typeof fileSourceFromUri>> | null = null;
     try {
+      live();
+      set((s) => ({ transfers: { ...s.transfers, [id]: { id, name, kind: "upload", done: 0, total: 0, error: null } }, ...say(null) }));
       source = await fileSourceFromUri(fileUri);
       const total = source.totalSize;
       let done = 0;
@@ -460,35 +534,38 @@ export const useVault = create<VaultState>((set, get) => ({
       };
       let uploaded: { fileId: string };
       try {
-        uploaded = await engine.uploadFile(folderId, name, tracked);
+        uploaded = await send(tracked);
       } catch (e) {
         // A Space with no storage workspace cannot take bytes (412); attach it
-        // to the active workspace, as the web store does, and retry once.
-        const spaceId = get().activeSpaceId;
-        const gw = useWorkspaceStore.getState().activeId;
+        // to the workspace the upload began in, as the web store does, and
+        // retry once.
         if (!isScopeRequired(e) || !spaceId || !gw) throw e;
         await engine.setWorkspaceScope(spaceId, gw);
         const spaces = get().spaces.map((s) => (s.id === spaceId ? { ...s, globalWorkspaceId: gw } : s));
         if (!stale(gen)) set({ spaces });
         await persistSpaces(spaces);
         done = 0;
-        uploaded = await engine.uploadFile(folderId, name, tracked);
+        uploaded = await send(tracked);
       }
       if (stale(gen)) return true;
       // Vault album (B3): synchronous hand-off, never awaited, a no-op unless
       // Album in Vault is on for this Space. It runs before this call resolves
       // because the screen deletes the picker's copy as soon as it does.
-      const spaceId = get().activeSpaceId;
       if (spaceId) vaultAlbumUploaded({ spaceId, fileId: uploaded.fileId, folderId, name, fileUri });
-      await get().refreshFolder(folderId);
+      if (onScreen(spaceId, folderId)) await get().refreshFolder(folderId);
       set((s) => { const t = { ...s.transfers }; delete t[id]; return { transfers: t }; });
       return true;
     } catch {
-      if (stale(gen)) return false;
-      const message = translate("vault.error.couldnTUploadName", { name });
+      const error = translate("vault.error.couldnTUploadName", { name });
+      const failed = { error, retry: { spaceId, folderId, fileUri } };
+      if (stale(gen)) {
+        if (gen >= signedOutAt) cutShort[id] = { id, name, kind: "upload", done: 0, total: 0, ...failed };
+        offerCutShort();
+        return false;
+      }
       set((s) => ({
-        error: message,
-        transfers: { ...s.transfers, [id]: { ...(s.transfers[id] ?? { id, name, kind: "upload", done: 0, total: 0 }), error: message, retry: { folderId, fileUri } } },
+        ...say(error),
+        transfers: { ...s.transfers, [id]: { ...(s.transfers[id] ?? { id, name, kind: "upload", done: 0, total: 0 }), ...failed } },
       }));
       return false;
     } finally {
@@ -514,11 +591,11 @@ export const useVault = create<VaultState>((set, get) => ({
     inFlightDownloadAborts.add(abort);
     try {
       let done = 0;
-      await engine.downloadFileTo(folderId, entry.id, async (plain, index) => {
+      await engine.downloadFileTo(entry.folderId ?? folderId, entry.id, async (plain, index) => {
         await sink(plain, index);
         done += plain.length;
         if (!stale(gen)) set((s) => ({ transfers: patchTransfer(s.transfers, id, { done }) }));
-      });
+      }, spaceId);
       const uri = await finish();
       if (!stale(gen)) set((s) => { const t = { ...s.transfers }; delete t[id]; return { transfers: t }; });
       return uri;
@@ -537,14 +614,16 @@ export const useVault = create<VaultState>((set, get) => ({
 
   async deleteEntry(folderId, entry) {
     const gen = lockGen;
+    const spaceId = get().activeSpaceId;
     set({ busy: true, error: null });
     try {
-      await engine.deleteEntry(folderId, entry.id);
+      await engine.deleteEntry(entry.folderId ?? folderId, entry.id);
+      if (!stale(gen)) set({ busy: false });
       // Re-list rather than remove locally: a concurrent edit on another
       // device can turn this delete into a delete-edit conflict, where the
       // entry is still present after the call resolves successfully. The
       // folder listing is the truth; no special-casing beyond showing it.
-      await get().refreshFolder(folderId);
+      if (onScreen(spaceId, folderId)) await get().refreshFolder(folderId);
       return true;
     } catch {
       if (!stale(gen)) set({ busy: false, error: translate("vault.error.couldnTDeleteName", { name: entry.name }) });
@@ -634,7 +713,7 @@ export async function downloadForAlbum(spaceId: string, folderId: string, fileId
   const { sink, finish, abort } = createCacheSink(target);
   inFlightDownloadAborts.add(abort);
   try {
-    await engine.downloadFileTo(folderId, fileId, sink);
+    await engine.downloadFileTo(folderId, fileId, sink, spaceId);
     if (stale(gen)) { await abort().catch(() => {}); return null; }
     return await finish();
   } catch {
@@ -646,7 +725,10 @@ export async function downloadForAlbum(spaceId: string, folderId: string, fileId
 }
 
 export async function lockVaultForPurge(accountId: string): Promise<void> {
-  await useVault.getState().lock();
+  const locked = useVault.getState().lock();
+  signedOutAt = lockGen;
+  cutShort = {};
+  await locked;
   useVault.setState({ spaces: [], hasIdentity: null });
   await deleteItem(KEY_PREFIX + accountId).catch(() => {});
   accountKey = null;

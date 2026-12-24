@@ -23,8 +23,16 @@ describe("buildLinkShareBody", () => {
     expect(buildLinkShareBody({ password: "hunter2000" })).toEqual({ password: "hunter2000" });
   });
 
-  it("drops a blank password instead of creating a 'protected' link with no password", () => {
-    expect(buildLinkShareBody({ password: "   " })).toEqual({});
+  it("refuses a password of only spaces instead of making an open link", () => {
+    for (const password of ["   ", " ".repeat(8)]) {
+      expect(() => buildLinkShareBody({ password })).toThrow("Password must be at least 8 characters");
+      expect(() => buildEmailShareBody({ emails: ["ada@example.com"], restrictToRecipients: false, password }))
+        .toThrow("Password must be at least 8 characters");
+    }
+  });
+
+  it("makes a link without a password when none was typed", () => {
+    for (const password of ["", null, undefined]) expect(buildLinkShareBody({ password })).toEqual({});
     expect(buildLinkShareBody({ password: "hunter2000" })).toEqual({ password: "hunter2000" });
   });
 
@@ -128,8 +136,10 @@ describe("buildShareUpdateBody", () => {
     expect(buildShareUpdateBody({ lockMode: "none" })).not.toHaveProperty("password");
   });
 
-  it("reads a blank password as a removal, not as a password of no characters", () => {
-    expect(buildShareUpdateBody({ password: "   " })).toEqual({ password: null });
+  it("removes the password for an empty value, and never for spaces", () => {
+    expect(buildShareUpdateBody({ password: "" })).toEqual({ password: null });
+    expect(buildShareUpdateBody({ password: null })).toEqual({ password: null });
+    expect(() => buildShareUpdateBody({ password: "   " })).toThrow("Password must be at least 8 characters");
   });
 
   it("applies the shared 8-character floor before the round trip", () => {

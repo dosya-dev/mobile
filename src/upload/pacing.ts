@@ -101,6 +101,25 @@ export function getBackupConcurrencyCap(): number {
   return getBackupHold() ? 0 : getConcurrencyCap();
 }
 
+/**
+ * Parts of one large file on their way at once. They cost no memory in
+ * JavaScript: a part is copied natively from file to file and sent from there
+ * (resumable.ts sends one at a time where that copy does not work). What a
+ * second one takes is 10 MB of cache space, so 20 MB for a file and 60 MB with
+ * BASE_CONCURRENCY of them going up.
+ */
+const PARTS_IN_FLIGHT = 2;
+
+/**
+ * How many parts of a file may go up at once right now. A file that is already
+ * on its way finishes even while uploads are slowed down or held (see the
+ * large-file loop in backup/orchestrator.ts), but then one part at a time.
+ */
+export function getPartsInFlight(backup: boolean): number {
+  const cap = backup ? getBackupConcurrencyCap() : getConcurrencyCap();
+  return cap < BASE_CONCURRENCY ? 1 : PARTS_IN_FLIGHT;
+}
+
 /** True while uploads are paused purely to let the device cool down. */
 export function isCoolingDown(): boolean {
   if (Platform.OS !== "ios") return false;

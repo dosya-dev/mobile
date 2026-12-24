@@ -28,6 +28,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { use2faStatus, useMe, TWO_FA_KEY } from "@/profile/hooks";
 import { RecoveryCodes } from "@/profile/RecoveryCodes";
 import { PasskeysSection } from "@/profile/PasskeysSection";
+import { useSignedInApps } from "@/profile/signedInApps";
 import {
   passwordRules, changePassword, enableEmail2fa, setupTotp, verifyTotp,
   disable2fa, regenerateRecoveryCodes,
@@ -207,33 +208,56 @@ function PasswordSection() {
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [saving, setSaving] = useState(false);
+  // Read when somebody starts to type: most visits to this screen are for something else.
+  const apps = useSignedInApps(!!(current || next || confirm));
 
   const save = async () => {
     if (next !== confirm) { toast(t("security.error.newPasswordsDonTMatch"), "error"); return; }
     setSaving(true);
     try {
-      await changePassword(current, next);
+      const { revokedApiKeys, disconnectedAiApps } = await changePassword(current, next, apps.signOut);
       setCurrent(""); setNext(""); setConfirm("");
-      toast(t("common.label.passwordUpdated"));
+      const lines = [t("common.label.passwordUpdated")];
+      if (revokedApiKeys > 0) {
+        lines.push(t("profile.feedback.weRemovedCountPluralOneApiKeyOtherApiKeys", { count: revokedApiKeys }));
+      }
+      const aiApps = disconnectedAiApps ?? apps.aiApps;
+      if (aiApps > 0) lines.push(t("profile.feedback.weDisconnectedCountPluralOneAiAppOtherAiApps", { count: aiApps }));
+      // Those apps have to be set up again, so the message waits to be read.
+      toast(lines.join("\n"), lines.length > 1 ? "notice" : "success");
     } catch (e) {
       toast(withOauthHint(e, t), "error");
     }
     setSaving(false);
   };
 
+  const whatStops = [
+    apps.apiKeys > 0 ? t("profile.description.appsThatUseAKeyStopWorkingUntilYouAddANewKey") : null,
+    apps.aiApps > 0 ? t("profile.description.aiAppsLoseAccessUntilYouConnectThemAgain") : null,
+  ].filter(Boolean).join("\n");
+
   return (
     <Section title={t("security.heading.password")}>
-      <View className="gap-2 px-4 py-4">
+      <View className="gap-2 px-4 pt-4">
         <TextField label={t("profile.label.currentPassword")} testID="pw-current" value={current} onChangeText={setCurrent} secureTextEntry autoCapitalize="none" textContentType="password" autoComplete="current-password" />
         <TextField label={t("common.label.newPassword")} testID="pw-new" value={next} onChangeText={setNext} secureTextEntry autoCapitalize="none" textContentType="newPassword" autoComplete="new-password" />
         <TextField label={t("common.label.confirmNewPassword")} testID="pw-confirm" value={confirm} onChangeText={setConfirm} secureTextEntry autoCapitalize="none" textContentType="newPassword" autoComplete="new-password" />
         <Text className="mb-1 text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>{passwordRules()}</Text>
+      </View>
+      {whatStops ? (
+        <SettingsRow
+          label={t("profile.label.alsoSignOutAppsAndApiKeysCountActive", { count: apps.apiKeys + apps.aiApps })}
+          description={whatStops}
+          toggle={{ testID: "pw-sign-out-apps", value: apps.signOut, onValueChange: apps.setSignOut }}
+        />
+      ) : null}
+      <View className="px-4 pb-4 pt-2">
         <Button
           title={t("common.action.updatePassword")}
           testID="pw-save"
           onPress={save}
           loading={saving}
-          disabled={!current || !next || !confirm}
+          disabled={!current || !next || !confirm || apps.reading}
         />
       </View>
     </Section>

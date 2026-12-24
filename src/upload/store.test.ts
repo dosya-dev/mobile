@@ -10,6 +10,14 @@ describe("uploadStore", () => {
     useUploadStore.getState().enqueue([mk("a"), mk("b")]);
     expect(useUploadStore.getState().items).toHaveLength(2);
   });
+  it("gives every item a key of its own on the way in, and keeps one it already has", () => {
+    const kept = { key: "11111111-1111-4111-8111-111111111111", sentFor: "these bytes" };
+    useUploadStore.getState().enqueue([mk("a"), mk("b"), { ...mk("c"), uploadKey: kept }]);
+    const keys = useUploadStore.getState().items.map((i) => i.uploadKey!);
+    expect(keys[0].key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(keys[1].key).not.toBe(keys[0].key);
+    expect(keys[2]).toBe(kept);
+  });
   it("patches an item by id", () => {
     useUploadStore.getState().enqueue([mk("a")]);
     useUploadStore.getState().patch("a", { status: "uploading", progress: 0.5 });

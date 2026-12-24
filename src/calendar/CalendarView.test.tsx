@@ -167,6 +167,61 @@ describe("CalendarView", () => {
     }
   });
 
+  describe("the month tab with a very full day", () => {
+    const COUNT = 5_000;
+    const BUSY = ics(
+      ...Array.from({ length: COUNT }, (_, i) => [
+        "BEGIN:VEVENT", `UID:e${i}`, `SUMMARY:Slot ${i}`, "DTSTART:20990107T090000Z", "DTEND:20990107T093000Z", "END:VEVENT",
+      ]).flat(),
+      "BEGIN:VEVENT", "UID:quiet", "SUMMARY:Quiet one", "DTSTART:20990108T090000Z", "DTEND:20990108T093000Z", "END:VEVENT",
+    );
+    const rows = () => screen.queryAllByTestId(/^calendar-event-\d+$/);
+    let now: jest.SpyInstance;
+    beforeEach(() => {
+      now = jest.spyOn(Date, "now").mockReturnValue(Date.UTC(2099, 0, 1, 12));
+      show(BUSY);
+      fireEvent.press(screen.getByTestId("calendar-tab-month"));
+      fireEvent.press(screen.getByTestId("calendar-day-2099-01-07"));
+    });
+    afterEach(() => now.mockRestore());
+
+    it("draws only the rows around what is on screen", () => {
+      expect(screen.getByTestId("calendar-event-0")).toBeTruthy();
+      expect(rows().length).toBeGreaterThan(5);
+      expect(rows().length).toBeLessThan(100);
+    });
+
+    it("brings the later ones up on the way down, to the very last", async () => {
+      const list = screen.getByTestId("calendar-month");
+      const last = `calendar-event-${COUNT - 1}`;
+      expect(screen.queryByTestId(last)).toBeNull();
+      const contentSize = { width: 390, height: 400 + COUNT * 60 };
+      const layoutMeasurement = { width: 390, height: 700 };
+      fireEvent(list, "layout", { nativeEvent: { layout: { x: 0, y: 0, ...layoutMeasurement } } });
+      fireEvent(list, "contentSizeChange", contentSize.width, contentSize.height);
+      fireEvent.scroll(list, { nativeEvent: { contentOffset: { x: 0, y: contentSize.height - 700 }, contentSize, layoutMeasurement } });
+      expect(await screen.findByTestId(last)).toBeTruthy();
+      expect(rows().length).toBeLessThan(400);
+    });
+
+    it("keeps the grid above the day's events, and shows another day's when it is picked", () => {
+      type Drawn = { type: unknown; props: { testID?: string } };
+      const ids: string[] = screen.getByTestId("calendar-month")
+        .findAll((n: Drawn) => typeof n.type === "string" && /^calendar-(day|event)-/.test(n.props.testID ?? ""))
+        .map((n: Drawn) => n.props.testID);
+      const firstEvent = ids.findIndex((id) => id.startsWith("calendar-event-"));
+      expect(ids.slice(0, firstEvent)).toHaveLength(35);
+      expect(ids.slice(0, firstEvent).every((id) => id.startsWith("calendar-day-"))).toBe(true);
+      expect(ids.slice(firstEvent).every((id) => id.startsWith("calendar-event-"))).toBe(true);
+      fireEvent.press(screen.getByTestId("calendar-day-2099-01-08"));
+      expect(rows()).toHaveLength(1);
+      expect(screen.getByText("Quiet one")).toBeTruthy();
+      fireEvent.press(screen.getByTestId("calendar-day-2099-01-09"));
+      expect(rows()).toHaveLength(0);
+      expect(screen.getByTestId("calendar-day-2099-01-09").props.accessibilityState).toEqual({ selected: true });
+    });
+  });
+
   it("shows a file with one event as a card with its actions", () => {
     show(SINGLE, { name: "invite.ics" });
     expect(screen.getByTestId("calendar-single")).toBeTruthy();

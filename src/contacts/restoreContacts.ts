@@ -48,6 +48,9 @@ export async function restoreContacts(localVcfUri: string): Promise<RestoreResul
     throw new Error(t("common.error.contactsPermissionWasDenied"));
   }
   const contacts = parseVCards(await readRestorableVcf(localVcfUri));
+  if (contacts.length > MAX_RESTORE_CONTACTS) {
+    throw new Error(t("contacts.error.thisBackupIsTooLargeToRestoreOnThisPhone"));
+  }
   let added = 0;
   let failed = 0;
   for (const c of contacts) {

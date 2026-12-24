@@ -17,6 +17,7 @@ import { stagePalette } from "@/viewer/stageTheme";
 import { useVault } from "@/vault/store";
 import type { VaultEntry } from "@/vault/engine";
 import { TransferBar } from "@/vault/ui/TransferBar";
+import { useSpaceHere } from "@/vault/ui/useSpaceHere";
 import { mimeFromName, extOf } from "@/vault/ui/mime";
 import { useT } from "@/lib/i18n";
 import { IconButton } from "@/ui/IconButton";
@@ -30,8 +31,9 @@ import { IconButton } from "@/ui/IconButton";
  */
 export default function VaultFileScreen() {
   const t = useT();
-  const { spaceId, folderId, entryId, name, size } = useLocalSearchParams<{
-    spaceId: string; folderId: string; entryId: string; name: string; size?: string;
+  // The folder of the web and desktop apps at the top of a Space has no name: an empty one may not arrive.
+  const { spaceId, folderId = "", entryId, name, size } = useLocalSearchParams<{
+    spaceId: string; folderId?: string; entryId: string; name: string; size?: string;
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -46,6 +48,7 @@ export default function VaultFileScreen() {
   // playing video with "still loading".
   const [openedUri, setOpenedUri] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const here = useSpaceHere(spaceId);
 
   const parsedSize = Number.parseInt(size ?? "", 10);
   const entry: VaultEntry = useMemo(
@@ -76,7 +79,7 @@ export default function VaultFileScreen() {
   // The Space has to be the open one before the bytes are asked for: the cache
   // path is keyed by it, and the engine serves from whichever Space is open.
   useEffect(() => {
-    if (status !== "unlocked") return;
+    if (status !== "unlocked" || !here) return;
     const target = `${spaceId}/${folderId}/${entryId}`;
     if (started.current?.target !== target) {
       started.current = {
@@ -97,7 +100,7 @@ export default function VaultFileScreen() {
       setFailed(uri === null);
     });
     return () => { cancelled = true; };
-  }, [spaceId, folderId, entryId, entry, status]);
+  }, [spaceId, folderId, entryId, entry, status, here]);
 
   const mimeType = mimeFromName(name);
   const extension = extOf(name);
@@ -123,6 +126,9 @@ export default function VaultFileScreen() {
       toast(e instanceof Error ? translateExternal(e.message) : t("common.error.couldnTShareThisFile"), "error");
     }
   };
+
+  // On its way back to the front screen (useSpaceHere).
+  if (!here) return <View className="flex-1" style={{ backgroundColor: palette.bg }} />;
 
   // This file's own download, not everything in flight: an upload still
   // running in the folder behind this screen is not what the stage is waiting

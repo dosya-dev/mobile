@@ -1,3 +1,4 @@
+import { foldForMatch } from "@/lib/fold";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, Switch, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
@@ -11,18 +12,22 @@ import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useSheetBottomPad } from "@/ui/sheetInsets";
 import { useT } from "@/lib/i18n";
+import type { MessageKey } from "@/i18n/keys";
 import { getTeam } from "@/workspace/api";
+import { memberRefusal, useMemberDraft, type ShareMember, type ShareRole } from "./useMemberDraft";
 
-export type ShareRole = "viewer" | "contributor" | "editor";
-export interface ShareMember { principal_type: "user" | "workspace"; principal_id: string; role: ShareRole }
+export type { ShareMember, ShareRole } from "./useMemberDraft";
 
 /**
  * Who can open something shared by its owner: "Everyone in <workspace>" plus
  * people picked from the workspace roster, each with a role. The caller owns
  * the wording that is about its content (title, footnote, the count line, the
- * role labels) and the write (`onSave`); the sheet only edits the principal list.
+ * role labels, a full list), reading the list again when the sheet opens, and
+ * the write (`onSave`); the sheet only edits the principal list. When the
+ * server refuses it, the sheet says why and goes on from the list as it is by
+ * then.
  */
-export function MembersSheet({ visible, wsId, workspaceName, ownerId, members, roles, title, footnote, countLabel, onSave, onClose }: {
+export function MembersSheet({ visible, wsId, workspaceName, ownerId, members, roles, title, footnote, full, countLabel, onSave, onReread, onClose }: {
   visible: boolean;
   wsId: string;
   workspaceName: string;
@@ -31,60 +36,67 @@ export function MembersSheet({ visible, wsId, workspaceName, ownerId, members, r
   roles: { value: ShareRole; label: string }[];
   title: string;
   footnote?: string;
+  /** The sentence for a list with no place left. */
+  full: MessageKey;
   /** The line under "Everyone in <workspace>": how many people can open it. */
   countLabel?: (count: number) => string;
-  onSave: (members: ShareMember[]) => Promise<void>;
+  /** `base` is the list the edit was made on: send both, so that only what was changed here is applied. */
+  onSave: (members: ShareMember[], base: ShareMember[]) => Promise<void>;
+  /** The list as the server has it now, read again after it refused a save. */
+  onReread: () => Promise<readonly ShareMember[] | undefined>;
   onClose: () => void;
 }) {
   const t = useT();
   const { tokens } = useColorTheme();
   const pad = useSheetBottomPad();
-  // Same key as the Team screen, so the two share one cache.
-  const team = useQuery({ queryKey: ["team", wsId], enabled: visible, queryFn: () => getTeam(wsId) });
-  const [everyone, setEveryone] = useState(false);
-  const [picked, setPicked] = useState<Map<string, ShareRole>>(() => new Map());
-  const [query, setQuery] = useState("");
+  // Same key as the Team screen, so the two share one cache. Asked again at
+  // every opening: names read earlier do not know somebody who joined since.
+  const team = useQuery({ queryKey: ["team", wsId], enabled: visible, queryFn: () => getTeam(wsId), staleTime: 0 });
   const [saving, setSaving] = useState(false);
-
-  // Start from what is stored each time the sheet opens.
-  useEffect(() => {
-    if (!visible) return;
-    setEveryone(members.some((x) => x.principal_type === "workspace"));
-    setPicked(new Map(members.filter((x) => x.principal_type === "user").map((x) => [x.principal_id, x.role])));
-    setQuery("");
-  }, [visible, members]);
+  const draft = useMemberDraft(visible, members, saving);
+  const { base, everyone, picked } = draft;
+  const [query, setQuery] = useState("");
+  useEffect(() => { if (visible) setQuery(""); }, [visible]);
 
   const roster = useMemo(() => (team.data?.members ?? []).filter((p) => p.user_id !== ownerId), [team.data, ownerId]);
   const byId = useMemo(() => new Map(roster.map((p) => [p.user_id, p])), [roster]);
   const defaultRole = roles[0]?.value ?? "viewer";
   const addRole = roles.find((r) => r.value === "contributor")?.value ?? defaultRole;
-  const q = query.trim().toLowerCase();
-  const matches = q ? roster.filter((p) => !picked.has(p.user_id) && `${p.name} ${p.email}`.toLowerCase().includes(q)) : [];
-  // Stored people who left the workspace are not listed once the roster loaded.
-  const withAccess = [...picked].filter(([id]) => !team.isSuccess || byId.has(id));
+  const q = foldForMatch(query.trim());
+  const matches = q ? roster.filter((p) => !picked.has(p.user_id) && foldForMatch(`${p.name} ${p.email}`).includes(q)) : [];
+  const listed = [...picked].filter(([id]) => id !== ownerId);
+  // Stored people who left the workspace are not shown once the names of this
+  // opening are in (their row goes with the next save). Until then everybody
+  // is: it may be somebody who just joined.
+  const namesKnown = team.isSuccess && team.fetchStatus === "idle";
+  const withAccess = listed.filter(([id]) => !namesKnown || byId.has(id));
   const count = everyone ? (team.data?.members.length ?? 0) : withAccess.length + 1;
 
-  const setRole = (id: string, role: ShareRole) => setPicked((prev) => new Map(prev).set(id, role));
-  const remove = (id: string) => setPicked((prev) => { const n = new Map(prev); n.delete(id); return n; });
-
   const save = async () => {
-    const next: ShareMember[] = withAccess.map(([id, role]) => ({ principal_type: "user", principal_id: id, role }));
+    const next: ShareMember[] = listed.map(([id, role]) => ({ principal_type: "user", principal_id: id, role }));
     if (everyone) {
-      const kept = members.find((x) => x.principal_type === "workspace")?.role ?? defaultRole;
+      const kept = base.find((x) => x.principal_type === "workspace")?.role ?? defaultRole;
       next.push({ principal_type: "workspace", principal_id: wsId, role: kept });
     }
     setSaving(true);
     try {
-      await onSave(next);
+      await onSave(next, base);
       onClose();
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("common.error.somethingWentWrong"), "error");
+      const refusal = memberRefusal(e, full);
+      toast(refusal?.reason ? t(refusal.reason) : e instanceof Error ? e.message : t("common.error.somethingWentWrong"), "error");
+      if (refusal) {
+        void team.refetch();
+        draft.goOn(base, refusal.gone, onReread());
+      }
     } finally {
       setSaving(false);
     }
   };
 
   const everyoneLabel = t("sharing.label.everyoneInWorkspace", { workspace: workspaceName });
+  // Nothing can be changed while a save runs, and it looks like it.
+  const dim = saving ? " opacity-60" : "";
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View className="flex-1 justify-end bg-black/40">
@@ -93,28 +105,31 @@ export function MembersSheet({ visible, wsId, workspaceName, ownerId, members, r
           <SheetHandle onDismiss={onClose} className="px-5 pt-2.5">
             <Text className="pb-3 pt-1 text-lg text-foreground" style={{ fontFamily: fonts.bold }} accessibilityRole="header">{title}</Text>
           </SheetHandle>
-          <View className="mx-5 mb-2 min-h-[44px] flex-row items-center gap-2 rounded-xl bg-muted px-3">
+          <View className={`mx-5 mb-2 min-h-[44px] flex-row items-center gap-2 rounded-xl bg-muted px-3${dim}`}>
             <Icon name="search" size={18} color={tokens.mutedForeground} />
             <TextInput
               testID="members-search"
               value={query}
               onChangeText={setQuery}
+              editable={!saving}
               placeholder={t("sharing.placeholder.addPeople")}
               placeholderTextColor={tokens.mutedForeground}
               accessibilityLabel={t("sharing.placeholder.addPeople")}
+              accessibilityState={{ disabled: saving }}
               autoCapitalize="none"
               autoCorrect={false}
               className="min-h-[44px] flex-1 text-[15px] text-foreground"
             />
           </View>
-          <ScrollView className="max-h-[400px]" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ScrollView className={`max-h-[400px]${dim}`} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             {matches.map((p) => (
               <Pressable
                 key={p.user_id}
                 testID={`members-add-${p.user_id}`}
                 accessibilityRole="button"
                 accessibilityLabel={t("sharing.accessibility.addPersonName", { name: p.name || p.email })}
-                onPress={() => { setRole(p.user_id, addRole); setQuery(""); }}
+                disabled={saving}
+                onPress={() => { draft.setPerson(p.user_id, addRole); setQuery(""); }}
                 className="min-h-[52px] flex-row items-center gap-3 px-5 py-2"
               >
                 <Avatar initials={p.name || p.email} color={tokens.muted} textColor={tokens.mutedForeground} size={36} radius={18} />
@@ -133,7 +148,7 @@ export function MembersSheet({ visible, wsId, workspaceName, ownerId, members, r
                 <Text className="text-[15px] text-foreground" style={{ fontFamily: fonts.medium }} numberOfLines={2}>{everyoneLabel}</Text>
                 {countLabel ? <Text testID="members-count" className="text-xs text-muted-foreground">{countLabel(count)}</Text> : null}
               </View>
-              <Switch testID="members-everyone" value={everyone} onValueChange={setEveryone} accessibilityLabel={everyoneLabel} trackColor={{ true: tokens.primary, false: tokens.input }} />
+              <Switch testID="members-everyone" value={everyone} disabled={saving} onValueChange={draft.setEveryone} accessibilityLabel={everyoneLabel} trackColor={{ true: tokens.primary, false: tokens.input }} />
             </View>
             <View className="mx-5 my-1 h-px bg-border" />
             {team.isLoading ? <ActivityIndicator className="py-4" /> : null}
@@ -148,7 +163,7 @@ export function MembersSheet({ visible, wsId, workspaceName, ownerId, members, r
                   <View className="min-h-[44px] flex-row items-center gap-3">
                     <Avatar initials={name} color={tokens.muted} textColor={tokens.mutedForeground} size={36} radius={18} />
                     <Text className="min-w-0 flex-1 text-[15px] text-foreground" style={{ fontFamily: fonts.medium }} numberOfLines={1}>{name}</Text>
-                    <Pressable testID={`members-remove-${id}`} accessibilityRole="button" accessibilityLabel={t("sharing.accessibility.removePersonName", { name })} onPress={() => remove(id)} hitSlop={4} className="h-11 w-11 items-center justify-center">
+                    <Pressable testID={`members-remove-${id}`} accessibilityRole="button" accessibilityLabel={t("sharing.accessibility.removePersonName", { name })} disabled={saving} onPress={() => draft.setPerson(id, null)} hitSlop={4} className="h-11 w-11 items-center justify-center">
                       <Icon name="close" size={20} color={tokens.mutedForeground} />
                     </Pressable>
                   </View>
@@ -162,7 +177,8 @@ export function MembersSheet({ visible, wsId, workspaceName, ownerId, members, r
                           accessibilityRole="radio"
                           accessibilityState={{ checked: on }}
                           accessibilityLabel={`${name}: ${r.label}`}
-                          onPress={() => setRole(id, r.value)}
+                          disabled={saving}
+                          onPress={() => draft.setPerson(id, r.value)}
                           className={`min-h-[36px] justify-center rounded-full px-3 ${on ? "bg-primary" : "bg-muted"}`}
                         >
                           <Text className="text-[13px]" style={{ color: on ? tokens.primaryForeground : tokens.foreground, fontFamily: fonts.medium }}>{r.label}</Text>

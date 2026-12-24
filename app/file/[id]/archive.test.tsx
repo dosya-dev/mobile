@@ -4,7 +4,7 @@ import type { ArchiveEntry } from "@/archive/archiveTree";
 
 const mockBack = jest.fn();
 const mockPush = jest.fn();
-let mockParams: Record<string, string> = { id: "f1", name: "photos.zip" };
+let mockParams: Record<string, string> = { id: "f1", name: "photos.zip", version: "1" };
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
   router: { back: (...a: unknown[]) => mockBack(...a), push: (...a: unknown[]) => mockPush(...a) },
@@ -39,13 +39,13 @@ const entries: ArchiveEntry[] = [
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockParams = { id: "f1", name: "photos.zip" };
+  mockParams = { id: "f1", name: "photos.zip", version: "1" };
   useArchiveSaveStore.getState().take();
 });
 
 it("names disk images in the 422 message when the file is a .img that is not ISO 9660", async () => {
   const { ApiError } = require("@/api/errors");
-  mockParams = { id: "f1", name: "floppy.img" };
+  mockParams = { id: "f1", name: "floppy.img", version: "1" };
   mockApiRequest.mockRejectedValueOnce(new ApiError(
     "This file is not an ISO 9660 disk image. Raw disk images (FAT, ext4, NTFS) are not supported yet.", 422,
   ));
@@ -68,7 +68,7 @@ describe("saving into dosya", () => {
 
     expect(mockPush).toHaveBeenCalledWith("/pick-archive-destination");
     expect(useArchiveSaveStore.getState().take()).toEqual({
-      fileId: "f1", archiveName: "photos.zip", version: undefined, kind: "entry", index: 2, name: "readme.txt",
+      fileId: "f1", archiveName: "photos.zip", from: "version=1", kind: "entry", index: 2, name: "readme.txt",
     });
   });
 
@@ -220,11 +220,16 @@ it("asks for the version it was given, in the index and in the entry it opens", 
   expect((mockDownloadToCache.mock.calls[0] as [string])[0]).toContain("version=2");
 });
 
-it("omits the version entirely when none was given", async () => {
+it("hands the version it was given to a save, for one file and for a folder", async () => {
+  mockParams = { id: "f1", name: "photos.zip", version: "2" };
   mockApiRequest.mockResolvedValue({ archiveSize: 9999, totalEntries: 3, truncated: false, entries });
   render(<ArchiveRoute />);
   await waitFor(() => screen.getByText("readme.txt"));
-  expect(mockApiRequest).toHaveBeenCalledWith("/api/files/f1/archive");
+
+  fireEvent.press(screen.getByTestId("archive-save-readme.txt"));
+  expect(useArchiveSaveStore.getState().take()).toMatchObject({ kind: "entry", from: "version=2" });
+  fireEvent.press(screen.getByTestId("archive-save-all"));
+  expect(useArchiveSaveStore.getState().take()).toMatchObject({ kind: "folder", from: "version=2" });
 });
 
 describe("drilling into a directory", () => {

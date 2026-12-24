@@ -10,6 +10,7 @@ export interface LivePairFields {
   id: string;
   live_video_id?: string | null;
   live_photo_id?: string | null;
+  live_video_photo_id?: string | null;
 }
 
 export function isLiveStill(f: LivePairFields): boolean {
@@ -18,6 +19,18 @@ export function isLiveStill(f: LivePairFields): boolean {
 
 export function isLiveTwin(f: LivePairFields): boolean {
   return typeof f.live_photo_id === "string" && f.live_photo_id.length > 0;
+}
+
+/**
+ * The video that goes along when this photo is moved, copied or deleted. Two
+ * photos of one name (an original and its JPEG export) both play the same
+ * video, but it belongs to one of them, and the server says to which. The
+ * other goes alone, or it would take the video away from its photo. (This app
+ * only: web and desktop do not read live_video_photo_id yet.)
+ */
+export function travellingVideoId(f: LivePairFields): string | null {
+  if (!isLiveStill(f)) return null;
+  return f.live_video_photo_id && f.live_video_photo_id !== f.id ? null : f.live_video_id!;
 }
 
 /** Grid order: every twin whose still is in the list disappears. */

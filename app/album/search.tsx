@@ -134,7 +134,7 @@ function personaItem(r: PhotoRow, wsId: string): SearchItem {
     id: r.id, name: r.name ?? "", size_bytes: r.size_bytes ?? 0, mime_type: r.mime_type ?? "", extension: r.extension ?? null,
     created_at: created, updated_at: r.updated_at ?? created, current_version: r.current_version ?? 1,
     lock_mode: r.lock_mode ?? "none", is_hidden: r.is_hidden ?? 0, share_count: 0, comment_count: 0,
-    folder_id: r.folder_id, workspace_id: wsId, uploaded_by: r.uploaded_by ?? null,
+    folder_id: r.folder_id, workspace_id: wsId, uploaded_by: r.uploaded_by ?? null, live_video_id: r.live_video_id, live_video_photo_id: r.live_video_photo_id,
     taken_at: Number(r.taken_at ?? created),
   } as SearchItem;
 }

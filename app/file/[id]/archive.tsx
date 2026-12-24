@@ -10,6 +10,10 @@
 // that is the server's contract (see archive-tree.ts) and the reason
 // traversal is unreachable here. `onOpenFile`/`onOpenDir` below always take
 // the TreeNode itself; nothing reconstructs a path to look an entry up by.
+//
+// An index only means something inside one version of the archive: the same
+// number is another file in the next one. So the list, and everything opened,
+// shared or saved from it, name the version the list came from (`index.from`).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, BackHandler, Image, Modal, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -20,6 +24,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { apiRequest } from "@/api/client";
 import { ApiError, API_BASE_URL } from "@/api";
 import { getAccessToken } from "@/auth/authStore";
+import { getVersions } from "@/files/api";
 import { downloadToCache, shareFile } from "@/files/download";
 import { fileKind, formatBytes } from "@/files/format";
 import { fonts } from "@/theme/fonts";
@@ -29,7 +34,7 @@ import { formatNumber, localDigits } from "@/lib/format-locale";
 import { stagePalette, CHROME_SCRIM } from "@/viewer/stageTheme";
 import { buildArchiveTree, type ArchiveEntry, type TreeNode } from "@/archive/archiveTree";
 import { ArchiveList } from "@/archive/ArchiveList";
-import { planFolderSave, MAX_FOLDER_SAVE_FILES } from "@/archive/archiveSave";
+import { planFolderSave, MAX_FOLDER_SAVE_FILES, VERSION_GONE } from "@/archive/archiveSave";
 import { useArchiveSaveStore, type ArchiveSaveJob } from "@/archive/archiveSaveStore";
 import { IconButton } from "@/ui/IconButton";
 import { EmptyState, ErrorState } from "@/ui/EmptyState";
@@ -44,6 +49,11 @@ interface ArchiveIndex {
   entries: ArchiveEntry[];
 }
 
+/** An index with the version it was read from, and `from`: that version (and the
+ *  unlock token, for a locked file) as the query every request for one of its
+ *  entries carries. */
+type ShownIndex = ArchiveIndex & { version: string; from: string };
+
 /**
  * `download` is not a formatting detail - it is the whole permission story.
  *
@@ -57,15 +67,28 @@ interface ArchiveIndex {
  * that feeds the OS share sheet, with its Save to Files and AirDrop - asks
  * WITH it, and lets the server refuse.
  *
- * `version` is the other half: both archive routes accept `?version=N` (see
- * the api's resolve-viewable.ts) and both answer `Cache-Control: private,
- * max-age=3600` with no cache-buster, so an unversioned URL both ignores which
- * version was asked for and keeps serving a re-uploaded zip's old contents for
- * up to an hour. The server's cache key is version-specific already.
+ * `from` is the other half (see ShownIndex). Without a version the server
+ * reads the index against whatever is newest at that moment, which is another
+ * file once the archive was uploaded again. Naming it also keeps the hour of
+ * private caching on these answers right.
  */
-function entryUrl(fileId: string, index: number, download = false, version?: string): string {
-  const v = version ? `&version=${version}` : "";
-  return `${API_BASE_URL}/api/files/${fileId}/archive/entry?i=${index}${download ? "&dl=1" : ""}${v}`;
+function entryUrl(fileId: string, index: number, from: string, download = false): string {
+  return `${API_BASE_URL}/api/files/${fileId}/archive/entry?i=${index}${download ? "&dl=1" : ""}&${from}`;
+}
+
+/**
+ * Whether the server has removed this version. It answers a transfer with the
+ * same 404 when the archive is in the trash, or in a folder that lets people
+ * look but take nothing along. The list of versions tells them apart; when that
+ * cannot be read either, nobody can say the version is gone.
+ */
+async function isVersionGone(fileId: string, version: string, ut?: string): Promise<boolean> {
+  try {
+    const { versions } = await getVersions(fileId, ut);
+    return versions.length > 0 && versions.every((v) => String(v.version_number) !== version);
+  } catch {
+    return false;
+  }
 }
 
 function extOf(name: string): string | null {
@@ -78,11 +101,9 @@ const isDiskImageName = (name: string) => DISK_IMAGE_EXTS.has((extOf(name) ?? ""
 
 export default function ArchiveRoute() {
   const t = useT();
-  // `version` is optional and absent today - the file screen shows the current
-  // version and pushes here without one - but the route accepts it so a link
-  // that names a version lists and opens THAT version's entries rather than
-  // silently answering with the latest.
-  const { id, name, version } = useLocalSearchParams<{ id: string; name?: string; version?: string }>();
+  // `version` is the one the file screen shows, `ut` the unlock token of a
+  // locked file that was opened with its password. A link may carry neither.
+  const { id, name, version, ut } = useLocalSearchParams<{ id: string; name?: string; version?: string; ut?: string }>();
   const { scheme, tokens } = useColorTheme();
   // The image-preview modal is a stage, same as the viewer's own ImageStage -
   // it holds nothing but the file, so it takes the app's fixed dark stage
@@ -90,27 +111,33 @@ export default function ArchiveRoute() {
   const palette = stagePalette(scheme);
   const archiveName = name || t("archive.label.thisArchive");
 
-  const [index, setIndex] = useState<ArchiveIndex | null>(null);
+  const [index, setIndex] = useState<ShownIndex | null>(null);
   // The failure KIND, not its sentence: the text is produced at render so it follows the language.
-  const [error, setError] = useState<{ kind: "disk" | "zip" | "tooLarge" | "failed"; serverMessage: string } | null>(null);
+  const [error, setError] = useState<{ kind: "disk" | "zip" | "tooLarge" | "gone" | "failed"; serverMessage: string } | null>(null);
   // The path stack, by directory NAME - display and navigation only. The
   // server is never asked for a path; every fetch below is by index.
   const [path, setPath] = useState<string[]>([]);
   const [preview, setPreview] = useState<TreeNode | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
 
-  // A new archive - or a new VERSION of the same one - starts with a clean
-  // index/error, since a different version is a different set of entries and
-  // the old index does not describe it. State is adjusted during render on
-  // that key changing (the same React-documented pattern the web and desktop
-  // copies use for prevFileId - see file-viewer.tsx) rather than in the effect
-  // below, so the effect is left doing only the fetch.
-  const key = `${id}:${version ?? ""}`;
+  // Set by "Open newer version" once the version the route names is gone.
+  const [newest, setNewest] = useState(false);
+
+  // A new archive - or a new VERSION of the same one - starts clean, since a
+  // different version is a different set of entries and neither the old index,
+  // nor the folder or the picture open in it, describes it. State is adjusted
+  // during render on that key changing (the same React-documented pattern the
+  // web and desktop copies use for prevFileId - see file-viewer.tsx) rather
+  // than in the effect below, so the effect is left doing only the fetch.
+  const key = `${id}:${version ?? ""}:${ut ?? ""}`;
   const [prevKey, setPrevKey] = useState(key);
   if (prevKey !== key) {
     setPrevKey(key);
     setIndex(null);
     setError(null);
+    setPath([]);
+    setPreview(null);
+    setNewest(false);
   }
 
   // Bumped by Try again on a failed request, to run the fetch below once more.
@@ -119,28 +146,38 @@ export default function ArchiveRoute() {
 
   useEffect(() => {
     let cancelled = false;
-    apiRequest<ArchiveIndex>(`/api/files/${id}/archive${version ? `?version=${version}` : ""}`)
-      .then((data) => {
-        if (!cancelled) setIndex(data);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        // 422 means the file itself is not a valid zip (or, for a .iso/.img,
-        // not an ISO 9660 image - and the server's sentence says which raw
-        // formats it cannot read, so that travels along); 413 means a valid
-        // archive the server declined to index. Every other status is a
-        // request problem.
-        const status = err instanceof ApiError ? err.status : null;
-        const disk = isDiskImageName(archiveName);
-        setError({
-          kind: status === 422 ? (disk ? "disk" : "zip") : status === 413 ? "tooLarge" : "failed",
-          serverMessage: err instanceof ApiError ? err.message : "",
-        });
+    const load = async () => {
+      // The server takes anything but a number for "the newest", so only a
+      // number counts as told. Not told, the screen finds out first.
+      const told = !newest && version && /^[1-9]\d*$/.test(version) ? version : null;
+      const shown = told ?? String((await getVersions(id, ut)).current);
+      if (cancelled) return;
+      const from = `version=${shown}${ut ? `&ut=${encodeURIComponent(ut)}` : ""}`;
+      const data = await apiRequest<ArchiveIndex>(`/api/files/${id}/archive?${from}`);
+      if (!cancelled) setIndex({ ...data, version: shown, from });
+    };
+    load().catch((err: unknown) => {
+      if (cancelled) return;
+      // 422 means the file itself is not a valid zip (or, for a .iso/.img,
+      // not an ISO 9660 image - and the server's sentence says which raw
+      // formats it cannot read, so that travels along); 413 means a valid
+      // archive the server declined to index. A version can be gone from the
+      // server. Every other status is a request problem.
+      const status = err instanceof ApiError ? err.status : null;
+      const serverMessage = err instanceof ApiError ? err.message : "";
+      const disk = isDiskImageName(archiveName);
+      setError({
+        kind: status === 422 ? (disk ? "disk" : "zip")
+          : status === 413 ? "tooLarge"
+          : serverMessage === VERSION_GONE ? "gone"
+          : "failed",
+        serverMessage,
       });
+    });
     return () => {
       cancelled = true;
     };
-  }, [id, version, attempt]);
+  }, [id, version, ut, newest, attempt]);
 
   const tree = useMemo(() => (index ? buildArchiveTree(index.entries) : []), [index]);
 
@@ -179,9 +216,13 @@ export default function ArchiveRoute() {
     setPath((p) => [...p, node.name]);
   }, []);
 
+  // What every request for an entry carries. Null until there is a list, and
+  // without a list there is nothing to press.
+  const from = index?.from ?? null;
+
   const onOpenFile = useCallback(
     (node: TreeNode) => {
-      if (node.index === null) return;
+      if (node.index === null || !index) return;
       const kind = fileKind("", extOf(node.name));
       if (kind === "image") {
         setPreview(node);
@@ -199,26 +240,30 @@ export default function ArchiveRoute() {
       // The server is what enforces it; this asks the question honestly.
       setOpening(node.name);
       const authToken = getAccessToken();
-      downloadToCache(entryUrl(id, node.index, true, version), node.name, {
+      downloadToCache(entryUrl(id, node.index, index.from, true), node.name, {
         headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
       })
         .then((uri) => shareFile(uri))
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
           // A refusal is not a failed transfer, and must not be reported as
           // one - retrying will never help. The wording holds for every 403
           // this route can send back (view-only, a lock, folder confinement,
-          // a missing permission) without guessing which one it was.
+          // a missing permission) without guessing which one it was. A 404 can
+          // be about the version or about the archive itself.
           const status = err instanceof ApiError ? err.status : null;
+          const gone = status === 404 && (await isVersionGone(id, index.version, ut));
           toast(
             status === 403
               ? t("archive.status.youDonTHavePermissionToSaveOrShareThisEntry")
-              : t("archive.error.thisEntryCouldNotBeTransferred"),
+              : gone
+                ? t("archive.error.thisVersionNoLongerExists")
+                : t("archive.error.thisEntryCouldNotBeTransferred"),
             "error",
           );
         })
         .finally(() => setOpening(null));
     },
-    [id, version, t],
+    [id, ut, index, t],
   );
 
   // Saving INTO dosya. The server saves one entry per request; a folder is
@@ -230,6 +275,7 @@ export default function ArchiveRoute() {
     router.push("/pick-archive-destination");
   }, []);
   const startFolderSave = useCallback((nodes: TreeNode[], rootName: string) => {
+    if (from === null) return;
     const plan = planFolderSave(nodes, rootName);
     if ("tooMany" in plan) {
       toast(
@@ -241,18 +287,18 @@ export default function ArchiveRoute() {
       );
       return;
     }
-    startSave({ fileId: id, archiveName, version, kind: "folder", plan });
-  }, [id, archiveName, version, startSave, t]);
+    startSave({ fileId: id, archiveName, from, kind: "folder", plan });
+  }, [id, archiveName, from, startSave, t]);
   const onSaveNode = useCallback((node: TreeNode) => {
     if (node.kind === "dir") {
       startFolderSave(node.children, node.name);
       return;
     }
-    if (node.index === null) return;
+    if (node.index === null || from === null) return;
     // The tree's CLEANED name travels as the override, so the file that lands
     // carries the name the user tapped, not a spoofed raw entry name.
-    startSave({ fileId: id, archiveName, version, kind: "entry", index: node.index, name: node.name });
-  }, [id, archiveName, version, startSave, startFolderSave]);
+    startSave({ fileId: id, archiveName, from, kind: "entry", index: node.index, name: node.name });
+  }, [id, archiveName, from, startSave, startFolderSave]);
   const archiveBaseName = archiveName.replace(/\.[^.]+$/, "") || archiveName;
 
   const currentDirName = path.length > 0 ? path[path.length - 1]! : archiveName;
@@ -323,6 +369,16 @@ export default function ArchiveRoute() {
       {error?.kind === "failed" ? (
         // A request problem: the one failure where trying again can help.
         <ErrorState testID="archive-error" onRetry={retry} />
+      ) : error?.kind === "gone" ? (
+        <EmptyState
+          testID="archive-error"
+          error
+          icon="archive-outline"
+          cards="files"
+          title={t("archive.error.weCanTOpenThisArchive")}
+          body={t("archive.error.thisVersionNoLongerExists")}
+          primary={{ label: t("offline.action.openNewerVersion"), onPress: () => { setNewest(true); retry(); } }}
+        />
       ) : error ? (
         // The file itself: not a zip, not a disk image we read, or too large
         // to list. Trying again changes nothing, so there is no button.
@@ -396,7 +452,7 @@ export default function ArchiveRoute() {
                 color={palette.fg}
               />
             </View>
-            {preview && preview.index !== null && (
+            {preview && preview.index !== null && from !== null && (
               <>
                 <View className="flex-1 items-center justify-center px-4">
                   <Image
@@ -405,7 +461,7 @@ export default function ArchiveRoute() {
                     // not folded into the URL - a bare uri string carries no
                     // Authorization at all and the preview fails to load.
                     source={{
-                      uri: entryUrl(id, preview.index, false, version),
+                      uri: entryUrl(id, preview.index, from),
                       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
                     }}
                     resizeMode="contain"

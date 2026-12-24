@@ -29,6 +29,10 @@ jest.mock("@/backup/background", () => ({
   runLaunchBackup: jest.fn(async () => {}),
 }));
 
+// Sign-outs the server has not confirmed (src/auth/pendingSignOut.ts) are tested
+// on their own.
+jest.mock("@/auth/pendingSignOut", () => ({ rememberSignOut: jest.fn(async () => {}), watchPendingSignOuts: jest.fn(() => jest.fn()) }));
+
 // The gates each withhold their children behind an async check; the Stack's
 // screen ORDER is what the test below is about, so pass them through.
 jest.mock("@/auth/AppLockGate", () => ({ AppLockGate: ({ children }: { children: React.ReactNode }) => children }));

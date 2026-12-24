@@ -57,11 +57,15 @@ function toRecord(item: UploadItem): UploadItem {
     ...(item.error !== undefined ? { error: item.error } : {}),
     ...(item.errorMessage ? { errorMessage: item.errorMessage } : {}),
     ...(item.versionOfFileId !== undefined ? { versionOfFileId: item.versionOfFileId } : {}),
+    ...(item.expectedVersion !== undefined ? { expectedVersion: item.expectedVersion } : {}),
     ...(item.sourceCreatedAt !== undefined ? { sourceCreatedAt: item.sourceCreatedAt } : {}),
     ...(item.sourceModifiedAt !== undefined ? { sourceModifiedAt: item.sourceModifiedAt } : {}),
     // A fact about the server, not about this process: resuming a part-uploaded
     // video after a relaunch is the whole point of keeping it.
     ...(item.resumableSession ? { resumableSession: item.resumableSession } : {}),
+    // The same goes for a small file's key: sent again under it, a file whose
+    // answer was lost with the app is not stored a second time.
+    ...(item.uploadKey ? { uploadKey: item.uploadKey } : {}),
   };
 }
 
@@ -144,12 +148,15 @@ export function hydrateUploadQueue(): Promise<Set<string>> {
             continue;
           }
           if (item.status === "uploading") {
-            // An `uploading` row is NOT safe to re-queue. The file was on the
+            // An `uploading` row is not re-queued on its own. The file was on the
             // wire when the process died, and the write below it is debounced -
-            // so the transfer may well have COMPLETED server-side, and starting
-            // it again would put a second copy in the workspace under the user's
-            // nose. Offer it instead: an error row the dock can retry with one
-            // tap, where a duplicate is the user's choice rather than ours.
+            // so the transfer may well have COMPLETED server-side. A small file
+            // goes out again under its key and is answered with the stored one,
+            // but the server knows a key for a day only, and a file sent through
+            // init has none: starting that again would put a second copy in the
+            // workspace under the user's nose. Offer it instead: an error row the
+            // dock can retry with one tap, where that is the user's choice
+            // rather than ours.
             restored.push({ ...item, status: "error", progress: 0, ...errorInterrupted() });
             kept.add(item.uri);
             continue;

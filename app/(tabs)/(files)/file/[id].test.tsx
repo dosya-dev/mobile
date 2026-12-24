@@ -36,8 +36,10 @@ const BASE = {
 const mockRefetch = jest.fn();
 let mockFileError = false;
 let mockFileErrorObj: unknown = null;
+// The row of a listing standing in for the record until the server has answered.
+let mockFileStandIn = false;
 jest.mock("@/files/hooks", () => ({
-  useFile: () => ({ data: mockFile, isLoading: false, isError: mockFileError, error: mockFileErrorObj, refetch: mockRefetch }),
+  useFile: () => ({ data: mockFile, isLoading: false, isPlaceholderData: mockFileStandIn, isError: mockFileError, error: mockFileErrorObj, refetch: mockRefetch }),
   useWorkspaces: () => ({ data: [{ id: "w1", name: "Workspace 1" }] }),
   useRegions: () => ({ data: [{ code: "apac", city: "Sydney", country: "AU", continent: "OC", flag: "AU" }] }),
 }));
@@ -141,6 +143,7 @@ describe("file viewer", () => {
     jest.clearAllMocks();
     mockIsFav = false;
     mockFile = { ...BASE };
+    mockFileStandIn = false;
     useViewerList.getState().clearViewerList();
     global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => "hello" })) as never;
   });
@@ -562,14 +565,42 @@ describe("file viewer", () => {
 
   // ── browsing an archive ──────────────────────────────────────────────────
 
-  it("opens the archive browser for a zip, not Save", async () => {
-    mockFile = { ...BASE, name: "photos.zip", extension: ".zip", mime_type: "application/zip" };
+  it("opens the archive browser for a zip, not Save, on the version this screen shows", async () => {
+    // What is inside is addressed by number, and a number names another file in
+    // another version: the browser has to know which version it is reading.
+    mockFile = { ...BASE, name: "photos.zip", extension: ".zip", mime_type: "application/zip", current_version: 3 };
+    renderViewer();
+    await waitFor(() => expect(screen.getByText("Browse contents")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("viewer-primary"));
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: "/file/[id]/archive",
+      params: { id: "f1", name: "photos.zip", version: "3" },
+    });
+  });
+
+  it("names no version while a search result stands in for the file, whose number is a guess", async () => {
+    // Search rows carry no version, so the app fills in 1. Passing that on would
+    // open the very first version of the archive.
+    mockFile = { ...BASE, name: "photos.zip", extension: ".zip", mime_type: "application/zip", current_version: 1 };
+    mockFileStandIn = true;
     renderViewer();
     await waitFor(() => expect(screen.getByText("Browse contents")).toBeTruthy());
     fireEvent.press(screen.getByTestId("viewer-primary"));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: "/file/[id]/archive",
       params: { id: "f1", name: "photos.zip" },
+    });
+  });
+
+  it("carries the unlock token into the archive browser once a locked archive is unlocked", async () => {
+    mockFile = { ...BASE, name: "photos.zip", extension: ".zip", mime_type: "application/zip", current_version: 2, lock_mode: "full_lock" };
+    renderViewer();
+    await unlock();
+    await waitFor(() => expect(screen.getByTestId("viewer-primary")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("viewer-primary"));
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: "/file/[id]/archive",
+      params: { id: "f1", name: "photos.zip", version: "2", ut: "tok_1" },
     });
   });
 
@@ -754,29 +785,38 @@ describe("file viewer", () => {
 
   // ── Live Photos ───────────────────────────────────────────────────────────
 
-  // The pairing columns are computed by the LISTINGS only: GET /api/files/:id
-  // projects FILE_COLUMNS, which has neither of them. So `file` here can never
-  // say it is a Live Photo, and the viewer has to take the twin's id off the
-  // list row it was opened with. Read off `file`, this was dead on device -
-  // the stage never mounted and Move to trash never asked about the video -
-  // while every unit test still passed, because they fed the pairing fields in
-  // through a detail row the API does not send them on.
-  describe("a still opened from a listing that paired it", () => {
-    const STILL = { ...BASE, name: "IMG_1.HEIC", extension: ".heic", mime_type: "image/heic" };
+  const STILL = { ...BASE, name: "IMG_1.HEIC", extension: ".heic", mime_type: "image/heic" };
 
-    beforeEach(() => {
-      // The detail row, exactly as the endpoint sends it: no pairing keys.
+  /** Opens the more menu and presses one of its rows. */
+  async function pressMore(testID: string) {
+    await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
+    fireEvent.press(screen.getByTestId("viewer-action-more"));
+    await waitFor(() => expect(screen.getByTestId(testID)).toBeTruthy());
+    fireEvent.press(screen.getByTestId(testID));
+    finishSheetDismissal();
+  }
+
+  // Two places name the video of a still: the list the viewer was opened from,
+  // and the file's own record. A record can leave the key out (kept from before
+  // the server sent it, or a pair the server could not look up), so each of the
+  // two has to be enough on its own.
+  const OPENED: [from: string, open: () => void][] = [
+    ["a listing that paired it", () => {
       mockFile = { ...STILL };
       useViewerList.getState().setViewerList(
-        [
-          { ...STILL, live_video_id: "v1" },
-          { ...BASE, id: "f2", name: "IMG_2.HEIC", extension: ".heic", mime_type: "image/heic" },
-        ] as never,
+        [{ ...STILL, live_video_id: "v1" }, { ...STILL, id: "f2", name: "IMG_2.HEIC" }] as never,
         "Trip",
       );
-    });
+    }],
+    ["a place without a list, such as search or a notification", () => {
+      mockFile = { ...STILL, live_video_id: "v1", live_photo_id: null };
+    }],
+  ];
 
-    it("mounts the Live Photo stage from the list row's pairing field", async () => {
+  describe.each(OPENED)("a Live Photo opened from %s", (_from, open) => {
+    beforeEach(open);
+
+    it("plays: the Live Photo stage mounts", async () => {
       renderViewer();
       await waitFor(() => expect(screen.getByTestId("live-stage")).toBeTruthy());
     });
@@ -784,11 +824,7 @@ describe("file viewer", () => {
     it("asks about the video before moving the photo to the trash", async () => {
       const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
       renderViewer();
-      await waitFor(() => expect(screen.getByTestId("viewer-action-more")).toBeTruthy());
-      fireEvent.press(screen.getByTestId("viewer-action-more"));
-      await waitFor(() => expect(screen.getByTestId("more-move-to-trash")).toBeTruthy());
-      fireEvent.press(screen.getByTestId("more-move-to-trash"));
-      finishSheetDismissal();
+      await pressMore("more-move-to-trash");
 
       expect(alert).toHaveBeenCalled();
       const [title, message, buttons] = alert.mock.calls[0] as unknown as [string, string, { text: string; onPress?: () => void }[]];
@@ -796,8 +832,6 @@ describe("file viewer", () => {
       expect(message).toBe("Also delete its Live Photo video?");
       expect(buttons.map((b) => b.text)).toEqual(["Keep video", "Delete both", "Cancel"]);
 
-      // "Delete both" has to reach the twin the LIST row named - the mutation
-      // reads live_video_id off the file it is handed.
       buttons[1].onPress?.();
       expect(mockRemoveWithTwin).toHaveBeenCalledWith(
         { file: expect.objectContaining({ id: "f1", live_video_id: "v1" }), withTwin: true },
@@ -806,14 +840,47 @@ describe("file viewer", () => {
       alert.mockRestore();
     });
 
-    // A deep link or a notification opens the viewer with no list, so there is
-    // no pairing to know. A plain image stage is the honest answer.
-    it("falls back to a plain image stage when there was no list", async () => {
-      useViewerList.getState().clearViewerList();
+    it.each([["more-move-to-folder", "move"], ["more-make-a-copy", "copy"]])("%s hands the video over with the photo", async (testID, mode) => {
       renderViewer();
-      await waitFor(() => expect(screen.getByTestId("viewer-stage")).toBeTruthy());
-      expect(screen.queryByTestId("live-stage")).toBeNull();
+      await pressMore(testID);
+      expect(mockPush).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { fileId: "f1", mode, twinIds: "v1" } });
     });
+  });
+
+  it("leaves the video alone when the file's record says there is none any more", async () => {
+    mockFile = { ...STILL, live_video_id: null, live_photo_id: null };
+    useViewerList.getState().setViewerList([{ ...STILL, live_video_id: "v1" }] as never, "Trip");
+    renderViewer();
+    await waitFor(() => expect(screen.getByTestId("viewer-stage")).toBeTruthy());
+    expect(screen.queryByTestId("live-stage")).toBeNull();
+    await pressMore("more-move-to-folder");
+    expect(mockPush).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { fileId: "f1", mode: "move" } });
+  });
+
+  it("shows a plain photo when nothing names a video", async () => {
+    mockFile = { ...STILL };
+    renderViewer();
+    await waitFor(() => expect(screen.getByTestId("viewer-stage")).toBeTruthy());
+    expect(screen.queryByTestId("live-stage")).toBeNull();
+  });
+
+  // The photo went, so the viewer closes. Whoever sent the two requests says
+  // that the video stayed; "Moved to trash" next to it would claim both went.
+  it.each([
+    [{ twinDeleted: true }, [["Moved to trash"]]],
+    [{ twinDeleted: null }, [["Moved to trash"]]],
+    [{ twinDeleted: false }, []],
+  ])("closes after the photo went to the trash (%j)", async (outcome, said) => {
+    mockFile = { ...STILL, live_video_id: "v1" };
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    renderViewer();
+    await pressMore("more-move-to-trash");
+    const buttons = alert.mock.calls[0][2] as { onPress?: () => void }[];
+    buttons[1].onPress?.();
+    act(() => { (mockRemoveWithTwin.mock.calls[0][1] as { onSuccess: (o: unknown) => void }).onSuccess(outcome); });
+    expect(mockToast.mock.calls).toEqual(said);
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    alert.mockRestore();
   });
 
   // ── more menu ─────────────────────────────────────────────────────────────
@@ -826,6 +893,16 @@ describe("file viewer", () => {
     expect(screen.getByTestId("more-move-to-folder")).toBeTruthy();
     expect(screen.getByTestId("more-make-a-copy")).toBeTruthy();
     expect(screen.getByTestId("more-move-to-trash")).toBeTruthy();
+  });
+
+  // Opened from a notification or the offline list, the file can be in a
+  // workspace that is not the open one. The picker shows the folders of the one
+  // it is told, and asks the file's record when the viewer cannot say.
+  it.each([["more-move-to-folder", "move"], ["more-make-a-copy", "copy"]])("%s names the workspace the file is in", async (testID, mode) => {
+    mockFile = { ...BASE, workspace_id: "w9" };
+    renderViewer();
+    await pressMore(testID);
+    expect(mockPush).toHaveBeenCalledWith({ pathname: "/pick-destination", params: { fileId: "f1", mode, workspaceId: "w9" } });
   });
 
   it("renames in place and refreshes the file", async () => {

@@ -562,7 +562,7 @@ describe("the folder share route, the preview card and the thrown messages", () 
     const { renderHook } = jest.requireActual("@testing-library/react-native") as typeof import("@testing-library/react-native");
     await renderInLocale(<Text>x</Text>, "tr");
     jest.spyOn(shareApi, "revokeShare").mockResolvedValue(undefined as never);
-    jest.spyOn(shareApi, "shareViaEmail").mockResolvedValue(undefined as never);
+    jest.spyOn(shareApi, "shareViaEmail").mockResolvedValue([]);
     jest.spyOn(shareApi, "updateShare").mockResolvedValue(undefined as never);
     jest.spyOn(shareApi, "createShareLink").mockRejectedValue("no");
     const { result } = renderHook(() => shareHooks.useShareMutations(), { wrapper: ({ children }) => wrap(<>{children}</>) });

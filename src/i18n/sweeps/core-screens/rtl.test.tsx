@@ -376,7 +376,8 @@ const ME = {
 };
 const DETAIL = {
   workspace: { id: "w1", name: "Acme", slug: "acme", icon_initials: "AC", icon_color: "#22c55e", icon_image_url: null, owner_id: "u9", default_region: "eu", created_at: 1700000000, storage_used_bytes: 10 },
-  settings: { max_file_size_gb: 5, max_total_storage_gb: 100, require_2fa: true, session_timeout_minutes: 30 },
+  settings: { max_file_size_gb: 5, max_total_storage_gb: 100, max_storage_per_member_gb: null, max_concurrent_uploads: 20, session_timeout_minutes: 30, share_max_expiry_days: null, download_rate_limit: null,
+    require_2fa: 1, disable_password_login: 0, disable_share_links: 0, force_share_password: 0, download_tracking: 0, notify_on_upload: 0, record_upload_origin: 1 },
   role_id: "role_admin", is_owner: false, plan: "team", storage: { used: 10, total: 100, free: 90 },
 };
 const ROLES = { roles: [{ id: "role_admin", name: "Admin", is_custom: false, permissions: { a: true, b: false } }], all_permissions: [] };

@@ -13,8 +13,9 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { pickPhotos, pickDocuments, scanDocument } from "@/upload/pickers";
 import { scannerAvailable } from "../../../../../modules/dosya-document-scanner";
 import { saveToDevice, saveOutcomeMessage, SaveCancelled } from "@/files/saveToDevice";
-import { useVault, type Transfer } from "@/vault/store";
+import { uploadTarget, useVault, type Transfer, type UploadTarget } from "@/vault/store";
 import { UnlockCard } from "@/vault/ui/UnlockCard";
+import { useSpaceHere } from "@/vault/ui/useSpaceHere";
 import type { VaultEntry } from "@/vault/engine";
 import { VaultEntryRow } from "@/vault/ui/VaultEntryRow";
 import { TransferBar } from "@/vault/ui/TransferBar";
@@ -74,6 +75,7 @@ export default function VaultSpaceFolderScreen() {
   const [canScan] = useState(scannerAvailable);
   const [actionsFor, setActionsFor] = useState<VaultEntry | null>(null);
   const [deleting, setDeleting] = useState<VaultEntry | null>(null);
+  const here = useSpaceHere(id);
   // Album in Vault (B3): Photos and Albums rows on the Space root.
   const albumOn = useAlbumVaultEnabled(id);
   const showAlbumRows = albumOn && folderId === "root";
@@ -92,7 +94,7 @@ export default function VaultSpaceFolderScreen() {
    */
   useFocusEffect(
     useCallback(() => {
-      if (status !== "unlocked") return;
+      if (status !== "unlocked" || !here) return;
       let alive = true;
       void (async () => {
         const store = useVault.getState();
@@ -102,7 +104,7 @@ export default function VaultSpaceFolderScreen() {
         await useVault.getState().refreshFolder(folderId);
       })();
       return () => { alive = false; };
-    }, [id, folderId, status]),
+    }, [id, folderId, status, here]),
   );
 
   /** Try again after a failed open or listing: the same steps as a focus. */
@@ -133,18 +135,24 @@ export default function VaultSpaceFolderScreen() {
    * The copy is deleted only once the ciphertext is actually up. The store
    * arms Retry with that very uri, so deleting it after a FAILED upload armed
    * a button that could not work.
+   *
+   * All of them go where the person was when they chose to add them
+   * (`target`), whatever they look at by the time a file's turn comes.
    */
-  const upload = async (drafts: { uri: string; name: string }[]) => {
+  const upload = async (drafts: { uri: string; name: string }[], target: UploadTarget) => {
     for (const draft of drafts) {
-      if (await useVault.getState().uploadFromUri(folderId, draft.name, draft.uri)) forgetCopy(draft.uri);
+      if (await useVault.getState().uploadFromUri(folderId, draft.name, draft.uri, undefined, target)) forgetCopy(draft.uri);
     }
   };
 
-  /** The row is handed back to the store, so a retry never mints a second one. */
+  /**
+   * The row is handed back to the store, so a retry never mints a second one.
+   * The rows are the same on every Space's screens: a file goes to its own.
+   */
   const retry = async (transfer: Transfer) => {
     if (!transfer.retry) return;
-    const { folderId: target, fileUri } = transfer.retry;
-    if (await useVault.getState().uploadFromUri(target, transfer.name, fileUri, transfer.id)) forgetCopy(fileUri);
+    const { spaceId, folderId: into, fileUri } = transfer.retry;
+    if (await useVault.getState().uploadFromUri(into, transfer.name, fileUri, transfer.id, uploadTarget(spaceId))) forgetCopy(fileUri);
   };
 
   /**
@@ -159,8 +167,9 @@ export default function VaultSpaceFolderScreen() {
   };
 
   const pick = (picker: () => Promise<{ uri: string; name: string }[]>) => {
+    const target = uploadTarget(id);
     void picker()
-      .then(upload)
+      .then((drafts) => upload(drafts, target))
       // A picker that never opens is otherwise a menu item that does nothing.
       .catch(() => toast(t("common.error.couldnTOpenThePicker"), "error"));
   };
@@ -192,6 +201,15 @@ export default function VaultSpaceFolderScreen() {
       : []),
     { label: t("common.delete"), icon: "trash-outline", destructive: true, onPress: () => setDeleting(entry) },
   ];
+
+  // On its way back to the front screen (useSpaceHere).
+  if (!here) {
+    return (
+      <View className="flex-1 bg-background">
+        <Stack.Screen options={{ title: "", headerRight: undefined }} />
+      </View>
+    );
+  }
 
   // Locked under the user's feet (the five-minute background lock, a lock from
   // the Vault index, a sign-out): the gate belongs here rather than an empty
@@ -262,7 +280,7 @@ export default function VaultSpaceFolderScreen() {
                     // An unlisted size travels as nothing, never as "0": the
                     // file screen would print "0 B" for a file it simply does
                     // not know the size of.
-                    params: { spaceId: id, folderId, entryId: item.id, name: item.name, size: item.size === null ? "" : String(item.size) },
+                    params: { spaceId: id, folderId: item.folderId ?? folderId, entryId: item.id, name: item.name, size: item.size === null ? "" : String(item.size) },
                   })
             }
             onMore={() => setActionsFor(item)}

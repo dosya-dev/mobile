@@ -139,8 +139,14 @@ export async function removeAlbumItems(ws: string, albumId: string, fileIds: str
   }
 }
 
-export async function setAlbumMembers(ws: string, albumId: string, members: AlbumMember[]): Promise<void> {
-  await apiRequest(`/api/albums/${id(albumId)}/members`, { method: "PUT", body: { workspace_id: ws, members } });
+/**
+ * Replaces the member list. With `base`, the list the edit was made on, the
+ * server applies only the difference to the list it has. Answers the stored
+ * list, or null when the answer carries none.
+ */
+export async function setAlbumMembers(ws: string, albumId: string, members: AlbumMember[], base?: AlbumMember[]): Promise<AlbumMember[] | null> {
+  const data = await apiRequest<{ ok: true; members?: AlbumMember[] }>(`/api/albums/${id(albumId)}/members`, { method: "PUT", body: { workspace_id: ws, members, base } });
+  return data.members ?? null;
 }
 
 export async function archivePhotos(ws: string, fileIds: string[]): Promise<number> {

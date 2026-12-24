@@ -101,9 +101,17 @@ export function __setTransientCapForTests(bytes: number | null): void {
   transientCap = bytes ?? TRANSIENT_CAP_BYTES;
 }
 
+/** The longest name a file system takes, in bytes: one per character once a name is sanitized. */
+const MAX_NAME = 255;
+
 /** Sanitize a filename for use as a single cache path segment. */
 export function safeName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const safe = name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  if (safe.length <= MAX_NAME) return safe;
+  // The zip of a shared folder is called after the folder, and ".zip" comes on
+  // top of up to 255 characters. What opens the file goes by its ending.
+  const ending = /\.[a-zA-Z0-9]{1,8}$/.exec(safe)?.[0] ?? "";
+  return safe.slice(0, MAX_NAME - ending.length) + ending;
 }
 
 /** Downloads in flight, so two stages opening one file fetch it once. */
@@ -311,9 +319,17 @@ async function writeTransientIndex(entries: StoreEntry[]): Promise<void> {
   await FileSystem.writeAsStringAsync(TRANSIENT_INDEX, JSON.stringify(entries)).catch(() => {});
 }
 
-/** The transient index keys entries by `transient:<name>`; the path is the name. */
+/** The transient index keys entries by `transient:<folder>`; the folder holds that one download. */
 function transientPath(entry: StoreEntry): string {
   return `${TRANSIENT_DIR}${entry.fileId.slice("transient:".length)}`;
+}
+
+let transientCount = 0;
+
+/** A folder name no other download has, also not one from before a restart of the app. */
+function transientFolder(): string {
+  transientCount += 1;
+  return `${Date.now().toString(36)}-${transientCount.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export interface TransientOpts {
@@ -327,16 +343,27 @@ export interface TransientOpts {
  *
  * Same download mechanics as ensureLocal (resumable, progress, cancel handle,
  * HTTP errors rejected rather than written to disk as if they were the file),
- * but keyed by filename rather than by file id + version, because the callers
- * hand over a display name and a URL - the share page has no file record at
- * all. The new file is registered in the LRU, older entries are evicted past
+ * but not keyed by file id + version, because the callers hand over a display
+ * name and a URL - the share page has no file record at all. The name says
+ * nothing about which file it is (two folders can each hold a report.pdf), so
+ * every download gets a folder of its own and keeps its name inside it: the
+ * file another app or the share sheet still has open is never written over.
+ * The new file is registered in the LRU, older entries are evicted past
  * the cap, and the file just written is never the one evicted.
  */
-export async function storeTransient(url: string, filename: string, opts?: TransientOpts): Promise<string> {
-  await FileSystem.makeDirectoryAsync(TRANSIENT_DIR, { intermediates: true }).catch(() => {});
+/** The name inside its folder; "." and ".." are folders, not names. */
+function transientName(filename: string): string {
   const name = safeName(filename);
-  const key = `transient:${name}`;
-  const dest = `${TRANSIENT_DIR}${name}`;
+  return /^\.*$/.test(name) ? "file" : name;
+}
+
+export async function storeTransient(url: string, filename: string, opts?: TransientOpts): Promise<string> {
+  const folder = transientFolder();
+  const key = `transient:${folder}`;
+  const dir = `${TRANSIENT_DIR}${folder}/`;
+  await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+  const dest = `${dir}${transientName(filename)}`;
+  const dropDir = () => FileSystem.deleteAsync(`${TRANSIENT_DIR}${folder}`, { idempotent: true }).catch(() => {});
 
   const dl = FileSystem.createDownloadResumable(
     url,
@@ -345,15 +372,24 @@ export async function storeTransient(url: string, filename: string, opts?: Trans
     opts?.onProgress ? (p) => opts.onProgress?.(p.totalBytesWritten, p.totalBytesExpectedToWrite) : undefined,
   );
   opts?.onTask?.(dl);
-  const res = await dl.downloadAsync();
+  let res: Awaited<ReturnType<typeof dl.downloadAsync>>;
+  try {
+    res = await dl.downloadAsync();
+  } catch (err) {
+    await dropDir();
+    throw err;
+  }
   // A cancelled resumable download resolves undefined rather than rejecting.
-  if (!res) throw new ApiError(t("common.error.downloadWasCancelled"), 0);
+  if (!res) {
+    await dropDir();
+    throw new ApiError(t("common.error.downloadWasCancelled"), 0);
+  }
   // downloadAsync does NOT reject on HTTP error statuses - it happily writes
   // the error-response body (e.g. `{"ok":false,...}`) to disk. Guard against
   // silently "succeeding" with a corrupt file for protected/expired/locked
   // downloads (403/410/etc).
   if (res.status >= 400) {
-    await FileSystem.deleteAsync(res.uri || dest, { idempotent: true }).catch(() => {});
+    await dropDir();
     throw new ApiError(t("common.error.downloadFailedStatus", { status: String(res.status) }), res.status);
   }
 

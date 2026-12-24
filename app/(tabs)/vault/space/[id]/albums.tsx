@@ -58,7 +58,7 @@ export default function VaultAlbumsScreen() {
   const { tokens } = useColorTheme();
   const status = useVault((s) => s.status);
   const enabled = useAlbumVaultEnabled(id);
-  useVaultSpaceOpen(id);
+  const here = useVaultSpaceOpen(id);
   useVaultAlbumSession();
   // Albums is one of the two views that start the once-per-open backfill.
   useVaultBackfill(id, enabled);
@@ -69,6 +69,8 @@ export default function VaultAlbumsScreen() {
   const byId = useMemo(() => new Map((index.data ?? []).map((e) => [e.fileId, e])), [index.data]);
 
   const open = (albumId: string) => router.push({ pathname: "/vault/space/[id]/album/[albumId]", params: { id, albumId } });
+
+  if (!here) return <View className="flex-1 bg-background" />;
 
   if (status !== "unlocked") {
     return (

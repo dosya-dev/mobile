@@ -23,12 +23,12 @@ function deferred(): { promise: Promise<unknown>; resolve: () => void } {
 
 // gcTime: 0 keeps jest from holding the cache timer open.
 let qc: QueryClient;
-function setup(fileId: string | null = "a") {
+function setup(fileId: string | null = "a", workspaceId?: string) {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false, gcTime: 0 } } });
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useFavourite(fileId), { wrapper });
+  return renderHook(() => useFavourite(fileId, workspaceId), { wrapper });
 }
 
 beforeEach(() => {
@@ -95,4 +95,14 @@ it("does nothing at all without a file", () => {
   act(() => result.current.toggle());
   expect(addFavourite).not.toHaveBeenCalled();
   expect(removeFavourite).not.toHaveBeenCalled();
+});
+
+it("a file of another workspace is starred there, not in the open one", async () => {
+  (getFavourites as jest.Mock).mockImplementation(async (ws: string) => ({ files: ws === "w2" ? [row("a")] : [], folders: [] }));
+  (removeFavourite as jest.Mock).mockResolvedValue({ ok: true });
+  const { result } = setup("a", "w2");
+  await waitFor(() => expect(result.current.isFav).toBe(true));
+  act(() => result.current.toggle());
+  await waitFor(() => expect(removeFavourite).toHaveBeenCalledWith("w2", { fileId: "a" }));
+  expect(getFavourites).not.toHaveBeenCalledWith("w1");
 });

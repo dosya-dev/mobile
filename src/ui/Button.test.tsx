@@ -15,6 +15,13 @@ describe("Button", () => {
     render(<Button title="Try again" onPress={() => {}} testID="btn" />);
     expect(screen.getByTestId("btn").props.className).toMatch(/\bpx-\d/);
   });
+  // A title can quote a folder, and a folder's name can have 255 characters.
+  it("cuts its title to the lines it is given, and still speaks all of it", () => {
+    const title = `Save to ${"n".repeat(255)}`;
+    render(<Button title={title} numberOfLines={1} onPress={() => {}} testID="btn" />);
+    expect(screen.getByText(title).props.numberOfLines).toBe(1);
+    expect(screen.getByTestId("btn").props.accessibilityLabel).toBe(title);
+  });
   it("does not call onPress while loading", () => {
     const onPress = jest.fn();
     render(<Button title="Sign in" onPress={onPress} loading testID="btn" />);

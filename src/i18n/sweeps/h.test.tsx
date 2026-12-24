@@ -143,7 +143,7 @@ beforeEach(() => {
   __resetI18nForTests();
   useWorkspaceStore.setState({ activeId: "w1" });
   (listRequests as jest.Mock).mockResolvedValue([request(), request({ id: "fr_2", title: null, is_revoked: 1, expires_at: null, max_files: null, allowed_extensions: null, max_file_size_bytes: null, folder_id: "x", folder_name: null })]);
-  (createRequest as jest.Mock).mockResolvedValue({ url: "https://dosya.dev/upload-request/new" });
+  (createRequest as jest.Mock).mockResolvedValue({ url: "https://dosya.dev/upload-request/new", notMailed: [] });
   (listUploads as jest.Mock).mockResolvedValue({ request: request(), uploads: [upload()] });
   (listRecipients as jest.Mock).mockResolvedValue([recipient(), recipient({ id: "rcp_2", email: "u@v.w", uploaded_at: NOW }), recipient({ id: "rcp_3", email: "n@o.p", sent_at: null })]);
   (useFamily as jest.Mock).mockReturnValue({ data: FAMILY(), isLoading: false, isError: false, refetch: jest.fn(), isRefetching: false });
@@ -179,11 +179,11 @@ describe("file requests in Turkish", () => {
       {
         after: () => {
           fireEvent.changeText(screen.getByTestId("create-password"), "abc");
-          fireEvent.changeText(screen.getByTestId("create-emails"), "x@y.z");
+          fireEvent.changeText(screen.getByTestId("create-emails"), "x@y.zz");
           fireEvent.press(screen.getByTestId("create-email-add"));
           fireEvent.press(screen.getByTestId("create-submit"));
         },
-        allow: ["x@y.z"],
+        allow: ["x@y.zz"],
       },
     );
     expect(screen.getByTestId("create-password-error")).toBeTruthy();
@@ -198,7 +198,7 @@ describe("file requests in Turkish", () => {
   it("creating with invites toasts the count", async () => {
     await renderInLocale(wrap(<RequestsScreen />), "tr");
     fireEvent.press(screen.getByTestId("requests-new"));
-    fireEvent.changeText(screen.getByTestId("create-emails"), "x@y.z");
+    fireEvent.changeText(screen.getByTestId("create-emails"), "x@y.zz");
     fireEvent.press(screen.getByTestId("create-email-add"));
     fireEvent.press(screen.getByTestId("create-submit"));
     await waitFor(() => expect(mockToast).toHaveBeenCalled());

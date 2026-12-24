@@ -77,14 +77,11 @@ export function canEdit(c: CommentRow, userId: string | null): boolean {
 /**
  * The API allows the author, or a workspace owner/admin on anyone's comment.
  *
- * Compared case-insensitively: role_name comes from the roles table and the
- * server's own check is lowercase, so a stored "Owner" must not hide the control
- * from the one person allowed to use it.
+ * Asked by the built-in role's id, as the server does: a workspace can call a
+ * role of its own "Admin", and that name gives it nothing.
  */
-export function canDelete(c: CommentRow, userId: string | null, roleName: string | null): boolean {
-  if (canEdit(c, userId)) return true;
-  const role = (roleName ?? "").toLowerCase();
-  return role === "owner" || role === "admin";
+export function canDelete(c: CommentRow, userId: string | null, roleId: string | null): boolean {
+  return canEdit(c, userId) || roleId === "role_owner" || roleId === "role_admin";
 }
 
 /** Whether this bubble prints its author header, or continues the one above. */

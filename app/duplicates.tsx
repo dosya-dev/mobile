@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack } from "expo-router";
@@ -8,20 +8,36 @@ import { Text } from "@/ui/Text";
 import { fonts } from "@/theme/fonts";
 import { toast } from "@/ui/toast";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { useAfterDismiss } from "@/ui/afterDismiss";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useWorkspaces } from "@/files/hooks";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { formatBytes } from "@/files/format";
+import { markFilesChanged } from "@/files/filesChanged";
 import { useT } from "@/lib/i18n";
 import { byteCount } from "@/lib/format-locale";
 import { getDuplicates, deleteDuplicates } from "@/duplicates/api";
 import {
-  allButNewest, fullySelectedGroups, selectedBytes, selectedCount, toggle,
+  allButNewest, deletionPlan, fullySelectedGroups, selectedBytes, selectedIds, toggle,
   type DuplicateGroup,
 } from "@/duplicates/select";
 
 /** Refetch while the hash scan still has candidates left. */
 const SCAN_POLL_MS = 15_000;
+/** Long enough for a slow link, short enough that nobody waits on a dead one. */
+const CHECK_TIMEOUT_MS = 15_000;
+/** Nobody reads a question in less. A tap that comes sooner was meant for the one before it. */
+const READ_MS = 500;
+
+/** The list as the server has it now; null when it does not come in time. */
+async function listInTime(ws: string) {
+  const request = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => { resolve(null); request.abort(); }, CHECK_TIMEOUT_MS);
+  });
+  return Promise.race([getDuplicates(ws, request.signal), late]).finally(() => clearTimeout(timer));
+}
 
 /**
  * Identical files, by content rather than by name.
@@ -38,6 +54,7 @@ export default function DuplicatesScreen() {
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
+  const dialog = useAfterDismiss();
 
   const q = useQuery({
     queryKey: ["duplicates", ws],
@@ -50,27 +67,76 @@ export default function DuplicatesScreen() {
   // The full count, which the endpoint reports separately from the capped page.
   const totalGroups = q.data?.total_groups ?? 0;
   const pending = q.data?.pending ?? 0;
-  const count = selectedCount(groups, selected);
+  const live = selectedIds(groups, selected);
+  const count = live.length;
   const bytes = selectedBytes(groups, selected);
   const fullGroups = fullySelectedGroups(groups, selected);
+  const plan = deletionPlan(groups, selected);
+
+  // What the open question asks, and since when if it took the place of another
+  // one: the list can change under it, and the check below can ask again.
+  const question = useRef({ plan, since: -Infinity });
+  useLayoutEffect(() => {
+    if (confirming && question.current.plan !== plan) question.current = { plan, since: performance.now() };
+  }, [confirming, plan]);
+  const tooSoon = () => performance.now() - question.current.since < READ_MS;
+
+  const onScreen = useRef(true);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => { onScreen.current = false; };
+  }, []);
+
+  /** From the tap to the answer. The second of two quick taps can come before the screen has redrawn, when `isPending` still says no. */
+  const running = useRef(false);
 
   const remove = useMutation({
-    mutationFn: () => deleteDuplicates(ws as string, [...selected]),
-    onSuccess: ({ deleted, total }) => {
+    /** `closed` settles once the confirm dialog is gone: iOS cannot show it again before that. */
+    mutationFn: async (closed: Promise<void>) => {
+      // The screen may be old. If the copy that was to stay is gone by now, the
+      // person answered another question: send nothing and ask again, with the
+      // warning that no copy will be left.
+      await qc.cancelQueries({ queryKey: ["duplicates", ws] });
+      const fresh = await listInTime(ws as string);
+      if (!fresh) throw new Error(t("common.error.dosyaDevIsNotAnsweringCheckYourConnectionAndTryAgain"));
+      qc.setQueryData(["duplicates", ws], fresh);
+      if (deletionPlan(fresh.groups, selected) === plan) return deleteDuplicates(ws as string, live);
+      if (selectedIds(fresh.groups, selected).length === 0) return { deleted: 0, total: live.length };
+      await closed;
+      // Whoever has left the screen cannot be asked, but hears that nothing was moved.
+      return onScreen.current ? null : { deleted: 0, total: live.length };
+    },
+    onSuccess: (result) => {
+      if (!result) {
+        setConfirming(true);
+        return;
+      }
+      const { deleted, total } = result;
       setSelected(new Set());
       void qc.invalidateQueries({ queryKey: ["duplicates"] });
-      void qc.invalidateQueries({ queryKey: ["files"] });
-      toast(deleted === total
+      void markFilesChanged(qc);
+      if (deleted === 0) toast(t("duplicates.error.couldNotMoveThoseToTrash"), "error");
+      else toast(deleted === total
         ? t("duplicates.status.movedDeletedToTrash", { deleted: byteCount(deleted) })
         : t("duplicates.status.movedDeletedOfTotalToTrash", { deleted: byteCount(deleted), total: byteCount(total) }));
     },
     onError: (e) => {
-      // The refetch matters as much as the message: some chunks may have landed
-      // before the failure, and the list must stop showing what is already gone.
+      // The refetch matters as much as the message: the request may have landed
+      // although its answer was lost, and the list must stop showing what is gone.
       void qc.invalidateQueries({ queryKey: ["duplicates"] });
       toast(e instanceof Error ? e.message : t("duplicates.error.couldNotMoveThoseToTrash"), "error");
     },
+    onSettled: () => { running.current = false; },
   });
+
+  const confirm = () => {
+    // The button takes taps until the dialog has faded out. A second run would
+    // find the copies gone already and call that a failure.
+    if (running.current || tooSoon()) return;
+    running.current = true;
+    setConfirming(false);
+    remove.mutate(new Promise((resolve) => dialog.queue(resolve)));
+  };
 
   return (
     <SafeAreaView className="flex-1 bg-background" edges={["bottom"]}>
@@ -173,7 +239,10 @@ export default function DuplicatesScreen() {
                   testID="duplicates-delete"
                   accessibilityRole="button"
                   disabled={remove.isPending}
-                  onPress={() => setConfirming(true)}
+                  onPress={() => {
+                    question.current = { plan, since: -Infinity };
+                    setConfirming(true);
+                  }}
                   className="flex-row items-center gap-1.5 rounded-lg bg-destructive px-3 py-2"
                 >
                   {remove.isPending ? (
@@ -201,8 +270,9 @@ export default function DuplicatesScreen() {
         }
         confirmLabel={t("common.action.moveToTrash")}
         destructive
-        onCancel={() => setConfirming(false)}
-        onConfirm={() => { setConfirming(false); remove.mutate(); }}
+        onCancel={() => { if (!tooSoon()) setConfirming(false); }}
+        onConfirm={confirm}
+        onDismiss={dialog.onDismiss}
       />
     </SafeAreaView>
   );

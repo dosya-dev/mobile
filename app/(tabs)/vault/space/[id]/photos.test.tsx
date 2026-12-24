@@ -18,7 +18,8 @@ jest.mock("expo-router", () => ({
   Stack: { Screen: () => null },
 }));
 
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { useWorkspaceStore } from "@/files/workspaceStore";
 import { openMemorySpace, photo, renderWithClient } from "@/test-support/vaultAlbumScreen";
 import { tinyCitiesBin } from "@/test-support/vaultAlbumFixtures";
 import { __resetPlaceIndex } from "@/vault/album/places";
@@ -121,6 +122,18 @@ describe("Vault Photos screen", () => {
     expect(screen.getByLabelText("Open photo July 12, 2026")).toBeTruthy();
     fireEvent.press(screen.getByTestId("vault-thumb-p1"));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: "/vault/file", params: { spaceId: "ws-1", folderId: "root", entryId: "p1", name: "p1.jpg", size: "" } }));
+  });
+
+  it("draws no photo of a Space that the storage workspace chosen meanwhile does not have", async () => {
+    const { mem, ctx } = openMemorySpace();
+    await ctx().store.addIndexEntries([photo(mem, "p1", "2026-07-12T10:00:00Z")]);
+    renderWithClient(<PhotosScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-thumb-p1")).toBeTruthy());
+    act(() => useWorkspaceStore.setState({ activeId: "gw-2" }));
+    expect(screen.queryByTestId("vault-photos-screen")).toBeNull();
+    expect(screen.queryByTestId("vault-thumb-p1")).toBeNull();
+    act(() => useWorkspaceStore.setState({ activeId: "gw-1" }));
+    await waitFor(() => expect(screen.getByTestId("vault-thumb-p1")).toBeTruthy());
   });
 
   it("with the flag off: the unavailable state, and not one album call", async () => {

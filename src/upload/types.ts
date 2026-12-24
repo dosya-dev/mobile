@@ -34,6 +34,11 @@ export interface UploadItem {
    */
   versionOfFileId?: string;
   /**
+   * INPUT: the version these bytes were made from. The server refuses the upload
+   * with `version_conflict` when somebody has saved a newer one since.
+   */
+  expectedVersion?: number;
+  /**
    * INPUT: the file's original dates (unix seconds), declared to the server
    * via the X-Dosya-Source-* headers so a backed-up photo lists under the day
    * it was taken, not the day the backup ran. New files only server-side.
@@ -49,6 +54,12 @@ export interface UploadItem {
    * retries of one big video could refuse every other transfer on the account.
    */
   resumableSession?: import("./resumable").ResumableSession | null;
+  /**
+   * IN/OUT: the key a small file is sent under, so that a repeat after a lost
+   * answer is not stored a second time (see uploadKey.ts). Made when the item
+   * enters the queue and stored with it, so it outlives a restart of the app.
+   */
+  uploadKey?: import("./uploadKey").UploadKey;
   /**
    * INPUT: a Live Photo video extracted into the cache for this upload. Deleted
    * once the upload is done; a retry re-extracts rather than needing it.

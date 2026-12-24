@@ -176,14 +176,14 @@ describe("Vault store", () => {
 
   it("an upload that fails leaves the listing unchanged and records a retryable error on the transfer", async () => {
     await useVault.getState().unlock("right");
-    await useVault.getState().createSpace("S");
+    const spaceId = await useVault.getState().createSpace("S");
     useVault.setState({ entries: [file] });
     engine.uploadFile = async () => { throw new Error("Network request failed"); };
     expect(await useVault.getState().uploadFromUri("root", "x.bin", "file:///tmp/x.bin")).toBe(false);
     expect(useVault.getState().entries).toEqual([file]);
     const t = Object.values(useVault.getState().transfers)[0];
     expect(t.error).toBe("Couldn't upload x.bin.");
-    expect(t.retry).toEqual({ folderId: "root", fileUri: "file:///tmp/x.bin" });
+    expect(t.retry).toEqual({ spaceId, folderId: "root", fileUri: "file:///tmp/x.bin" });
     expect(useVault.getState().error).toBe("Couldn't upload x.bin.");
   });
 
@@ -390,7 +390,7 @@ describe("Vault store", () => {
 
   it("Retry reuses the failed transfer row: one row throughout, and none left once it succeeds", async () => {
     await useVault.getState().unlock("right");
-    await useVault.getState().createSpace("S");
+    const spaceId = await useVault.getState().createSpace("S");
     engine.uploadFile = async () => { throw new Error("Network request failed"); };
 
     expect(await useVault.getState().uploadFromUri("root", "x.bin", "file:///tmp/x.bin")).toBe(false);
@@ -400,7 +400,7 @@ describe("Vault store", () => {
     // A retry that fails again: still one row, still armed.
     expect(await useVault.getState().uploadFromUri("root", "x.bin", "file:///tmp/x.bin", rowId)).toBe(false);
     expect(Object.keys(useVault.getState().transfers)).toEqual([rowId]);
-    expect(useVault.getState().transfers[rowId].retry).toEqual({ folderId: "root", fileUri: "file:///tmp/x.bin" });
+    expect(useVault.getState().transfers[rowId].retry).toEqual({ spaceId, folderId: "root", fileUri: "file:///tmp/x.bin" });
 
     engine.uploadFile = async (_f, name) => { engine.calls.push(`upload:${name}`); return { fileId: "f-new" }; };
     expect(await useVault.getState().uploadFromUri("root", "x.bin", "file:///tmp/x.bin", rowId)).toBe(true);

@@ -19,6 +19,7 @@ function mapContact(c: Contacts.Contact): NormalizedContact {
   const name = c.name || [c.firstName, c.lastName].filter(Boolean).join(" ") || "Unnamed"; // written into the uploaded .vcf file: data, not UI text, so it stays the same in every language
   const out: NormalizedContact = { name, phones, emails };
   if (c.firstName) out.firstName = c.firstName;
+  if (c.middleName) out.middleName = c.middleName;
   if (c.lastName) out.lastName = c.lastName;
   return out;
 }
@@ -36,6 +37,7 @@ export async function readAllContacts(): Promise<NormalizedContact[]> {
       fields: [
         Contacts.Fields.Name,
         Contacts.Fields.FirstName,
+        Contacts.Fields.MiddleName,
         Contacts.Fields.LastName,
         Contacts.Fields.PhoneNumbers,
         Contacts.Fields.Emails,
@@ -51,10 +53,14 @@ export async function readAllContacts(): Promise<NormalizedContact[]> {
 }
 
 export async function addContact(c: NormalizedContact): Promise<string> {
+  // Neither system stores `name`: both put it together from its parts. A contact
+  // without parts, such as a company, would arrive without any name at all.
+  const firstName = c.firstName || c.middleName || c.lastName ? c.firstName : c.name;
   const contact: Contacts.Contact = {
     contactType: Contacts.ContactTypes.Person,
     name: c.name,
-    ...(c.firstName ? { firstName: c.firstName } : {}),
+    ...(firstName ? { firstName } : {}),
+    ...(c.middleName ? { middleName: c.middleName } : {}),
     ...(c.lastName ? { lastName: c.lastName } : {}),
     phoneNumbers: c.phones.map((p) => ({ label: p.label, number: p.number })),
     emails: c.emails.map((e) => ({ label: e.label, email: e.address })),

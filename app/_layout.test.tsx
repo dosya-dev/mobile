@@ -31,6 +31,14 @@ jest.mock("@/backup/background", () => ({
 const mockOffPersonasSchedule = jest.fn();
 jest.mock("@/personas/device/schedule", () => ({ watchPersonasSchedule: jest.fn(() => mockOffPersonasSchedule) }));
 
+// Sign-outs the server has not confirmed (src/auth/pendingSignOut.ts) are tested
+// on their own; here only that the root watches them for the life of the app.
+const mockOffPendingSignOuts = jest.fn();
+jest.mock("@/auth/pendingSignOut", () => ({
+  rememberSignOut: jest.fn(async () => {}),
+  watchPendingSignOuts: jest.fn(() => mockOffPendingSignOuts),
+}));
+
 // The gates each withhold their children behind an async check; the Stack's
 // screen ORDER is what the test below is about, so pass them through.
 jest.mock("@/auth/AppLockGate", () => ({ AppLockGate: ({ children }: { children: React.ReactNode }) => children }));
@@ -206,6 +214,18 @@ describe("launch: Personas background schedule", () => {
     await waitFor(() => expect(watchPersonasSchedule).toHaveBeenCalledTimes(1));
     view.unmount();
     expect(mockOffPersonasSchedule).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("launch: a sign-out the server has not confirmed", () => {
+  it("is watched from launch, signed in or not, and let go on unmount", async () => {
+    const { watchPendingSignOuts } = jest.requireMock("@/auth/pendingSignOut");
+    watchPendingSignOuts.mockClear();
+    mockOffPendingSignOuts.mockClear();
+    const view = renderSignedOut();
+    await waitFor(() => expect(watchPendingSignOuts).toHaveBeenCalledTimes(1));
+    view.unmount();
+    expect(mockOffPendingSignOuts).toHaveBeenCalledTimes(1);
   });
 });
 

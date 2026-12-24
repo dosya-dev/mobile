@@ -6,6 +6,7 @@ import {
   resendInvite, patchRequest, revokeRequest,
 } from "@/requests/api";
 import { ApiError } from "@/api/errors";
+import * as toastModule from "@/ui/toast";
 
 jest.mock("expo-router", () => ({
   Stack: { Screen: () => null },
@@ -69,7 +70,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockUploads.mockResolvedValue({ request: request(), uploads: [upload()] });
   mockRecipients.mockResolvedValue([recipient()]);
-  mockAdd.mockResolvedValue(undefined);
+  mockAdd.mockResolvedValue(true);
   mockRemove.mockResolvedValue(undefined);
   mockResend.mockResolvedValue(undefined);
   mockPatch.mockResolvedValue(undefined);
@@ -140,11 +141,22 @@ describe("recipients", () => {
     await waitFor(() => expect(mockAdd).toHaveBeenCalledWith("fr_1", "new@example.com"));
   });
 
+  it("says so when the invitation did not go out", async () => {
+    const toastSpy = jest.spyOn(toastModule, "toast");
+    mockAdd.mockResolvedValue(false);
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("recipient-add-input")).toBeTruthy());
+    fireEvent.changeText(screen.getByTestId("recipient-add-input"), "new@example.com");
+    fireEvent.press(screen.getByTestId("recipient-add"));
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith("Sent to 0 of 1. Could not reach: new@example.com.", "notice"));
+    toastSpy.mockRestore();
+  });
+
   it("reports a duplicate against the input, not as a toast that scrolls away", async () => {
     mockAdd.mockRejectedValue(new ApiError("This email is already a recipient", 409));
     renderScreen();
     await waitFor(() => expect(screen.getByTestId("recipient-add-input")).toBeTruthy());
-    fireEvent.changeText(screen.getByTestId("recipient-add-input"), "a@b.c");
+    fireEvent.changeText(screen.getByTestId("recipient-add-input"), "a@b.co");
     fireEvent.press(screen.getByTestId("recipient-add"));
     await waitFor(() => expect(screen.getByTestId("recipient-add-error")).toBeTruthy());
   });

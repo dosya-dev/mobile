@@ -1,5 +1,5 @@
 import { ApiError } from "@/api/errors";
-import { addItems, createMusicList, getLibrary, isMusicNotEnabled, listMusic, ListFullError, PartialCreateError, recordPlay, reorderItems, StaleOrderError } from "./api";
+import { addItems, createMusicList, getLibrary, isMusicNotEnabled, listMusic, ListFullError, PartialCreateError, recordPlay, reorderItems, setMembers, StaleOrderError } from "./api";
 
 const mockApiRequest = jest.fn();
 jest.mock("@/api", () => ({
@@ -47,6 +47,21 @@ describe("music api", () => {
     const err = await createMusicList("ws1", { kind: "playlist", title: "T", fileIds: ids }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PartialCreateError);
     expect(mockApiRequest.mock.calls[0][1].body.file_ids).toHaveLength(500);
+  });
+
+  it("setMembers sends the list the edit started from only when it is given, and answers what was stored", async () => {
+    const [can, dee] = [{ principal_type: "user" as const, principal_id: "can", role: "viewer" as const }, { principal_type: "user" as const, principal_id: "dee", role: "editor" as const }];
+    const sent = (i: number) => JSON.parse(JSON.stringify(mockApiRequest.mock.calls[i][1].body)) as object;
+    mockApiRequest.mockResolvedValueOnce({ ok: true, members: [dee] });
+    expect(await setMembers("ws1", "l1", [can, dee], [can])).toEqual([dee]);
+    expect(mockApiRequest.mock.calls[0][0]).toBe("/api/music/lists/l1/members");
+    expect(sent(0)).toEqual({ workspace_id: "ws1", members: [can, dee], base: [can] });
+    mockApiRequest.mockResolvedValue({ ok: true });
+    await setMembers("ws1", "l1", [can], []);
+    expect(sent(1)).toEqual({ workspace_id: "ws1", members: [can], base: [] });
+    // An answer that carries no list says nothing about who is on it.
+    expect(await setMembers("ws1", "l1", [can])).toBeNull();
+    expect("base" in sent(2)).toBe(false);
   });
 
   it("isMusicNotEnabled maps 404 music_not_enabled only", () => {

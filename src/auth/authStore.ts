@@ -9,6 +9,7 @@ import { setLastMethod } from "./lastMethod";
 import { runOAuthBrowserFlow, type BrowserOAuthProvider } from "./oauth";
 import { getPasskeyAssertion, isPasskeyCancelled, passkeyFailureMessage } from "./passkey";
 import { loadPendingOAuth, clearPendingOAuth } from "./pendingOAuth";
+import { rememberSignOut } from "./pendingSignOut";
 import { createAppleNonce } from "./pkce";
 import { identifyBilling, resetBilling } from "@/billing/revenuecat";
 import { relinkFilesProvider, unlinkFilesProvider } from "@/filesProvider/link";
@@ -575,8 +576,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     await runBeforeSignOutHooks();
     // Tell the server first, while the refresh token is still in hand. Until
     // this existed a signed-out phone's session stayed valid for its full 60
-    // days, and the linked Files-app session with it. Bounded and best-effort:
-    // an offline sign-out still signs out.
+    // days, and the linked Files-app session with it. Bounded: an offline
+    // sign-out still signs out, and is sent once the server can be reached.
     // Disk first: the background upload context may have rotated the token
     // since this context last looked, and a stale one would revoke nothing.
     let presented = refreshToken;
@@ -595,7 +596,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       try {
         await mobileLogout(presented, abort.signal);
       } catch {
-        /* offline, 5xx, or an older server without the route - sign out anyway */
+        // Offline, 5xx or too slow: sign out anyway, and tell the server later.
+        // Before the tokens go, so this one is never lost in between.
+        await rememberSignOut(presented);
       } finally {
         clearTimeout(timer);
       }

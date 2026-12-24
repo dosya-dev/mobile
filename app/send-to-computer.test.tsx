@@ -1,0 +1,125 @@
+const mockNative = {
+  scan: jest.fn(),
+  ask: jest.fn(),
+  deviceName: jest.fn(() => "iPhone"),
+  send: jest.fn(),
+  cancel: jest.fn(),
+  addListener: jest.fn((_event: string, _fn: (p: unknown) => void) => ({ remove: jest.fn() })),
+};
+jest.mock("../modules/dosya-computer-transfer", () => ({ get computerTransferNative() { return mockNative; } }));
+jest.mock("@/lib/deviceId", () => ({ ensureDeviceId: jest.fn(async () => "device-1") }));
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: jest.fn(async (k: string) => mockStore.get(k) ?? null),
+  setItemAsync: jest.fn(async (k: string, v: string) => { mockStore.set(k, v); }),
+  deleteItemAsync: jest.fn(async (k: string) => { mockStore.delete(k); }),
+}));
+const mockPermission = jest.fn(async () => ({ granted: true, accessPrivileges: "all" }));
+jest.mock("expo-media-library", () => ({ requestPermissionsAsync: () => mockPermission() }));
+let mockParams: Record<string, string> = {};
+jest.mock("expo-router", () => ({ Stack: { Screen: () => null }, useLocalSearchParams: () => mockParams }));
+
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import SendToComputer from "./send-to-computer";
+
+const F = "A".repeat(43);
+const PARAMS = { v: "1", h: "192.168.1.5", p: "50123", f: F, t: "one-time-token-123456", n: "MacBook Air" };
+const LINK = `dosya://send-to-computer?${Object.entries(PARAMS).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}`;
+const figures = { planning: false, files: 10, bytes: 1000, filesDone: 10, bytesDone: 1000, already: 3, failed: 0, seconds: 5 };
+const refusal = (code: string) => Object.assign(new Error(code), { code });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockStore.clear();
+  mockParams = {};
+  mockPermission.mockResolvedValue({ granted: true, accessPrivileges: "all" });
+  mockNative.ask.mockImplementation(async (_t, path) => (path === "/v1/pair" ? { token: "phones-own-token-1234" } : {}));
+  mockNative.send.mockResolvedValue({ ...figures, outcome: "done" });
+});
+
+async function paired() {
+  mockNative.scan.mockResolvedValue(LINK);
+  render(<SendToComputer />);
+  fireEvent.press(await screen.findByTestId("scan-code"));
+  await screen.findByTestId("send-all");
+}
+
+describe("SendToComputer", () => {
+  it("pairs with the scanned computer and keeps the phone's own token, not the one in the code", async () => {
+    await paired();
+    expect(screen.getByText("MacBook Air")).toBeTruthy();
+    expect([...mockStore.values()].join()).toContain("phones-own-token-1234");
+    expect([...mockStore.values()].join()).not.toContain(PARAMS.t);
+  });
+
+  it("sends with the phone's token and shows the result", async () => {
+    await paired();
+    fireEvent.press(screen.getByTestId("send-all"));
+    expect(await screen.findByTestId("transfer-result")).toBeTruthy();
+    expect(mockNative.send).toHaveBeenCalledWith(expect.objectContaining({ token: "phones-own-token-1234", fingerprint: F }), true);
+    expect(screen.getByText("10 files sent")).toBeTruthy();
+    expect(screen.getByText("3 files were already there")).toBeTruthy();
+    expect(screen.queryByTestId("transfer-failed")).toBeNull();
+  });
+
+  it("says how many files did not make it", async () => {
+    mockNative.send.mockResolvedValue({ ...figures, failed: 2, outcome: "done" });
+    await paired();
+    fireEvent.press(screen.getByTestId("send-all"));
+    expect(await screen.findByTestId("transfer-failed")).toHaveTextContent(/^2 files could not be sent/);
+  });
+
+  it("shows progress while it sends", async () => {
+    mockNative.send.mockReturnValue(new Promise(() => {}));
+    await paired();
+    fireEvent.press(screen.getByTestId("send-all"));
+    await screen.findByTestId("stop");
+    act(() => mockNative.addListener.mock.calls[0][1]({ ...figures, filesDone: 4, bytesDone: 400 }));
+    expect(screen.getByTestId("transfer-count")).toHaveTextContent("4 of 10 files");
+    fireEvent.press(screen.getByTestId("stop"));
+    expect(mockNative.cancel).toHaveBeenCalled();
+  });
+
+  it("pairs once when the code was opened from the camera app", async () => {
+    mockParams = PARAMS;
+    const view = render(<SendToComputer />);
+    await screen.findByTestId("send-all");
+    view.rerender(<SendToComputer />);
+    expect(mockNative.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["unreachable", /same Wi-Fi/], ["code_used", /already used/]])("explains %s", async (code, words) => {
+    mockNative.ask.mockRejectedValue(refusal(code));
+    mockNative.scan.mockResolvedValue(LINK);
+    render(<SendToComputer />);
+    fireEvent.press(await screen.findByTestId("scan-code"));
+    expect(await screen.findByTestId("transfer-problem")).toHaveTextContent(words);
+  });
+
+  it("forgets a computer that no longer knows this phone", async () => {
+    await paired();
+    mockNative.ask.mockRejectedValue(refusal("not_paired"));
+    fireEvent.press(screen.getByTestId("send-all"));
+    expect(await screen.findByTestId("scan-code")).toBeTruthy();
+    await waitFor(() => expect(mockStore.size).toBe(0));
+  });
+
+  it("does not start without access to the photos, and says when it is partial", async () => {
+    await paired();
+    mockPermission.mockResolvedValueOnce({ granted: false, accessPrivileges: "none" });
+    fireEvent.press(screen.getByTestId("send-all"));
+    expect(await screen.findByTestId("transfer-problem")).toHaveTextContent(/see your photos/);
+    expect(mockNative.send).not.toHaveBeenCalled();
+    mockPermission.mockResolvedValue({ granted: true, accessPrivileges: "limited" });
+    fireEvent.press(screen.getByTestId("send-all"));
+    expect(await screen.findByTestId("limited-access")).toBeTruthy();
+  });
+
+  it("keeps the computer when the connection drops, so sending again continues", async () => {
+    mockNative.send.mockResolvedValue({ ...figures, outcome: "disconnected" });
+    await paired();
+    fireEvent.press(screen.getByTestId("send-all"));
+    expect(await screen.findByTestId("transfer-problem")).toHaveTextContent(/continue where it stopped/);
+    expect(screen.getByTestId("send-all")).toBeTruthy();
+  });
+});

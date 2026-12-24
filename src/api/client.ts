@@ -34,6 +34,82 @@ export function setRefreshHandler(fn: RefreshHandler | null): void {
  */
 let d1Bookmark: string | null = null;
 
+/** Keep the bookmark of an answer, so that the next read sees what this request wrote. */
+export function noteBookmark(bookmark: string | null): void {
+  if (bookmark) d1Bookmark = bookmark;
+}
+
+/**
+ * The headers every request carries besides the sign-in. `apiRequest` adds them
+ * itself; an upload that a native task sends (upload/oneRequest.ts) asks here.
+ */
+export function contextHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (d1Bookmark) headers["X-D1-Bookmark"] = d1Bookmark;
+  // Which INSTALLATION is talking, not who. Attached here rather than at the
+  // one call site that needs it (the backup-pause report), because the header
+  // identifies the app rather than the endpoint - and a per-call-site
+  // attachment is how the desktop app ended up with two upload paths that omit
+  // it. Omitted, never blank, until `ensureDeviceId()` has resolved: the server
+  // treats an absent header exactly as it did before the header existed.
+  const deviceId = currentDeviceId();
+  if (deviceId) headers[DEVICE_ID_HEADER] = deviceId;
+  return headers;
+}
+
+/** The parts of an answer that `readAnswer` judges. A fetch `Response` has them all. */
+export interface AnswerHead {
+  status: number;
+  ok: boolean;
+  headers: { get(name: string): string | null };
+}
+
+/**
+ * What an answer of the API stands for: its JSON, or the error to throw.
+ * `json` is undefined when the body was not JSON.
+ *
+ * Its own function because `apiRequest` is not the only one to get an answer:
+ * a file that goes up in one request is sent by a native task, and a refusal
+ * has to read the same, with the same code, whichever way it was asked.
+ */
+export function readAnswer(res: AnswerHead, json: any): any {
+  // Cloudflare answered instead of the API: a WAF managed challenge (today the
+  // leaked-password rule on the auth doors, met with a breached password on the
+  // reset screen). The body is Cloudflare's HTML puzzle, which this app cannot
+  // solve; parsing it as JSON read as "Malformed server response". Same signal
+  // the desktop app keys on (renderer/lib/request-failure.ts).
+  if ((res.headers.get("cf-mitigated") ?? "").trim().toLowerCase() === "challenge") {
+    throw new ApiError(t("common.error.ourSecurityCheckBlockedThisRequest"), res.status, EDGE_CHALLENGE_CODE);
+  }
+
+  if (json === undefined) throw new ApiError(t("common.error.malformedServerResponse"), res.status);
+
+  if (!res.ok || json?.ok === false) {
+    // The mobile platform switch is off: the server answers every gated
+    // request (never /api/auth/*) with this shape regardless of endpoint.
+    // Record it so the root layout can swap in MaintenanceScreen - never
+    // clear tokens, this is not a credential problem.
+    if (res.status === 503 && json?.code === "surface_disabled") {
+      useMaintenanceStore.getState().set({
+        surface: typeof json.surface === "string" ? json.surface : "mobile",
+        message: typeof json.message === "string" ? json.message : null,
+      });
+    }
+    const retryAfter = res.status === 429 ? Number(res.headers.get("retry-after")) : NaN;
+    throw new ApiError(
+      // A locked folder is answered with a code in place of a sentence; `data` keeps it.
+      json?.error === "folder_locked"
+        ? t("common.error.thisFolderIsLockedUnlockItInTheWebAppToOpenItHere")
+        : json?.error ?? t("common.error.requestFailedStatus", { status: String(res.status) }),
+      res.status,
+      json?.code,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+      json && typeof json === "object" ? json : undefined,
+    );
+  }
+  return json;
+}
+
 interface RequestOpts {
   method?: string;
   body?: unknown;
@@ -59,16 +135,7 @@ export async function apiRequest<T>(path: string, opts: RequestOpts = {}): Promi
   const headers: Record<string, string> = isForm ? {} : { "Content-Type": "application/json" };
   const token = opts.omitAuth ? null : tokenProvider();
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (d1Bookmark) headers["X-D1-Bookmark"] = d1Bookmark;
-  // Which INSTALLATION is talking, not who. Attached here rather than at the
-  // one call site that needs it (the backup-pause report), because the header
-  // identifies the app rather than the endpoint - and a per-call-site
-  // attachment is how the desktop app ended up with two upload paths that omit
-  // it. Omitted, never blank, until `ensureDeviceId()` has resolved: the server
-  // treats an absent header exactly as it did before the header existed.
-  const deviceId = currentDeviceId();
-  if (deviceId) headers[DEVICE_ID_HEADER] = deviceId;
-  if (opts.headers) Object.assign(headers, opts.headers);
+  Object.assign(headers, contextHeaders(), opts.headers);
 
   let body: BodyInit | undefined;
   if (opts.body !== undefined) body = isForm ? (opts.body as FormData) : JSON.stringify(opts.body);
@@ -85,8 +152,7 @@ export async function apiRequest<T>(path: string, opts: RequestOpts = {}): Promi
     throw new ApiError(t("common.error.networkRequestFailed"), 0);
   }
 
-  const bookmark = res.headers.get("x-d1-bookmark");
-  if (bookmark) d1Bookmark = bookmark;
+  noteBookmark(res.headers.get("x-d1-bookmark"));
 
   // Transparent refresh on 401 (once), unless this is an auth call or already a retry.
   if (res.status === 401 && refreshHandler && !opts.skipRefresh && !opts._isRetry) {
@@ -100,45 +166,16 @@ export async function apiRequest<T>(path: string, opts: RequestOpts = {}): Promi
     if (outcome === "unavailable") throw new ApiError(t("common.error.networkRequestFailed"), 0);
   }
 
-  // Cloudflare answered instead of the API: a WAF managed challenge (today the
-  // leaked-password rule on the auth doors - QA MOB-REG-014 chose a breached
-  // password on the reset screen). The body is Cloudflare's HTML puzzle, which
-  // this app cannot solve; parsing it as JSON read as "Malformed server
-  // response". Same signal the desktop app keys on (renderer/lib/request-failure.ts).
-  if ((res.headers.get("cf-mitigated") ?? "").trim().toLowerCase() === "challenge") {
-    throw new ApiError(t("common.error.ourSecurityCheckBlockedThisRequest"), res.status, EDGE_CHALLENGE_CODE);
-  }
-
-  let json: any = null;
+  let json: unknown;
   try {
     json = await res.json();
   } catch {
-    throw new ApiError(t("common.error.malformedServerResponse"), res.status);
+    /* not JSON: `json` stays undefined, and readAnswer says what that means */
   }
-
-  if (!res.ok || json?.ok === false) {
-    // The mobile platform switch is off: the server answers every gated
-    // request (never /api/auth/*) with this shape regardless of endpoint.
-    // Record it so the root layout can swap in MaintenanceScreen - never
-    // clear tokens, this is not a credential problem.
-    if (res.status === 503 && json?.code === "surface_disabled") {
-      useMaintenanceStore.getState().set({
-        surface: typeof json.surface === "string" ? json.surface : "mobile",
-        message: typeof json.message === "string" ? json.message : null,
-      });
-    }
-    const retryAfter = res.status === 429 ? Number(res.headers.get("retry-after")) : NaN;
-    throw new ApiError(
-      json?.error ?? t("common.error.requestFailedStatus", { status: String(res.status) }),
-      res.status,
-      json?.code,
-      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
-      json && typeof json === "object" ? json : undefined,
-    );
-  }
+  const answer = readAnswer(res, json);
   // One place for the activity catalogue: a succeeded call that stands for an
   // action (a share created, a folder deleted) is counted here, by name only,
   // and only if the person agreed to share usage data (analytics/analytics.ts).
   recordApiActivity(opts.method, path);
-  return json as T;
+  return answer as T;
 }

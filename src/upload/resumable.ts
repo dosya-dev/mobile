@@ -1,7 +1,11 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { apiRequest, API_BASE_URL } from "@/api";
+import { ApiError } from "@/api/errors";
 import { getAccessToken } from "@/auth/authStore";
 import type { UploadItem } from "@/upload/types";
+import { UploadCancelledError } from "@/upload/cancel";
+import { getPartsInFlight } from "@/upload/pacing";
+import { putFile, renewAccess } from "@/upload/putFile";
 import { sourceTimeHeaders } from "@/upload/sourceTime";
 import { UploadHttpError } from "@/upload/uploadError";
 import { t } from "@/lib/i18n";
@@ -40,9 +44,17 @@ interface ResumableInit {
     part_upload_url: string;
     complete_url: string;
     status_url: string;
+    parallel_parts?: boolean;
   } | null;
 }
-interface StatusResponse { ok: true; uploaded_parts: number[]; total_parts: number | null }
+interface StatusResponse {
+  ok: true;
+  status?: string;
+  uploaded_parts: number[];
+  total_parts: number | null;
+  /** The stored file, once the upload is complete. Not from an older server. */
+  file_id?: string | null;
+}
 interface CompleteResponse { ok: true; file: { id: string } }
 
 // A durable, JSON-serializable snapshot of the server-side multipart session.
@@ -52,18 +64,65 @@ interface CompleteResponse { ok: true; file: { id: string } }
 // server-side and restart the part count from zero).
 export interface ResumableSession {
   sessionId?: string;
+  /**
+   * The size the session was opened with, which the parts are cut by. The
+   * item's own can be missing or wrong. Absent on sessions stored before it was
+   * recorded, which were opened with the item's.
+   */
+  fileSize?: number;
   partSize: number;
   partUploadUrl: string;
   statusUrl: string;
   completeUrl: string;
+  /**
+   * The server prepared the upload when it opened the session, so its parts may
+   * go up in any order. Without it the first part does that, and has to be up
+   * before any other is sent.
+   */
+  parallelParts?: boolean;
+}
+
+/** PUT one staged part, renewing the sign-in once if it has run out. */
+async function sendPart(partUploadUrl: string, partNumber: number, file: string, signal?: AbortSignal): Promise<void> {
+  let token: string | null = null;
+  const attempt = () => {
+    // Read for each part: a long video outlives the access token, which is
+    // good for an hour.
+    token = getAccessToken();
+    return putFile(`${API_BASE_URL}${partUploadUrl}/${partNumber}`, file, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      signal,
+    });
+  };
+  let res = await attempt();
+  if (res.status === 401 && (await renewAccess(token))) res = await attempt();
+  if (res.status >= 400) {
+    // Carries the status so the controller's transient rule (a 5xx on one
+    // part of a 13-part video is retried instead of failing the whole file
+    // permanently) does not depend on the wording, which is translated.
+    throw new UploadHttpError(
+      t("common.error.partPartNumberUploadFailedStatus", { partNumber: String(partNumber), status: String(res.status) }),
+      res.status,
+    );
+  }
 }
 
 export async function uploadResumable(
   item: UploadItem,
   workspaceId: string,
   onProgress: (p: number) => void,
-  opts?: { savedSession?: ResumableSession | null; onSession?: (s: ResumableSession) => Promise<void> },
+  opts?: {
+    savedSession?: ResumableSession | null;
+    onSession?: (s: ResumableSession) => Promise<void>;
+    /** Ends the upload when it fires (see cancel.ts). The session stays good, so a later try can go on from the parts that are up. */
+    signal?: AbortSignal;
+  },
 ): Promise<string> {
+  const signal = opts?.signal;
+  if (signal?.aborted) throw new UploadCancelledError();
   let session: ResumableSession;
   if (opts?.savedSession) {
     // Reusing a session persisted from a prior (killed/failed) run - skip
@@ -79,74 +138,126 @@ export async function uploadResumable(
     }
     session = {
       sessionId: init.session_id,
+      fileSize: item.size,
       partSize: init.resumable.part_size,
       partUploadUrl: init.resumable.part_upload_url,
       statusUrl: init.resumable.status_url,
       completeUrl: init.resumable.complete_url,
+      ...(init.resumable.parallel_parts === true ? { parallelParts: true } : {}),
     };
     // Persist BEFORE uploading any part so a crash mid-upload still has a
     // saved session to resume against on the next run.
     await opts?.onSession?.(session);
   }
 
-  const { partSize, partUploadUrl, statusUrl, completeUrl } = session;
-  const plan = planParts(item.size, partSize);
+  const { partSize, partUploadUrl, statusUrl, completeUrl, parallelParts } = session;
+  const plan = planParts(session.fileSize ?? item.size, partSize);
 
   // Resume: skip parts already stored server-side (idempotent parts also make
   // re-PUT safe, but skipping saves the bytes).
   let uploaded: number[] = [];
+  let prepared = false;
   try {
     const status = await apiRequest<StatusResponse>(statusUrl, { method: "GET" });
+    // The file is stored, and only the answer that said so was lost.
+    if (status.status === "complete" && status.file_id) {
+      onProgress(1);
+      return status.file_id;
+    }
     uploaded = status.uploaded_parts ?? [];
-  } catch {
-    // Fresh session - no parts yet.
+    // Not from the stored session alone: after a day without a part the server
+    // drops what it had prepared, and the first part has to do it again. It
+    // calls such a session failed; one that waits for its first part is pending.
+    prepared = parallelParts === true && status.status === "pending";
+  } catch (e) {
+    // The server forgets a session a week after its last part. Whoever can
+    // store a new one starts over: the backup would come back to this one on
+    // every run, only to fail.
+    if (opts?.savedSession && opts.onSession && e instanceof ApiError && e.status === 404) {
+      return uploadResumable(item, workspaceId, onProgress, { ...opts, savedSession: null });
+    }
+    // Parts of a stored session may be up, and without an answer nobody knows
+    // which. Sending all of them again is what the session is stored to avoid,
+    // so this try ends here and the next one asks again. Only a server that
+    // does not know the session gets to say so to the parts.
+    if (opts?.savedSession && !(e instanceof ApiError && e.status === 404)) throw e;
+    // Opened a moment ago: no parts yet.
   }
 
-  const token = getAccessToken();
   const remaining = remainingParts(plan, uploaded);
-  let sent = uploaded.length;
+  // Counted by the plan: a part the server lists twice is one part.
+  let up = plan.length - remaining.length;
   // Backup ids embed the iOS Photos id ("<UUID>/L0/001"). Its slashes would
   // put the part file in directories that do not exist and fail the write, so
   // the id is flattened the same way runner.ts names its cache copy.
   const tmpKey = item.id.replace(/[^a-zA-Z0-9]/g, "_");
 
-  for (const part of remaining) {
-    const tmp = `${FileSystem.cacheDirectory}bk_part_${tmpKey}_${part.partNumber}`;
+  const running = new Set<Promise<void>>();
+  const failures: unknown[] = [];
+  // One part failed for good, or nobody wants the file any more: those on their
+  // way may end, but no other is started.
+  const over = () => failures.length > 0 || signal?.aborted === true;
+  const atOnce = () => (up === 0 && !prepared ? 1 : getPartsInFlight(item.id.startsWith("bk_")));
+
+  /** Put the bytes of one part in a file of their own. False when the upload is over by then, and the part is not to be sent. */
+  const stage = async (part: PartPlan, file: string): Promise<boolean> => {
     // Natively where the build can (see copyRange): the part goes from file
     // to file. Otherwise as a base64 string through JavaScript, which costs
-    // several times the part's size in memory while it passes.
-    if (!(await copyRange(item.uri, part.position, part.length, tmp))) {
+    // several times the part's size in memory while it passes: that one waits
+    // until no other part is on its way.
+    if (!(await copyRange(item.uri, part.position, part.length, file))) {
+      await Promise.all(running);
+      if (over()) return false;
       const b64 = await FileSystem.readAsStringAsync(item.uri, { encoding: B64, position: part.position, length: part.length });
-      await FileSystem.writeAsStringAsync(tmp, b64, { encoding: B64 });
+      await FileSystem.writeAsStringAsync(file, b64, { encoding: B64 });
     }
-    try {
-      const res = await FileSystem.uploadAsync(`${API_BASE_URL}${partUploadUrl}/${part.partNumber}`, tmp, {
-        httpMethod: "PUT",
-        uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-        headers: {
-          "Content-Type": "application/octet-stream",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-      if (!res || res.status >= 400) {
-        // Carries the status so the controller's transient rule (a 5xx on one
-        // part of a 13-part video is retried instead of failing the whole file
-        // permanently) does not depend on the wording, which is translated.
-        throw new UploadHttpError(
-          t("common.error.partPartNumberUploadFailedStatus", { partNumber: String(part.partNumber), status: String(res?.status ?? "?") }),
-          res?.status ?? null,
-        );
-      }
-    } finally {
-      await FileSystem.deleteAsync(tmp, { idempotent: true });
-    }
-    sent += 1;
-    onProgress(sent / plan.length);
-  }
+    return !over();
+  };
 
-  const done = await apiRequest<CompleteResponse>(completeUrl, {
-    method: "POST",
-    headers: sourceTimeHeaders(item),
-  });
+  /** Send a part that is staged, and delete its file. Never throws: what went wrong is kept in `failures`. */
+  const send = async (part: PartPlan, file: string, staged: boolean): Promise<void> => {
+    try {
+      if (!staged) return;
+      await sendPart(partUploadUrl, part.partNumber, file, signal);
+      up += 1;
+      onProgress(up / plan.length);
+    } catch (e) {
+      failures.push(e);
+    } finally {
+      // Whatever became of the part, its file goes. One that can not be
+      // deleted is no reason to fail the upload.
+      await FileSystem.deleteAsync(file, { idempotent: true }).catch(() => {});
+    }
+  };
+
+  for (const part of remaining) {
+    while (running.size >= atOnce()) await Promise.race(running);
+    if (over()) break;
+    const file = `${FileSystem.cacheDirectory}bk_part_${tmpKey}_${part.partNumber}`;
+    const staged = await stage(part, file).catch((e: unknown) => { failures.push(e); return false; });
+    const sending: Promise<void> = send(part, file, staged).finally(() => { running.delete(sending); });
+    running.add(sending);
+  }
+  await Promise.all(running);
+  if (signal?.aborted) throw new UploadCancelledError();
+  if (failures.length > 0) throw failures[0];
+
+  let done: CompleteResponse;
+  try {
+    done = await apiRequest<CompleteResponse>(completeUrl, {
+      method: "POST",
+      headers: sourceTimeHeaders(item),
+    });
+  } catch (e) {
+    // The server lists the parts of a stored session, but has thrown them away:
+    // there was no room for the file when it was to be put together, or no
+    // permission. Only the completion tells. As above, whoever can store a new
+    // session starts over, once: the new one is not a stored one. A server that
+    // is only busy keeps the parts and does not say this.
+    if (opts?.savedSession && opts.onSession && e instanceof ApiError && e.status === 404 && e.code === "upload_session_gone") {
+      return uploadResumable(item, workspaceId, onProgress, { ...opts, savedSession: null });
+    }
+    throw e;
+  }
   return done.file?.id ?? "";
 }

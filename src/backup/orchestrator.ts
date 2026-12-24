@@ -11,6 +11,7 @@ import { useBackupSettings } from "./settings";
 import { ensureAlbumDefaults } from "./albumDefaults";
 import { mimeForFilename } from "./mime";
 import { resolvePairedVideo, livePhotoLedgerId } from "./livePhoto";
+import { watchRemoval } from "@/upload/cancel";
 import { uploadResumable, type ResumableSession } from "@/upload/resumable";
 import { resolveBackupFolder } from "./folders";
 import { ensureBackupCompletionSubscribed, registerBackupUpload, backupLocalIdsInStore, purgeBackupUploadRegistry, settleRunIfDrained } from "./completion";
@@ -151,10 +152,11 @@ export function clearManualStop(): void {
 /**
  * Stop an in-progress backup NOW: drop all not-done backup uploads (queued AND
  * in-flight) so the run goes idle immediately, and set the cancel flag so the
- * scan / large-file loops bail out. A native upload already mid-flight may still
- * finish server-side (there is no cancel endpoint yet); its ledger row stays
- * "pending" and is re-checked + server-deduped by the next runBackup
- * ("Continue"). Trade-off: a file caught exactly mid-PUT could re-upload once.
+ * scan / large-file loops bail out. Dropping an item also ends its transfer
+ * (see upload/cancel.ts). The ledger row stays "pending" and is re-checked +
+ * server-deduped by the next runBackup ("Continue"), which goes on with a large
+ * file from the parts that are up. Trade-off: a file whose last byte had just
+ * arrived is stored all the same, and could re-upload once.
  */
 export function stopBackup(): void {
   manualStopLatch = true;
@@ -625,7 +627,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
 
   for (const { asset, fp: plannedFp, mime: stagedMime } of pendingLarge) {
     // A policy hold parks the large-file loop between files too. The file
-    // already mid-multipart finishes on whatever network it has.
+    // already mid-multipart finishes on whatever network it has, one part at a
+    // time (getPartsInFlight in upload/pacing.ts).
     await waitForQueueRoom();
     // Same rule as the scan: a fatal workspace error halts the run - don't
     // start another multi-minute multipart upload that is guaranteed to fail.
@@ -642,6 +645,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     const uploadId = `bk_${asset.id}_${uploadSeq}`;
     try {
       const folderId = await resolveBackupFolder(workspaceId, asset.createdAt);
+      if (cancelRequested) break; // Stop only drops what is in the store
       const item: UploadItem = {
         id: uploadId,
         name: asset.filename,
@@ -659,13 +663,17 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       // completion subscription - this loop owns the item's ledger lifecycle, so
       // registering would double-record. The dock/stats read it from the store.
       useUploadStore.getState().enqueue([item]);
+      const removal = watchRemoval(uploadId);
       if (useUploadStore.getState().batchStartedAt == null) {
         useUploadStore.getState().setBatchStartedAt(Date.now());
       }
       // Reuse a session persisted from a prior killed/failed run (if any) so
       // resume is real: status_url reports the parts already stored server-side.
       const row = await getAsset(workspaceId, asset.id);
-      const savedSession: ResumableSession | null = row?.mp_session ? JSON.parse(row.mp_session) : null;
+      const stored: ResumableSession | null = row?.mp_session ? JSON.parse(row.mp_session) : null;
+      // A video edited since then is another file: its parts do not go together
+      // with those that are up.
+      const savedSession = stored?.fileSize != null && stored.fileSize !== asset.size ? null : stored;
       const fileId = await uploadResumable(
         item,
         workspaceId,
@@ -673,8 +681,9 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         {
           savedSession,
           onSession: (s) => setMpSession(workspaceId, asset.id, JSON.stringify(s)),
+          signal: removal.signal,
         },
-      );
+      ).finally(removal.done);
       useUploadStore.getState().patch(uploadId, { status: "done", progress: 1, fileId });
       // Upload is source of truth - flip the ledger FIRST. If recordFingerprint
       // below throws, the asset stays correctly "uploaded" instead of falling
@@ -698,6 +707,9 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       useUploadStore.getState().foldSettledBk(); // large uploads fold too - RAM stays flat
       summary.largeUploaded += 1;
     } catch (e) {
+      // Stopped, which is no failure of the file and costs it no attempt. The
+      // session stays in the ledger: the next run goes on from there.
+      if (cancelRequested) continue;
       const msg = e instanceof Error ? e.message : t("backup.error.largeUploadFailed");
       // The mobile platform switch is off (client.ts already recorded this
       // for MaintenanceScreen the moment the response came back). Not this

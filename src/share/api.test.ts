@@ -51,6 +51,21 @@ describe("share api", () => {
     expect(page.stats).toEqual({ total: 2, active: 1, expiring: 1, total_views: 8 });
   });
 
+  it("lists the links of every page and counts them all", async () => {
+    const urls: string[] = [];
+    (globalThis as any).fetch = jest.fn(async (url: string) => {
+      urls.push(url);
+      const body = url.includes("cursor=17.l1")
+        ? { ok: true, links: [{ link_id: "l2", status: "expiring", view_count: 3 }], stats: { total: 1, active: 0, expiring: 1, total_views: 3 }, next_cursor: null }
+        : { ok: true, links: [{ link_id: "l1", status: "active", view_count: 5 }], stats: { total: 1, active: 1, expiring: 0, total_views: 5 }, next_cursor: "17.l1" };
+      return { status: 200, ok: true, headers: new Headers(), json: async () => body };
+    });
+    const page = await listMyShares("w1");
+    expect(page.links.map((l) => l.link_id)).toEqual(["l1", "l2"]);
+    expect(page.stats).toEqual({ total: 2, active: 1, expiring: 1, total_views: 8 });
+    expect(urls).toHaveLength(2);
+  });
+
   it("revokes by link id", async () => {
     const calls = capture({ ok: true });
     await revokeShare("l1");

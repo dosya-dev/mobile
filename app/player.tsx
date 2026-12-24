@@ -92,10 +92,12 @@ export default function PlayerScreen() {
   const repeatMode = usePlayerStore((s) => s.repeatMode);
   const track: PlayerTrack | null = queue[index] ?? null;
 
-  const workspaceId = useWorkspaceStore((s) => s.activeId);
+  const openId = useWorkspaceStore((s) => s.activeId);
+  // The queue plays on when another workspace is opened: the song stays in its own.
+  const workspaceId = track?.workspaceId ?? openId;
   const [groupOpen, setGroupOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
-  const { isFav, toggle, busy } = useFavourite(track?.fileId ?? null);
+  const { isFav, toggle, busy } = useFavourite(track?.fileId ?? null, workspaceId);
   const entries = useMetadataStore((s) => s.entries);
   const meta = track ? getForTrack(track) : null;
   const displayTitle = meta?.title ?? track?.title ?? "";

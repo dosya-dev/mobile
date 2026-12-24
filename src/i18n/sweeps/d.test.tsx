@@ -554,7 +554,7 @@ const archiveIndex = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("archive in Turkish", () => {
-  beforeEach(() => { mockParams = { id: "f1", name: "photos.zip" }; });
+  beforeEach(() => { mockParams = { id: "f1", name: "photos.zip", version: "1" }; });
 
   it("the list, the header and the save-all bar have no leftover English", async () => {
     mockApiRequest.mockResolvedValue(archiveIndex());
@@ -583,7 +583,7 @@ describe("archive in Turkish", () => {
   });
 
   it("a disk image says so, and an empty archive and an empty folder have their own sentences", async () => {
-    mockParams = { id: "f1", name: "disc.iso" };
+    mockParams = { id: "f1", name: "disc.iso", version: "1" };
     mockApiRequest.mockResolvedValue(archiveIndex({ kind: "iso" }));
     const view = await renderTr(<ArchiveRoute />);
     await waitFor(() => screen.getByText("readme.txt"));
@@ -599,13 +599,14 @@ describe("archive in Turkish", () => {
 
   it("every failure kind has translated text, and the server sentence for a disk image rides along", async () => {
     const { ApiError } = require("@/api/errors");
-    const cases: [string, unknown, "archive.error.thisFileIsnTAValidZip" | "archive.error.thisArchiveIsTooLargeToListDownloadItToOpenItsContents" | "common.error.weCouldntLoadThis"][] = [
+    const cases: [string, unknown, "archive.error.thisFileIsnTAValidZip" | "archive.error.thisArchiveIsTooLargeToListDownloadItToOpenItsContents" | "archive.error.thisVersionNoLongerExists" | "common.error.weCouldntLoadThis"][] = [
       ["photos.zip", new ApiError("bad", 422), "archive.error.thisFileIsnTAValidZip"],
       ["photos.zip", new ApiError("big", 413), "archive.error.thisArchiveIsTooLargeToListDownloadItToOpenItsContents"],
+      ["photos.zip", new ApiError("Version not found", 404), "archive.error.thisVersionNoLongerExists"],
       ["photos.zip", new ApiError("boom", 500), "common.error.weCouldntLoadThis"],
     ];
     for (const [name, err, expected] of cases) {
-      mockParams = { id: "f1", name };
+      mockParams = { id: "f1", name, version: "1" };
       mockApiRequest.mockRejectedValueOnce(err);
       const view = await renderTr(<ArchiveRoute />);
       await waitFor(() => expect(screen.getByTestId("archive-error")).toBeTruthy());
@@ -613,7 +614,7 @@ describe("archive in Turkish", () => {
       expect(view.leftover()).toEqual([]);
       view.unmount();
     }
-    mockParams = { id: "f1", name: "floppy.img" };
+    mockParams = { id: "f1", name: "floppy.img", version: "1" };
     mockApiRequest.mockRejectedValueOnce(new ApiError("Raw disk images are not supported.", 422));
     const disk = await renderTr(<ArchiveRoute />);
     await waitFor(() => expect(screen.getByTestId("archive-error")).toBeTruthy());
@@ -668,7 +669,7 @@ describe("archive in Turkish", () => {
   });
 
   it("an unnamed archive is called 'this archive' in the language", async () => {
-    mockParams = { id: "f1" };
+    mockParams = { id: "f1", version: "1" };
     mockApiRequest.mockResolvedValue(archiveIndex());
     await renderTr(<ArchiveRoute />);
     await waitFor(() => screen.getByText("readme.txt"));
@@ -694,7 +695,7 @@ describe("archive save destination in Turkish", () => {
   const assets = TREE.find((n) => n.name === "assets")!;
 
   it("the picker, the empty state and the entry confirmation are translated", async () => {
-    useArchiveSaveStore.getState().park({ fileId: "f1", archiveName: "bundle.zip", kind: "entry", index: 7, name: "README.md" });
+    useArchiveSaveStore.getState().park({ fileId: "f1", archiveName: "bundle.zip", from: "version=1", kind: "entry", index: 7, name: "README.md" });
     mockApiRequest.mockResolvedValue({ ok: true, file_id: "file_9", name: "README (2).md", size_bytes: 30 });
     const view = await renderTr(<PickArchiveDestination />);
     await waitFor(() => screen.getByText("Dest"));
@@ -722,7 +723,7 @@ describe("archive save destination in Turkish", () => {
 
   it("a folder save summarises with skipped, failed and cancelled parts, and the progress line is translated", async () => {
     const plan = planFolderSave(assets.children, "assets") as SavePlan;
-    useArchiveSaveStore.getState().park({ fileId: "f1", archiveName: "bundle.zip", kind: "folder", plan });
+    useArchiveSaveStore.getState().park({ fileId: "f1", archiveName: "bundle.zip", from: "version=1", kind: "folder", plan });
     mockApiRequest.mockImplementation(async (path: string, opts: { body: { folders: { name: string; parent_id: string | null }[] } }) => {
       if (path === "/api/folders/batch") {
         return { ok: true, folders: opts.body.folders.map((f) => ({ name: f.name, parent_id: f.parent_id, id: `fld_${f.name}`, created: true })) };
@@ -749,7 +750,7 @@ describe("archive save destination in Turkish", () => {
   });
 
   it("a refused save falls back to the translated sentence", async () => {
-    useArchiveSaveStore.getState().park({ fileId: "f1", archiveName: "bundle.zip", kind: "entry", index: 7, name: "README.md" });
+    useArchiveSaveStore.getState().park({ fileId: "f1", archiveName: "bundle.zip", from: "version=1", kind: "entry", index: 7, name: "README.md" });
     mockApiRequest.mockRejectedValue(new Error(""));
     await renderTr(<PickArchiveDestination />);
     await waitFor(() => screen.getByTestId("archive-save-here"));
@@ -763,7 +764,7 @@ describe("archive save destination in Turkish", () => {
       mockToast.mockClear();
       const nodes = Array.from({ length: n }, (_, i) => entry({ i: i + 1, name: `d/f${i}.txt`, size: 1 }));
       const plan = planFolderSave(buildArchiveTree(nodes)[0].children, "d") as SavePlan;
-      useArchiveSaveStore.getState().park({ fileId: "f1", archiveName: "a.zip", kind: "folder", plan });
+      useArchiveSaveStore.getState().park({ fileId: "f1", archiveName: "a.zip", from: "version=1", kind: "folder", plan });
       mockApiRequest.mockImplementation(async (path: string, opts: { body: { folders: { name: string; parent_id: string | null }[] } }) =>
         path === "/api/folders/batch"
           ? { ok: true, folders: opts.body.folders.map((f) => ({ name: f.name, parent_id: f.parent_id, id: `fld_${f.name}` })) }

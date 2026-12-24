@@ -4,7 +4,6 @@ import {
   unlockWithRecoveryKey as engineUnlockWithRecoveryKey,
   createWorkspace as engineCreateWorkspace,
   openWorkspace as engineOpenWorkspace,
-  listFolder as engineListFolder,
   readWorkspaceName as engineReadWorkspaceName,
   renameWorkspace as engineRenameWorkspace,
   listFolderAt as engineListFolderAt,
@@ -37,8 +36,15 @@ import { StaleWriteError, type VaultFileOps } from "./album/store.generated";
  * the methods below - never a KEK, a private key, a recovery key, a Session
  * or a Workspace value. Same contract as apps/web's `E2eeEngine`, with
  * streaming file APIs in place of whole buffers.
+ *
+ * An entry's `folderId` is the folder an entry is really in. At the top of a Space that
+ * can be another one than the one listed: this app keeps its files there in
+ * `"root"`, the web and desktop apps in `""`, and the list shows both. What is
+ * done with an entry has to name its own folder.
  */
-export type VaultEntry = { id: string; name: string; kind: "file" | "folder"; size: number | null; timestamp: number };
+export type VaultEntry = { id: string; name: string; kind: "file" | "folder"; size: number | null; timestamp: number; folderId?: string };
+/** The two folders that together are the top of a Space, this app's own first. */
+const TOP_FOLDERS = ["root", ""];
 
 export interface VaultEngine {
   hasIdentity(): Promise<boolean>;
@@ -74,15 +80,23 @@ export interface VaultEngine {
   listMyWorkspaces(): Promise<{ workspaceId: string; globalWorkspaceId: string | null; createdByMe: boolean }[]>;
   listFolder(folderId: string): Promise<VaultEntry[]>;
   createFolder(parentFolderId: string, name: string): Promise<{ folderId: string }>;
-  uploadFile(folderId: string, name: string, source: PlainChunkSource): Promise<{ fileId: string }>;
-  downloadFileTo(folderId: string, entryId: string, sink: PlainChunkSink): Promise<{ totalSize: number }>;
+  /**
+   * Into the open Space, or into `into`: an upload goes on in its own Space
+   * while the person looks at another one. A Space nothing has opened since
+   * the unlock is opened for it, without becoming the open one; `selfFounded`
+   * as in `openWorkspace`. Locking the Vault ends it at its next step.
+   */
+  uploadFile(folderId: string, name: string, source: PlainChunkSource, into?: { id: string; selfFounded: boolean }): Promise<{ fileId: string }>;
+  /** From the open Space, or from `spaceId`, any Space opened since the Vault was unlocked. */
+  downloadFileTo(folderId: string, entryId: string, sink: PlainChunkSink, spaceId?: string): Promise<{ totalSize: number }>;
   deleteEntry(folderId: string, entryId: string): Promise<void>;
   /**
    * The open Space's files as the Vault album store sees them (B3): whole
    * buffers, unfiltered listings (the hidden `.album` folder included), and
    * writes that refuse a moved `contentRef`. Bound to the Space that is open
-   * NOW: once the Space is switched or the Vault locks, every call rejects, so
-   * a backfill still running can never write one Space's index into another.
+   * NOW: while another Space is open, or once the Vault locks, every call
+   * rejects, so a backfill still running can never write one Space's index
+   * into another.
    * Optional so test engines need not implement it.
    */
   albumOps?(me: string): VaultFileOps;
@@ -127,7 +141,15 @@ export function createVaultEngine(deps: {
   let built: { api: ApiClient; transport: ChunkTransport } | null = null;
   let session: Session | null = null;
   let ws: Workspace | null = null;
-  /** Bumped by every upload through the main engine; album head snapshots older than it are not reused. */
+  /**
+   * The Spaces opened since the Vault was unlocked, ONE handle each. The
+   * screens and every upload into a Space share it, so a key that changed and
+   * the newest head this phone wrote are known to all of them.
+   */
+  const spaces = new Map<string, Workspace>();
+  /** Counts the Spaces asked for, so a slow one never closes the one opened after it. */
+  let opens = 0;
+  /** Bumped by every upload through the main engine and every Space opened; album head snapshots older than it are not reused. */
   let uploadEpoch = 0;
   // Bumped by every lock(). A ceremony captures it before its awaits and, if
   // it no longer matches afterwards, discards what it built instead of
@@ -150,10 +172,74 @@ export function createVaultEngine(deps: {
     if (!session) throw new Error("vault: locked");
     return session;
   }
-  function fileDeps(): FileDeps {
+  /** The deps of the open Space, or of `spaceId`. */
+  function fileDeps(spaceId?: string): FileDeps {
     const s = requireSession();
-    if (!ws || !built) throw new Error("vault: no open Space");
-    return { api: built.api, transport: built.transport, session: s, ws };
+    const space = spaceId === undefined ? ws : spaces.get(spaceId);
+    if (!space || !built) throw new Error("vault: no open Space");
+    return { api: built.api, transport: built.transport, session: s, ws: space };
+  }
+
+  /** Opening a Space again renews its handle in place, so an upload into it goes on with what was just read. */
+  function keep(id: string, fresh: Workspace): Workspace {
+    const held = spaces.get(id);
+    if (!held) {
+      spaces.set(id, fresh);
+      return fresh;
+    }
+    // Read before this phone's own last write: the handle already knows better.
+    if ((fresh.lastSeen?.version ?? 0) < (held.lastSeen?.version ?? 0)) return held;
+    return Object.assign(held, fresh);
+  }
+
+  /** Reads Space `id` and keeps its handle. Which Space is the open one is for the caller to say. */
+  async function load(id: string, selfFounded: boolean): Promise<Workspace> {
+    const e = epoch;
+    const { api } = await ready();
+    if (staleSince(e)) throw new Error("vault: locked");
+    const s = requireSession();
+    // `selfFounded` is the caller's OWN persisted knowledge, never a server
+    // value - see apps/web's store and e2ee-client's openWorkspace doc.
+    const fresh = await engineOpenWorkspace(api, s, id, { selfFounded, ...(await markOpts(s, id)) });
+    if (staleSince(e)) throw new Error("vault: locked");
+    return keep(id, fresh);
+  }
+
+  /**
+   * `d` for one change of its Space. It can take long, also because the
+   * library lets the changes of one Space wait for each other, so at each
+   * step it takes this asks whether the Vault was locked meanwhile: that ends
+   * it. Which key is written with is the library's to see to.
+   */
+  function writeDeps(d: FileDeps): FileDeps {
+    const live = () => {
+      if (session !== d.session) throw new Error("vault: locked");
+    };
+    return {
+      ...d,
+      transport: {
+        ...d.transport,
+        async putChunk(url, bytes) {
+          live();
+          await d.transport.putChunk(url, bytes);
+        },
+      },
+      api: {
+        ...d.api,
+        async chunkUploadUrl(...args) {
+          live();
+          return d.api.chunkUploadUrl(...args);
+        },
+        async getHead(id) {
+          live();
+          return d.api.getHead(id);
+        },
+        async commit(body) {
+          live();
+          return d.api.commit(body);
+        },
+      },
+    };
   }
 
   return {
@@ -187,6 +273,7 @@ export function createVaultEngine(deps: {
       epoch += 1;
       session = null;
       ws = null;
+      spaces.clear();
     },
     isUnlocked() {
       return session !== null;
@@ -198,6 +285,7 @@ export function createVaultEngine(deps: {
     },
     async createWorkspace(id, name) {
       const e = epoch;
+      const turn = ++opens;
       const { api } = await ready();
       if (staleSince(e)) throw new Error("vault: locked");
       const s = requireSession();
@@ -209,25 +297,21 @@ export function createVaultEngine(deps: {
         onAdvance: highWater.onAdvance(s, id),
       });
       if (staleSince(e)) throw new Error("vault: locked");
-      ws = created;
+      spaces.set(id, created);
+      if (turn === opens) ws = created;
     },
     async setWorkspaceScope(workspaceId, globalWorkspaceId) {
       const { api } = await ready();
       await api.putWorkspaceScope(workspaceId, globalWorkspaceId);
     },
     async openWorkspace(id, selfFounded) {
-      const e = epoch;
-      const { api } = await ready();
-      if (staleSince(e)) throw new Error("vault: locked");
-      const s = requireSession();
-      // `selfFounded` is the caller's OWN persisted knowledge, never a server
-      // value - see apps/web's store and e2ee-client's openWorkspace doc.
+      const turn = ++opens;
       // Forget any previously open Space before the switch, so a rejected
       // open leaves no Space open rather than silently keeping the old one.
       ws = null;
-      const opened = await engineOpenWorkspace(api, s, id, { selfFounded, ...(await markOpts(s, id)) });
-      if (staleSince(e)) throw new Error("vault: locked");
-      ws = opened;
+      const space = await load(id, selfFounded);
+      uploadEpoch += 1;
+      if (turn === opens) ws = space;
     },
     async listMyWorkspaces() {
       const { api } = await ready();
@@ -251,43 +335,52 @@ export function createVaultEngine(deps: {
       return engineReadWorkspaceName(api, s, other);
     },
     async renameWorkspace(name) {
-      const d = fileDeps();
+      const d = writeDeps(fileDeps());
       await engineRenameWorkspace(d.api, d.session, d.ws, name);
     },
     async listFolder(folderId) {
       const d = fileDeps();
-      const state = await engineListFolder(d.api, d.session, d.ws, folderId);
+      // One verified head for both folders of the top.
+      const head = await engineOpenHeadSnapshot(d.api, d.session, d.ws);
       // The album's hidden system folder is matched by ID, never by name: a
       // person's own folder called ".album" stays visible.
-      const entries: VaultEntry[] = [...state.values()].filter((e) => !isAlbumSystemEntry(folderId, e.id)).map((e) => ({
-        id: e.id,
-        name: e.name,
-        kind: e.kind,
-        size: e.kind === "file" && typeof e.meta.size === "number" ? e.meta.size : null,
-        timestamp: e.timestamp,
-      }));
+      const entries: VaultEntry[] = [];
+      for (const home of TOP_FOLDERS.includes(folderId) ? TOP_FOLDERS : [folderId]) {
+        for (const e of (await head.folder(home)).values()) {
+          if (isAlbumSystemEntry(home, e.id)) continue;
+          entries.push({
+            id: e.id,
+            name: e.name,
+            kind: e.kind,
+            size: e.kind === "file" && typeof e.meta.size === "number" ? e.meta.size : null,
+            timestamp: e.timestamp,
+            folderId: home,
+          });
+        }
+      }
       return entries.sort(byKindThenName);
     },
     async createFolder(parentFolderId, name) {
-      const d = fileDeps();
+      const d = writeDeps(fileDeps());
       const folderId = crypto.randomUUID();
       await commitFolderOps(d.api, d.session, d.ws, parentFolderId, [
         { type: "put", entry: { id: folderId, name, kind: "folder", contentRef: "", meta: {}, writerId: WRITER_ID, timestamp: Date.now() } },
       ]);
       return { folderId };
     },
-    async uploadFile(folderId, name, source) {
+    async uploadFile(folderId, name, source, into) {
       try {
-        return await uploadFileStreaming(fileDeps(), folderId, name, source);
+        if (into && !spaces.has(into.id)) await load(into.id, into.selfFounded);
+        return await uploadFileStreaming(writeDeps(fileDeps(into?.id)), folderId, name, source);
       } finally {
         uploadEpoch += 1;
       }
     },
-    async downloadFileTo(folderId, entryId, sink) {
-      return engineDownloadFileTo(fileDeps(), folderId, entryId, sink);
+    async downloadFileTo(folderId, entryId, sink, spaceId) {
+      return engineDownloadFileTo(fileDeps(spaceId), folderId, entryId, sink);
     },
     async deleteEntry(folderId, entryId) {
-      await engineDeleteEntry(fileDeps(), folderId, entryId);
+      await engineDeleteEntry(writeDeps(fileDeps()), folderId, entryId);
     },
     albumOps(me) {
       const bound = ws;
@@ -333,13 +426,13 @@ export function createVaultEngine(deps: {
         list,
         async ensureFolder(parentId, folderId, name) {
           if ((await list(parentId)).some((e) => e.id === folderId)) return;
-          const d = boundDeps();
+          const d = writeDeps(boundDeps());
           await wrote(commitFolderOps(d.api, d.session, d.ws, parentId, [
             { type: "put", entry: { id: folderId, name, kind: "folder", contentRef: "", meta: {}, writerId: WRITER_ID, timestamp: Date.now() } },
           ]));
         },
         async upload(folderId, name, bytes) {
-          return (await wrote(engineUploadFile(boundDeps(), folderId, name, bytes))).fileId;
+          return (await wrote(engineUploadFile(writeDeps(boundDeps()), folderId, name, bytes))).fileId;
         },
         async update(folderId, entryId, bytes, expectRef) {
           const d = boundDeps();
@@ -352,7 +445,7 @@ export function createVaultEngine(deps: {
             snap = null;
             throw new StaleWriteError();
           }
-          await wrote(engineUpdateFile(boundDeps(), folderId, entryId, bytes));
+          await wrote(engineUpdateFile(writeDeps(boundDeps()), folderId, entryId, bytes));
         },
         async download(folderId, entryId) {
           const parts: Uint8Array[] = [];
@@ -366,7 +459,7 @@ export function createVaultEngine(deps: {
           return out;
         },
         async remove(folderId, entryId) {
-          await wrote(engineDeleteEntry(boundDeps(), folderId, entryId));
+          await wrote(engineDeleteEntry(writeDeps(boundDeps()), folderId, entryId));
         },
         canWrite() {
           // A legacy, unconfirmed key may read but never write (e2ee-client

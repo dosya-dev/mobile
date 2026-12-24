@@ -85,7 +85,9 @@ jest.mock("@/library/hooks", () => ({ useLibrary: jest.fn() }));
 jest.mock("@/files/FileThumb", () => ({ FileThumb: () => null }));
 jest.mock("@/files/FileRow", () => ({ FileRow: () => null }));
 jest.mock("@/files/FileCard", () => ({ FileCard: () => null }));
-jest.mock("@/viewer/viewerStore", () => ({ useViewerList: (sel: (s: { setViewerList: () => void }) => unknown) => sel({ setViewerList: () => {} }) }));
+jest.mock("@/viewer/viewerStore", () => ({
+  useViewerList: Object.assign((sel: (s: { setViewerList: () => void }) => unknown) => sel({ setViewerList: () => {} }), { getState: () => ({ markChanged: () => {} }) }),
+}));
 
 const mockDisk = new Map<string, string>();
 jest.mock("expo-file-system/legacy", () => ({
@@ -97,7 +99,7 @@ jest.mock("expo-file-system/legacy", () => ({
   writeAsStringAsync: jest.fn(async (p: string, v: string) => { mockDisk.set(p, v); }),
   deleteAsync: jest.fn(async (p: string) => { mockDisk.delete(p); }),
   getInfoAsync: jest.fn(async () => ({ exists: false, isDirectory: false })),
-  uploadAsync: jest.fn(async () => ({ status: 503, body: "" })),
+  createUploadTask: jest.fn(() => ({ uploadAsync: async () => ({ status: 503, body: "" }), cancelAsync: async () => {} })),
 }));
 jest.mock("@/api", () => ({ ...jest.requireActual("@/api"), apiRequest: jest.fn() }));
 jest.mock("@/auth/authStore", () => ({ ...jest.requireActual("@/auth/authStore"), getAccessToken: () => "tok" }));
@@ -841,7 +843,7 @@ describe("upload messages", () => {
       .mockResolvedValueOnce({ ok: true, session_id: "s", upload_url: "/u", resumable: { part_size: 10, total_parts: 1, part_upload_url: "/p", complete_url: "/c", status_url: "/s" } })
       .mockResolvedValueOnce({ ok: true, uploaded_parts: [], total_parts: 1 });
     (FileSystem.readAsStringAsync as jest.Mock).mockResolvedValue("b64");
-    (FileSystem.uploadAsync as jest.Mock).mockResolvedValue({ status: 503, body: "" });
+    (FileSystem.getInfoAsync as jest.Mock).mockResolvedValue({ exists: true, isDirectory: false, size: 5 }); // the staged part
     const bigItem = { id: "bk_1", name: "v.mp4", uri: "file://v", size: 5, mime: "video/mp4", folderId: "f", workspaceId: "w1", status: "queued", progress: 0 };
     let thrown: unknown;
     try { await uploadResumable(bigItem as never, "w1", () => {}); } catch (e) { thrown = e; }

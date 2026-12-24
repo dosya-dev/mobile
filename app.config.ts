@@ -82,11 +82,11 @@ const CAMERA_PURPOSE =
   "dosya.dev uses the camera to take a photo and upload it straight to the dosya.dev folder you are in, for example when you tap Upload and choose Take photo. Photos are uploaded only after you confirm them.";
 const FACE_ID_PURPOSE =
   "dosya.dev uses Face ID to unlock the app without typing your password, for example when you reopen the app after turning on Unlock with biometrics in Security settings.";
-// Read by the Google Cast SDK when the "Cast to" sheet first looks for TVs.
-// Discovery is off until then (the plugin options below), so this is asked
-// the first time someone casts, never at launch.
+// Asked the first time one of two things happens, never at launch: the "Cast
+// to" sheet looks for TVs (Google Cast SDK; discovery is off until then, see the
+// plugin options below), or Send to computer connects to the scanned computer.
 const LOCAL_NETWORK_PURPOSE =
-  "dosya.dev uses your local network to find Chromecast and Google TV devices on your Wi-Fi, for example when you open a video or photo, tap the three dots and choose Cast to TV. dosya.dev only looks for TVs while that list is open.";
+  "dosya.dev uses your local network to send your photos and videos to your computer, for example when you scan the code on it in Settings, Send to computer, and to find Chromecast and Google TV devices on your Wi-Fi when you open a video or photo and choose Cast to TV. dosya.dev only uses it while you do one of these.";
 // Never shown today: the app does not ask for the device's location. The map
 // library (@maplibre/maplibre-react-native) contains a location manager, so
 // App Store Connect requires the key anyway (ITMS-90683 on 1.2.1 build 69).
@@ -118,7 +118,7 @@ const config: ExpoConfig = {
   // eas.json sets appVersionSource "remote", so EAS assigns them server-side
   // per build and injects them into the native project. See the notes where
   // they would otherwise sit, under ios and android below.
-  version: "1.2.2",
+  version: "1.2.3",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",

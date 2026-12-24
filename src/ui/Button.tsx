@@ -11,6 +11,8 @@ export function Button(props: {
   /** "brand": the green call to action (the paywall's Continue). */
   variant?: "primary" | "ghost" | "brand";
   testID?: string;
+  /** Cuts a title that can be very long (one that quotes a folder's name). It is still spoken in full. */
+  numberOfLines?: number;
   /** Spoken name when the title alone is not enough. Defaults to the title, also while loading. */
   accessibilityLabel?: string;
   /** Spoken after the name: what pressing does, when that is not obvious (a destructive confirm). */
@@ -46,6 +48,7 @@ export function Button(props: {
         <ActivityIndicator {...(isBrand ? { color: tokens.brandForeground } : null)} />
       ) : (
         <Text
+          numberOfLines={props.numberOfLines}
           className={(isGhost ? "text-primary" : isBrand ? "text-brand-foreground" : "text-primary-foreground") + " text-base"}
           style={{ fontFamily: fonts.medium }}
         >

@@ -34,6 +34,7 @@ import { startBackupAlerts } from "@/backup/alerts";
 import { startPosterOnUpload } from "@/files/posterOnUpload";
 import { startRemotePushRouting, routeColdStartNotification } from "@/notifications/remote";
 import { syncPushRegistration, unregisterForPush } from "@/notifications/push";
+import { watchPendingSignOuts } from "@/auth/pendingSignOut";
 import { pendingOfflinePurge, purgeAccountData } from "@/auth/purge";
 import { linkFilesProvider } from "@/filesProvider/link";
 import { shouldPurgeOnSignOut } from "@/auth/sessionDrop";
@@ -188,7 +189,9 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
     // Stop delivery to this phone as the first step of a sign-out, while the
     // session the request needs is still live.
     const offSignOut = onBeforeSignOut(unregisterForPush);
-    return () => { stopQueryPersistence(); offSignOut(); };
+    // A sign-out that never reached the server is sent again from here on.
+    const stopPendingSignOuts = watchPendingSignOuts();
+    return () => { stopQueryPersistence(); offSignOut(); stopPendingSignOuts(); };
   }, [hydrate]);
 
   // Personas background reading: which OS windows to ask for, planned again on

@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react-nativ
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import RequestsScreen from "./index";
 import { listRequests, createRequest } from "@/requests/api";
+import * as toastModule from "@/ui/toast";
 
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({
@@ -14,6 +15,7 @@ jest.mock("@/requests/api", () => ({
 }));
 jest.mock("@/files/hooks", () => ({ useWorkspaces: () => ({ data: [{ id: "w1" }] }) }));
 
+const toastSpy = jest.spyOn(toastModule, "toast");
 const mockList = listRequests as jest.MockedFunction<typeof listRequests>;
 const mockCreate = createRequest as jest.MockedFunction<typeof createRequest>;
 
@@ -44,7 +46,7 @@ function renderScreen() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockList.mockResolvedValue([r()]);
-  mockCreate.mockResolvedValue({ url: "https://dosya.dev/upload-request/new" });
+  mockCreate.mockResolvedValue({ url: "https://dosya.dev/upload-request/new", notMailed: [] });
 });
 
 describe("file requests list", () => {
@@ -105,23 +107,49 @@ describe("creating a request", () => {
   it("sends the invited addresses as a list", async () => {
     await openSheet();
     fireEvent.changeText(screen.getByTestId("create-title"), "Q2 assets");
-    fireEvent.changeText(screen.getByTestId("create-emails"), "a@b.c");
+    fireEvent.changeText(screen.getByTestId("create-emails"), "a@b.co");
     fireEvent.press(screen.getByTestId("create-email-add"));
-    fireEvent.changeText(screen.getByTestId("create-emails"), "d@e.f");
+    fireEvent.changeText(screen.getByTestId("create-emails"), "d@e.fr");
     fireEvent.press(screen.getByTestId("create-email-add"));
-    expect(screen.getByTestId("create-email-a@b.c")).toBeTruthy();
+    expect(screen.getByTestId("create-email-a@b.co")).toBeTruthy();
     fireEvent.press(screen.getByTestId("create-submit"));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ emails: ["a@b.c", "d@e.f"] }),
+      expect.objectContaining({ emails: ["a@b.co", "d@e.fr"] }),
     ));
+  });
+
+  it("names the person whose invitation did not go out", async () => {
+    mockCreate.mockResolvedValue({ url: "u", notMailed: ["d@e.fr"] });
+    await openSheet();
+    fireEvent.changeText(screen.getByTestId("create-emails"), "a@b.co, d@e.fr");
+    fireEvent.press(screen.getByTestId("create-submit"));
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith("Sent to 1 of 2. Could not reach: d@e.fr.", "notice"));
+    expect(toastSpy).toHaveBeenCalledTimes(1);
   });
 
   it("takes a whole pasted list at once", async () => {
     await openSheet();
-    fireEvent.changeText(screen.getByTestId("create-emails"), "a@b.c, d@e.f");
+    fireEvent.changeText(screen.getByTestId("create-emails"), "a@b.co, d@e.fr");
     fireEvent.press(screen.getByTestId("create-email-add"));
-    expect(screen.getByTestId("create-email-a@b.c")).toBeTruthy();
-    expect(screen.getByTestId("create-email-d@e.f")).toBeTruthy();
+    expect(screen.getByTestId("create-email-a@b.co")).toBeTruthy();
+    expect(screen.getByTestId("create-email-d@e.fr")).toBeTruthy();
+  });
+
+  it("starts the next request empty, without the people of the last one", async () => {
+    await openSheet();
+    fireEvent.changeText(screen.getByTestId("create-emails"), "ada@example.com");
+    fireEvent.press(screen.getByTestId("create-email-add"));
+    fireEvent.changeText(screen.getByTestId("create-emails"), "bob@example.com");
+    fireEvent.press(screen.getByTestId("create-submit"));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ emails: ["ada@example.com", "bob@example.com"] }),
+    ));
+    await waitFor(() => expect(screen.queryByTestId("create-title")).toBeNull());
+
+    fireEvent.press(screen.getByTestId("requests-new"));
+    await waitFor(() => expect(screen.getByTestId("create-emails")).toBeTruthy());
+    expect(screen.getByTestId("create-emails").props.value).toBe("");
+    expect(screen.queryByTestId("create-email-ada@example.com")).toBeNull();
   });
 
   it("adds no chip for something that is not an address", async () => {
@@ -133,10 +161,10 @@ describe("creating a request", () => {
 
   it("drops a chip that was added by mistake", async () => {
     await openSheet();
-    fireEvent.changeText(screen.getByTestId("create-emails"), "a@b.c");
+    fireEvent.changeText(screen.getByTestId("create-emails"), "a@b.co");
     fireEvent.press(screen.getByTestId("create-email-add"));
-    fireEvent.press(screen.getByTestId("create-email-remove-a@b.c"));
-    expect(screen.queryByTestId("create-email-a@b.c")).toBeNull();
+    fireEvent.press(screen.getByTestId("create-email-remove-a@b.co"));
+    expect(screen.queryByTestId("create-email-a@b.co")).toBeNull();
   });
 
   it("refuses a password shorter than the server's floor", async () => {

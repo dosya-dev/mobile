@@ -1,6 +1,6 @@
 import { parseVCardFile, serializeVCardFile, setDisplayName, setLineValue, contactView } from "./vcardFile";
 import { parseVCards, serializeVCards } from "./vcard";
-import { escapeText, foldLine, mailtoUrl } from "./vcardText";
+import { escapeText, foldLine, mailtoUrl, quotedPrintableLine } from "./vcardText";
 
 const CRLF = "\r\n";
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -86,6 +86,26 @@ describe("vCard escaping of CR and control characters (Strix #46)", () => {
     const idx = doc.cards[0].lines.findIndex((l) => l.name === "EMAIL");
     const out = serializeVCardFile(setLineValue(doc, 0, idx, "c@d.co"));
     expect(out).not.toMatch(/\r(?!\n)/);
+  });
+});
+
+describe("quoted-printable lines", () => {
+  const written = (value: string) => quotedPrintableLine("FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE", value, CRLF);
+
+  it("a newline, a control character or half a character cannot break the line", () => {
+    expect(written("a\ud83d b\r\nX-EVIL:1\u0000")).toBe(
+      "FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:a=EF=BF=BD=20b=0D=0AX-EVIL=3A1",
+    );
+  });
+
+  it("goes on in the next line without cutting a byte in two", () => {
+    for (let n = 0; n < 40; n++) {
+      const lines = written("x".repeat(n) + "\u6f22".repeat(30)).split(CRLF);
+      lines.forEach((line, i) => {
+        expect(octets(line)).toBeLessThanOrEqual(76);
+        expect(line).toMatch(i < lines.length - 1 ? /^(.*:)?([^=]|=[0-9A-F]{2})*=$/ : /^(.*:)?([^=]|=[0-9A-F]{2})*$/);
+      });
+    }
   });
 });
 

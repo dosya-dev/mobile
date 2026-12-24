@@ -20,8 +20,12 @@ import { fonts } from "@/theme/fonts";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { useT } from "@/lib/i18n";
 import { inputStartAlign } from "@/lib/direction";
-import { ExpiryPicker, FieldLabel, Segmented, Sheet, SheetTitle, ToggleRow } from "@/share/controls";
-import { CUSTOM, FREE_MAX_EXPIRY_DAYS, NEVER, choicesForDefault, choicesForExisting, daysForKey, type ExpiryChoice } from "@/share/expiry";
+import { formatDate } from "@/files/format";
+import { useMe } from "@/profile/hooks";
+import { ExpiryPicker, FieldLabel, FreeExpiryHint, Segmented, Sheet, SheetTitle, ToggleRow } from "@/share/controls";
+import {
+  CUSTOM, FREE_MAX_EXPIRY_DAYS, NEVER, choicesForDefault, choicesForExisting, daysForKey, isExpiryLockedOnFree, type ExpiryChoice,
+} from "@/share/expiry";
 import { useIsFreePlan, useWorkspaceShareDefault } from "@/share/hooks";
 import type { AlbumLink, AlbumLinkOptions } from "../api";
 import { useAlbumLinks, useAlbumLinkWrites } from "../hooks";
@@ -68,10 +72,16 @@ function capOf(raw: string): number | null {
   return Number.isInteger(n) && n >= 1 ? n : NaN;
 }
 
-function expiresAtFor(choices: ExpiryChoice[], key: string): number | null {
+/**
+ * When the link ends for the selected chip; null (no end) only for "Never".
+ * Undefined when that chip is not in the row, which happens when the
+ * workspace's default changes under an open sheet: the request then names no
+ * end, and the server applies the default instead of making the link endless.
+ */
+function expiresAtFor(choices: ExpiryChoice[], key: string): number | null | undefined {
+  if (key === NEVER.key) return null;
   const days = daysForKey(choices, key);
-  if (!days) return null; // never (0) or nothing picked
-  return Math.floor(Date.now() / 1000 + days * 86400);
+  return days === undefined ? undefined : Math.floor(Date.now() / 1000 + days * 86400);
 }
 
 export function AlbumLinkSheet({ visible, wsId, albumId, onClose }: {
@@ -85,10 +95,10 @@ export function AlbumLinkSheet({ visible, wsId, albumId, onClose }: {
   const writes = useAlbumLinkWrites(wsId, albumId);
   const wsDefault = useWorkspaceShareDefault(visible ? wsId : null);
   const isFreePlan = useIsFreePlan();
+  const me = useMe().data?.id;
   const createExpiry = useMemo(() => {
     const c = choicesForDefault(wsDefault.data, isFreePlan ? FREE_MAX_EXPIRY_DAYS : undefined);
-    const choices = withoutCustom(c.choices);
-    return { choices, selectedKey: choices.some((x) => x.key === c.selectedKey) ? c.selectedKey : NEVER.key };
+    return { choices: withoutCustom(c.choices), selectedKey: c.selectedKey };
   }, [wsDefault.data, isFreePlan]);
 
   // "create" shows the new-link form; a link id shows that link's options; null the cards.
@@ -121,6 +131,7 @@ export function AlbumLinkSheet({ visible, wsId, albumId, onClose }: {
         key="create"
         initial={{ ...NEW_FORM, expiryKey: createExpiry.selectedKey }}
         choices={createExpiry.choices}
+        capped={isFreePlan}
         submitLabel={t("album.links.create")}
         busy={writes.create.isPending}
         onCancel={open.length > 0 ? () => setEditing(null) : undefined}
@@ -143,7 +154,9 @@ export function AlbumLinkSheet({ visible, wsId, albumId, onClose }: {
       />
     );
   } else if (editingLink) {
-    body = <EditLink link={editingLink} busy={writes.update.isPending} onCancel={() => setEditing(null)} onSave={(patch, fail) => {
+    // The server goes by the plan of whoever made the link, so ours says nothing about somebody else's.
+    const capped = isFreePlan && editingLink.created_by === me;
+    body = <EditLink link={editingLink} capped={capped} busy={writes.update.isPending} onCancel={() => setEditing(null)} onSave={(patch, fail) => {
       if (Object.keys(patch).length === 0) { setEditing(null); return; }
       writes.update.mutate({ linkId: editingLink.id, patch }, { onSuccess: () => setEditing(null), onError: (e) => fail(errorText(t, e)) });
     }} />;
@@ -222,6 +235,11 @@ function LinkCard({ link, onEdit, onRevoke }: { link: AlbumLink; onEdit: () => v
           </Text>
         </View>
       ) : null}
+      {/* The real end. It can be sooner than what was picked: the workspace and the plan have limits of their own. */}
+      <Text testID="album-link-end" className="text-[11px] text-muted-foreground">
+        {t("album.links.expires")}{" "}
+        <Text className="text-[11px] text-foreground">{link.expires_at === null ? t("common.label.never") : formatDate(link.expires_at)}</Text>
+      </Text>
       <Text className="text-[11px] text-muted-foreground">
         {t("album.links.counts", { views: link.counts.views, comments: link.counts.comments, hearts: link.counts.hearts })}
       </Text>
@@ -263,8 +281,9 @@ function LinkCard({ link, onEdit, onRevoke }: { link: AlbumLink; onEdit: () => v
 }
 
 /** A link's options, saved as a patch of what changed. */
-function EditLink({ link, busy, onCancel, onSave }: {
+function EditLink({ link, capped, busy, onCancel, onSave }: {
   link: AlbumLink;
+  capped: boolean;
   busy: boolean;
   onCancel: () => void;
   onSave: (patch: Partial<AlbumLinkOptions>, fail: (msg: string) => void) => void;
@@ -274,12 +293,15 @@ function EditLink({ link, busy, onCancel, onSave }: {
     const c = choicesForExisting(link.expires_at, Math.floor(Date.now() / 1000));
     return { choices: withoutCustom(c.choices), selectedKey: c.selectedKey };
   }, [link.expires_at]);
-  const initial = useMemo(() => formFromLink(link, expiry.selectedKey), [link, expiry.selectedKey]);
+  // The link as it was when the form opened. Comparing with a link that has
+  // changed since would send fields nobody touched, its end among them.
+  const [initial] = useState(() => formFromLink(link, expiry.selectedKey));
   return (
     <LinkForm
       key={link.id}
       initial={initial}
       choices={expiry.choices}
+      capped={capped}
       keepsPassword={link.password_protected}
       submitLabel={t("common.save")}
       busy={busy}
@@ -293,7 +315,8 @@ function EditLink({ link, busy, onCancel, onSave }: {
         if (f.comments !== initial.comments) patch.comments_on = f.comments;
         if (f.hearts !== initial.hearts) patch.reactions_on = f.hearts;
         if (f.notify !== initial.notify) patch.notify_owner = f.notify;
-        if (f.expiryKey !== initial.expiryKey) patch.expires_at = expiresAtFor(expiry.choices, f.expiryKey);
+        const end = f.expiryKey !== initial.expiryKey ? expiresAtFor(expiry.choices, f.expiryKey) : undefined;
+        if (end !== undefined) patch.expires_at = end;
         if (!f.passwordOn && initial.passwordOn) patch.password = null;
         else if (f.passwordOn && f.password.trim()) patch.password = f.password.trim();
         if (!f.viewOnly && f.maxDownloads.trim() !== initial.maxDownloads) patch.max_downloads = capOf(f.maxDownloads);
@@ -305,9 +328,11 @@ function EditLink({ link, busy, onCancel, onSave }: {
   );
 }
 
-function LinkForm({ initial, choices, keepsPassword, submitLabel, busy, onCancel, onSubmit }: {
+function LinkForm({ initial, choices, capped, keepsPassword, submitLabel, busy, onCancel, onSubmit }: {
   initial: FormState;
   choices: ExpiryChoice[];
+  /** The Free plan ends this link after 7 days: longer choices are locked. */
+  capped: boolean;
   /** Editing a link that has a password: an empty field keeps it. */
   keepsPassword?: boolean;
   submitLabel: string;
@@ -345,7 +370,14 @@ function LinkForm({ initial, choices, keepsPassword, submitLabel, busy, onCancel
 
       <View style={{ gap: 8 }}>
         <FieldLabel>{t("album.links.expires")}</FieldLabel>
-        <ExpiryPicker choices={choices} value={f.expiryKey} onChange={(k) => set("expiryKey", k)} />
+        <ExpiryPicker
+          choices={choices}
+          value={f.expiryKey}
+          onChange={(k) => set("expiryKey", k)}
+          isLocked={capped ? isExpiryLockedOnFree : undefined}
+          lockedHint={t("sharing.label.freePlanLinksLastUpTo7Days")}
+        />
+        {capped ? <FreeExpiryHint text={t("sharing.label.freePlanLinksLastUpTo7Days")} /> : null}
       </View>
 
       <ToggleRow icon="key-outline" label={t("album.links.password")} value={f.passwordOn} onChange={(v) => set("passwordOn", v)} testID="album-link-password-on" />

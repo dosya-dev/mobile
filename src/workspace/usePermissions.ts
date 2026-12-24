@@ -1,5 +1,7 @@
 /**
- * The signed-in user's own permissions in the active workspace.
+ * The signed-in user's own permissions in the active workspace, or in the one
+ * that is named: a file opened from a notification or a link can be in another.
+ * `null` is a workspace that is not known yet.
  *
  * This app knew a role only well enough to print a badge. Nothing was gated on
  * one: Lock, Hide, Delete, Rename and Upload were offered to every role, and a
@@ -16,13 +18,14 @@ import { useQuery } from "@tanstack/react-query";
 import { getMyPermissions, type MyPermissions } from "./api";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 
-export function usePermissions() {
-  const activeId = useWorkspaceStore((s) => s.activeId);
+export function usePermissions(workspaceId?: string | null) {
+  const openId = useWorkspaceStore((s) => s.activeId);
+  const wsId = workspaceId === undefined ? openId : workspaceId;
 
   const { data, isError } = useQuery<MyPermissions>({
-    queryKey: ["me-permissions", activeId],
-    queryFn: () => getMyPermissions(activeId!),
-    enabled: !!activeId,
+    queryKey: ["me-permissions", wsId],
+    queryFn: () => getMyPermissions(wsId!),
+    enabled: !!wsId,
     staleTime: 60_000,
   });
 

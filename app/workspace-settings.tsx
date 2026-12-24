@@ -28,6 +28,7 @@ import {
   getWorkspaceDetail, getRoles, getTeam, updateWorkspaceName, updateWorkspaceSettings,
   transferOwnership, leaveWorkspace, type WorkspaceDetail,
 } from "@/workspace/api";
+import { ApiError } from "@/api";
 import { localDigits } from "@/lib/format-locale";
 import { AiSearchSection } from "@/ai-search/AiSearchSection";
 
@@ -66,6 +67,11 @@ function errMessage(e: unknown, t: T): string {
   return e instanceof Error ? e.message : t("common.error.couldnTSaveTryAgain");
 }
 
+/** The server said no, so nothing was stored. After any other failure it may have been. */
+function wasRefused(e: unknown): boolean {
+  return e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408;
+}
+
 export default function WorkspaceSettingsScreen() {
   const t = useT();
   const activeId = useWorkspaceStore((s) => s.activeId);
@@ -87,7 +93,10 @@ export default function WorkspaceSettingsScreen() {
         ) : isError || !data ? (
           <ErrorState testID="ws-settings-error" inset={false} onRetry={() => void refetch()} />
         ) : (
-          <ScrollView showsVerticalScrollIndicator={false}>
+          // The switcher above changes the workspace and leaves this screen
+          // open. The key starts every form afresh for the next one, so nothing
+          // typed or switched for one workspace can be saved into another.
+          <ScrollView key={data.workspace.id} showsVerticalScrollIndicator={false}>
             <InfoSection data={data} />
             <LimitsSection data={data} />
             <SecuritySection data={data} />
@@ -244,7 +253,9 @@ function LimitsSection({ data }: { data: WorkspaceDetail }) {
 function SecuritySection({ data }: { data: WorkspaceDetail }) {
   const t = useT();
   const qc = useQueryClient();
-  const [pending, setPending] = useState<Record<string, boolean>>({});
+  // A switch whose save runs shows what was tapped. Null: the save failed
+  // without a clear answer, and the server is being asked what it has.
+  const [pending, setPending] = useState<Record<string, boolean | null>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const id = data.workspace.id;
@@ -252,21 +263,34 @@ function SecuritySection({ data }: { data: WorkspaceDetail }) {
   const { can } = usePermissions();
   const canManage = can("manage_settings");
 
-  const boolOf = (key: string) => pending[key] ?? data.settings?.[key] === true;
+  // The columns are 0 and 1. A rule the server keeps from this role is left
+  // out: showing it as off would be a claim about something not known here.
+  const sent = (row: { key: string }) => data.settings?.[row.key] !== undefined;
+  const toggles = SECURITY_TOGGLES.filter(sent);
+  const numbers = SECURITY_NUMBERS.filter(sent);
+  const boolOf = (key: string) => pending[key] ?? Boolean(data.settings?.[key]);
   const numOf = (key: string) => {
     const v = data.settings?.[key];
     return v === null || v === undefined ? "" : String(v);
   };
 
   const toggle = async (key: string, next: boolean) => {
+    const queryKey = ["workspace-detail", id];
     setPending((p) => ({ ...p, [key]: next }));
     try {
       await updateWorkspaceSettings(id, { [key]: next });
-      await qc.invalidateQueries({ queryKey: ["workspace-detail", id] });
+      // From here on this is the server's value, and a newer one replaces it.
+      qc.setQueryData<WorkspaceDetail>(queryKey, (d) => d && { ...d, settings: { ...d.settings, [key]: next ? 1 : 0 } });
+      void qc.invalidateQueries({ queryKey });
     } catch (e) {
-      setPending((p) => { const { [key]: _drop, ...rest } = p; return rest; });
       toast(errMessage(e, t), "error");
+      if (!wasRefused(e)) {
+        setPending((p) => ({ ...p, [key]: null }));
+        // When this fails too, the screen shows its error state with Try again.
+        await qc.invalidateQueries({ queryKey });
+      }
     }
+    setPending((p) => { const { [key]: _drop, ...rest } = p; return rest; });
   };
 
   const saveNumber = async (key: string) => {
@@ -283,21 +307,26 @@ function SecuritySection({ data }: { data: WorkspaceDetail }) {
     setSavingKey(null);
   };
 
+  if (toggles.length + numbers.length === 0) return null;
+
   return (
     <Section title={t("workspace-settings.heading.security")}>
       {!canManage ? (
         <SettingsRow label={t("workspace-settings.label.readOnly")} description={t("workspace-settings.description.yourRoleCanTChangeSecuritySettings")} border />
       ) : null}
-      {SECURITY_TOGGLES.map((row) => (
+      {toggles.map((row, i) => (
         <SettingsRow
           key={row.key}
           label={t(row.label)}
           description={t(row.desc)}
-          border
-          toggle={{ testID: `sec-${row.key}`, value: boolOf(row.key), disabled: !canManage, onValueChange: (v) => toggle(row.key, v) }}
+          border={i < toggles.length + numbers.length - 1}
+          right={pending[row.key] === null ? <ActivityIndicator testID={`sec-checking-${row.key}`} /> : undefined}
+          toggle={pending[row.key] === null ? undefined : {
+            testID: `sec-${row.key}`, value: boolOf(row.key), disabled: !canManage || row.key in pending, onValueChange: (v) => void toggle(row.key, v),
+          }}
         />
       ))}
-      {SECURITY_NUMBERS.map((n, i) => {
+      {numbers.map((n, i) => {
         if (!canManage) {
           const v = numOf(n.key);
           return (
@@ -306,14 +335,14 @@ function SecuritySection({ data }: { data: WorkspaceDetail }) {
               testID={`sec-readonly-${n.key}`}
               label={t(n.label)}
               value={v === "" ? t("common.status.notSet") : `${v} ${n.unitKey ? t(n.unitKey) : n.unit}`}
-              border={i < SECURITY_NUMBERS.length - 1}
+              border={i < numbers.length - 1}
             />
           );
         }
         const value = edits[n.key] ?? numOf(n.key);
         const dirty = edits[n.key] !== undefined && edits[n.key] !== numOf(n.key);
         return (
-          <View key={n.key} className={"gap-2 px-4 py-4" + (i < SECURITY_NUMBERS.length - 1 ? " border-b border-border" : "")}>
+          <View key={n.key} className={"gap-2 px-4 py-4" + (i < numbers.length - 1 ? " border-b border-border" : "")}>
             <TextField
               label={`${t(n.label)} (${n.unitKey ? t(n.unitKey) : n.unit})`}
               testID={`sec-${n.key}`}

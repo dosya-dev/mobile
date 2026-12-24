@@ -32,7 +32,12 @@ jest.mock("expo-file-system/legacy", () => ({
     return mockState.files.get(path) as string;
   }),
   writeAsStringAsync: jest.fn(async (path: string, data: string) => { mockState.files.set(path, data); }),
-  deleteAsync: jest.fn(async (path: string) => { mockState.files.delete(path); mockState.sizes.delete(path); }),
+  // A folder goes with everything in it.
+  deleteAsync: jest.fn(async (path: string) => {
+    for (const p of [...mockState.files.keys()]) {
+      if (p === path || p.startsWith(path.endsWith("/") ? path : `${path}/`)) { mockState.files.delete(p); mockState.sizes.delete(p); }
+    }
+  }),
   createDownloadResumable: jest.fn((url: string, dest: string) => ({
     downloadAsync: () => { mockState.downloads.push(dest); return mockState.downloadImpl.fn(url, dest); },
     cancelAsync: async () => { mockState.cancelled.push(dest); },
@@ -251,18 +256,27 @@ describe("cancelling a transfer", () => {
 describe("transient store (locked / view-only downloads)", () => {
   const TINDEX = `${TRANSIENT_DIR}index.json`;
   afterEach(() => __setTransientCapForTests(null));
+  /** <transient area>/<folder of this download>/<name> */
+  const parts = (path: string) => {
+    expect(path.startsWith(TRANSIENT_DIR)).toBe(true);
+    const p = path.slice(TRANSIENT_DIR.length).split("/");
+    expect(p).toHaveLength(2);
+    return p as [string, string];
+  };
+  const nameIn = (path: string) => parts(path)[1];
+  const keyIn = (path: string) => `transient:${parts(path)[0]}`;
 
   it("writes under files/transient/ and evicts the least recently used once over its own cap", async () => {
     __setTransientCapForTests(250); // every mock file is 100 bytes
     const a = await storeTransient("https://r2/a", "a.pdf");
     const b = await storeTransient("https://r2/b", "b.pdf");
     const c = await storeTransient("https://r2/c", "c.pdf");
-    expect([a, b, c]).toEqual([`${TRANSIENT_DIR}a.pdf`, `${TRANSIENT_DIR}b.pdf`, `${TRANSIENT_DIR}c.pdf`]);
+    expect([a, b, c].map(nameIn)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
     expect(mockState.files.has(a)).toBe(false); // oldest went
     expect(mockState.files.has(b)).toBe(true);
     expect(mockState.files.has(c)).toBe(true);
     const idx = JSON.parse(mockState.files.get(TINDEX) as string) as StoreEntry[];
-    expect(idx.map((e) => e.fileId).sort()).toEqual(["transient:b.pdf", "transient:c.pdf"]);
+    expect(idx.map((e) => e.fileId)).toEqual([keyIn(b), keyIn(c)]);
   });
 
   it("never evicts the file it just wrote, even when it alone is over the cap", async () => {
@@ -273,15 +287,48 @@ describe("transient store (locked / view-only downloads)", () => {
 
   it("sanitizes the filename into a single path segment", async () => {
     const p = await storeTransient("https://r2/x", "../weird name?.pdf");
-    expect(p).toBe(`${TRANSIENT_DIR}.._weird_name_.pdf`);
+    expect(nameIn(p)).toBe(".._weird_name_.pdf");
+  });
+
+  it.each(["..", ".", "", "..."])("the name %j stays inside its own folder", async (name) => {
+    expect(nameIn(await storeTransient("https://r2/x", name))).toBe("file");
+  });
+
+  // Two files called report.pdf, the first still open in another app.
+  it("keeps two downloads of one name apart", async () => {
+    mockState.downloadImpl.fn = async (u, dest) => { mockState.files.set(dest, u); return { status: 200, uri: dest }; };
+    const [a, b] = await Promise.all([storeTransient("https://r2/first", "report.pdf"), storeTransient("https://r2/second", "report.pdf")]);
+    expect([nameIn(a), nameIn(b)]).toEqual(["report.pdf", "report.pdf"]);
+    expect([mockState.files.get(a), mockState.files.get(b)]).toEqual(["https://r2/first", "https://r2/second"]);
+  });
+
+  it("leaves nothing behind of a download that failed", async () => {
+    mockState.downloadImpl.fn = async (_u, dest) => { mockState.files.set(dest, "{}"); return { status: 403, uri: dest }; };
+    await expect(storeTransient("https://r2/a", "a.pdf")).rejects.toThrow();
+    mockState.downloadImpl.fn = async (_u, dest) => { mockState.files.set(dest, "half"); throw new Error("lost the network"); };
+    await expect(storeTransient("https://r2/a", "a.pdf")).rejects.toThrow("lost the network");
+    mockState.downloadImpl.fn = async (_u, dest) => { mockState.files.set(dest, "half"); return undefined; };
+    await expect(storeTransient("https://r2/a", "a.pdf")).rejects.toThrow();
+    expect([...mockState.files.keys()]).toEqual([]);
+  });
+
+  // A shared folder's zip is called after the folder: 255 characters and ".zip"
+  // are more than a file system takes.
+  it("keeps the filename within 255 characters, and its ending", async () => {
+    const p = await storeTransient("https://r2/x", `${"n".repeat(255)}.zip`);
+    expect(nameIn(p)).toBe(`${"n".repeat(251)}.zip`);
+    const q = await storeTransient("https://r2/y", `${"n".repeat(251)}.zip`);
+    expect(nameIn(q)).toBe(nameIn(p));
+    const r = await storeTransient("https://r2/z", "n".repeat(300));
+    expect(nameIn(r)).toBe("n".repeat(255));
   });
 
   it("keeps the byte store's own files out of the transient index and vice versa", async () => {
-    await storeTransient("https://r2/a", "a.pdf");
+    const a = await storeTransient("https://r2/a", "a.pdf");
     await ensureLocal(file("doc1"), url);
     expect(readIndex().map((e) => e.fileId)).toEqual(["doc1"]);
     const tidx = JSON.parse(mockState.files.get(TINDEX) as string) as StoreEntry[];
-    expect(tidx.map((e) => e.fileId)).toEqual(["transient:a.pdf"]);
+    expect(tidx.map((e) => e.fileId)).toEqual([keyIn(a)]);
   });
 
   it("sweepTransient removes the whole area", async () => {

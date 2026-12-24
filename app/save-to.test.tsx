@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import SaveTo from "./save-to";
 import { useShareIntentStore } from "@/share-intent/store";
 import { useWorkspaceStore } from "@/files/workspaceStore";
@@ -99,6 +99,18 @@ describe("SaveTo", () => {
     fireEvent.press(screen.getByText("Documents"));
 
     expect(screen.getByText("invoice-2026.pdf")).toBeTruthy();
+  });
+
+  it("keeps a folder name of 255 characters to one line, in the path and on the button", async () => {
+    const long = "n".repeat(255);
+    (useFileList as jest.Mock).mockReturnValue({ data: { pages: [{ folders: [folder("f1", long)], files: [] }] } });
+    render(<SaveTo />);
+    await screen.findByText("invoice-2026.pdf");
+    fireEvent.press(screen.getByText(long));
+    const crumb = within(screen.getByTestId("crumb-f1")).getByText(long);
+    expect(crumb.props.numberOfLines).toBe(1);
+    expect(crumb.props.className).toMatch(/\bmax-w-48\b/); // the path scrolls sideways, so nothing else ends it
+    expect(screen.getByText(`Save to ${long}`).props.numberOfLines).toBe(1);
   });
 
   it("uploads into the workspace and folder the user picked", async () => {

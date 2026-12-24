@@ -2,7 +2,9 @@ import { apiRequest, API_BASE_URL } from "@/api";
 import { t } from "@/lib/i18n";
 import type { PasskeyCreateRequest } from "react-native-passkey";
 import type { PasskeyAttestationJson } from "@/auth/passkey";
-import type { MeUser, EmailChangeResult, TwoFaStatus, TotpSetup, DeviceSession, PasskeysStatus } from "./types";
+import type {
+  MeUser, EmailChangeResult, TwoFaStatus, TotpSetup, DeviceSession, PasskeysStatus, ApiKeyUse, PasswordChange,
+} from "./types";
 
 export async function getMe(): Promise<MeUser> {
   const res = await apiRequest<{ ok: true; user: MeUser }>("/api/me");
@@ -88,11 +90,37 @@ export async function deleteAvatar(): Promise<void> {
  */
 export const passwordRules = (): string => t("common.description.between8And256CharactersAMemorablePassphraseWorksWell");
 
-export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
-  await apiRequest<{ ok: true }>("/api/me/password", {
-    method: "PUT",
-    body: { current_password: currentPassword, new_password: newPassword },
-  });
+/**
+ * `signOutApps` also ends every API key and connected AI app. Always sent: a
+ * server that is not told ends them all.
+ */
+export async function changePassword(
+  currentPassword: string, newPassword: string, signOutApps: boolean,
+): Promise<PasswordChange> {
+  const res = await apiRequest<{ ok: true; revoked_api_keys?: number; disconnected_ai_apps?: number | null }>(
+    "/api/me/password",
+    {
+      method: "PUT",
+      body: { current_password: currentPassword, new_password: newPassword, revoke_api_keys: signOutApps },
+    },
+  );
+  return {
+    revokedApiKeys: res.revoked_api_keys ?? 0,
+    // A server that does not send the number leaves AI apps alone.
+    disconnectedAiApps: res.disconnected_ai_apps === undefined ? 0 : res.disconnected_ai_apps,
+  };
+}
+
+/** The account's API keys, expired ones included. */
+export async function getApiKeys(): Promise<ApiKeyUse[]> {
+  const res = await apiRequest<{ ok: true; keys: ApiKeyUse[] }>("/api/me/api-keys");
+  return res.keys;
+}
+
+/** The AI apps, such as Claude, that may read one of the person's workspaces. */
+export async function getAiConnections(): Promise<{ id: string }[]> {
+  const res = await apiRequest<{ ok: true; connections: { id: string }[] }>("/api/me/ai-connections");
+  return res.connections;
 }
 
 export async function get2faStatus(): Promise<TwoFaStatus> {

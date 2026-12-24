@@ -110,6 +110,7 @@ export function indexEntryFor(f: Pick<TreeFile, "fileId" | "folderId" | "ref" | 
     fileId: f.fileId,
     folderId: f.folderId,
     ref: f.ref,
+    at: f.timestamp,
     taken_at: meta.takenAt ?? Math.floor(f.timestamp / 1000),
     w: meta.width ?? 0,
     h: meta.height ?? 0,

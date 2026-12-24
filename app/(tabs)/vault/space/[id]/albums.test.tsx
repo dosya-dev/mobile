@@ -17,7 +17,8 @@ jest.mock("expo-router", () => ({
   Stack: { Screen: () => null },
 }));
 
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { useWorkspaceStore } from "@/files/workspaceStore";
 import { openMemorySpace, photo, renderWithClient } from "@/test-support/vaultAlbumScreen";
 import AlbumsScreen from "./albums";
 
@@ -83,6 +84,18 @@ describe("Vault Albums screen", () => {
     expect(screen.queryByTestId("vault-new-album")).toBeNull();
     expect(screen.getByTestId("vault-album-readonly")).toBeTruthy();
     expect(screen.getByText("You can view albums in this Space, but you can't change them on this device.")).toBeTruthy();
+  });
+
+  it("draws no album of a Space that the storage workspace chosen meanwhile does not have", async () => {
+    const { ctx } = openMemorySpace();
+    await ctx().store.createAlbum({ title: "Summer", layout: "gallery", items: [] });
+    renderWithClient(<AlbumsScreen />);
+    await waitFor(() => expect(screen.getByText("Summer")).toBeTruthy());
+    act(() => useWorkspaceStore.setState({ activeId: "gw-2" }));
+    expect(screen.queryByText("Summer")).toBeNull();
+    expect(screen.queryByTestId("vault-new-album")).toBeNull();
+    act(() => useWorkspaceStore.setState({ activeId: "gw-1" }));
+    await waitFor(() => expect(screen.getByText("Summer")).toBeTruthy());
   });
 
   it("with the flag off: the unavailable state, and not one album call", async () => {

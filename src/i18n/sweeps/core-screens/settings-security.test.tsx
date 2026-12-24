@@ -182,17 +182,21 @@ describe.each(SWEEP_LOCALES)("Security in %s", (locale) => {
     await expectNoEnglish(<SecurityScreen />, locale);
   });
 
-  it("the password toasts", async () => {
-    jest.spyOn(api, "changePassword").mockResolvedValue(undefined);
+  it("the password toasts and the question about apps and API keys", async () => {
+    jest.spyOn(api, "getApiKeys").mockResolvedValue([{ last_used_at: null, expires_at: null }]);
+    jest.spyOn(api, "getAiConnections").mockResolvedValue([{ id: "g1" }, { id: "g2" }]);
+    jest.spyOn(api, "changePassword").mockResolvedValue({ revokedApiKeys: 1, disconnectedAiApps: 2 });
     const r = await expectNoEnglish(<SecurityScreen />, locale);
     fireEvent.changeText(screen.getByTestId("pw-current"), "old");
     fireEvent.changeText(screen.getByTestId("pw-new"), "a");
     fireEvent.changeText(screen.getByTestId("pw-confirm"), "b");
+    await waitFor(() => expect(screen.getByTestId("pw-sign-out-apps")).toBeTruthy());
+    expect(r.leftover({ allow: MOCK_DATA })).toEqual([]);
     fireEvent.press(screen.getByTestId("pw-save"));
     fireEvent.changeText(screen.getByTestId("pw-confirm"), "a");
     fireEvent.press(screen.getByTestId("pw-save"));
     await waitFor(() => expect(mockToast.mock.calls.length).toBe(2));
-    expect(leftoverEnglish(mockToast.mock.calls.map((c) => c[0] as string), locale)).toEqual([]);
+    expect(leftoverEnglish(mockToast.mock.calls.flatMap((c) => (c[0] as string).split("\n")), locale)).toEqual([]);
     expect(r.leftover({ allow: MOCK_DATA })).toEqual([]);
   });
 });

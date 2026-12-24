@@ -10,20 +10,27 @@ import type { useT } from "@/lib/i18n";
 
 type T = ReturnType<typeof useT>;
 import { useVault } from "../store";
+import { useSpaceHere } from "../ui/useSpaceHere";
 import { AlbumLimitError, type PhotoIndexEntry, type VaultAlbum } from "./format.generated";
 import { vaultAlbumContext } from "./hooks";
 import { VaultThumb } from "./VaultThumb";
 import { AlbumEmpty } from "@/album/components/TimelineGrid";
 
-/** Open the Space a deep link or a back-and-forth points at, once the Vault is unlocked. */
-export function useVaultSpaceOpen(spaceId: string): void {
+/**
+ * Open the Space a deep link or a back-and-forth points at, once the Vault is
+ * unlocked. False when it is one of another storage workspace: the screen
+ * draws nothing then, and is on its way back to the front one (useSpaceHere).
+ */
+export function useVaultSpaceOpen(spaceId: string): boolean {
   const status = useVault((s) => s.status);
+  const here = useSpaceHere(spaceId);
   useFocusEffect(
     useCallback(() => {
-      if (status !== "unlocked") return;
+      if (status !== "unlocked" || !here) return;
       if (useVault.getState().activeSpaceId !== spaceId) void useVault.getState().openSpace(spaceId);
-    }, [spaceId, status]),
+    }, [spaceId, status, here]),
   );
+  return here;
 }
 
 /** The sentence for a failed album write: a full album has its own. */

@@ -44,6 +44,9 @@ beforeEach(() => {
   mockMe.mockReset();
   mockStatus.mockReturnValue({ data: off, isLoading: false, isError: false, refetch: jest.fn() });
   mockMe.mockReturnValue({ data: { has_password: true } });
+  // Nothing else signs in to this account (security.signed-in-apps.test.tsx has the other cases).
+  jest.spyOn(api, "getApiKeys").mockResolvedValue([]);
+  jest.spyOn(api, "getAiConnections").mockResolvedValue([]);
 });
 
 it("states the password rules the server actually enforces (length only, 8 to 256)", () => {
@@ -56,23 +59,25 @@ it("states the password rules the server actually enforces (length only, 8 to 25
 });
 
 it("rejects mismatched new passwords before calling the API", async () => {
-  const changePassword = jest.spyOn(api, "changePassword").mockResolvedValue(undefined);
+  const changePassword = jest.spyOn(api, "changePassword").mockResolvedValue({ revokedApiKeys: 0, disconnectedAiApps: 0 });
   render(<SecurityScreen />);
   fireEvent.changeText(screen.getByTestId("pw-current"), "old");
   fireEvent.changeText(screen.getByTestId("pw-new"), "NewPass1!");
   fireEvent.changeText(screen.getByTestId("pw-confirm"), "Different1!");
+  await waitFor(() => expect(screen.getByTestId("pw-save")).toBeEnabled());
   fireEvent.press(screen.getByTestId("pw-save"));
   await waitFor(() => expect(changePassword).not.toHaveBeenCalled());
 });
 
 it("changes the password", async () => {
-  const changePassword = jest.spyOn(api, "changePassword").mockResolvedValue(undefined);
+  const changePassword = jest.spyOn(api, "changePassword").mockResolvedValue({ revokedApiKeys: 0, disconnectedAiApps: 0 });
   render(<SecurityScreen />);
   fireEvent.changeText(screen.getByTestId("pw-current"), "old");
   fireEvent.changeText(screen.getByTestId("pw-new"), "NewPass1!");
   fireEvent.changeText(screen.getByTestId("pw-confirm"), "NewPass1!");
+  await waitFor(() => expect(screen.getByTestId("pw-save")).toBeEnabled());
   fireEvent.press(screen.getByTestId("pw-save"));
-  await waitFor(() => expect(changePassword).toHaveBeenCalledWith("old", "NewPass1!"));
+  await waitFor(() => expect(changePassword).toHaveBeenCalledWith("old", "NewPass1!", false));
 });
 
 it("offers both 2FA methods when 2FA is off", () => {

@@ -125,7 +125,7 @@ describe("MembersSheet", () => {
     expect(await screen.findByTestId("album-member-u_can")).toBeTruthy();
   });
 
-  it("drops a stored member who is not in the loaded roster before saving", async () => {
+  it("leaves the row of somebody it has no name for to the server, which knows who has left the workspace", async () => {
     renderWith(
       <MembersSheet
         visible wsId="w1" workspaceName="Acme" albumId="alb_1" ownerId="u_me" onClose={() => {}}
@@ -139,6 +139,6 @@ describe("MembersSheet", () => {
     await act(async () => { fireEvent.press(screen.getByTestId("album-members-save")); });
     await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/api/albums/alb_1/members", expect.objectContaining({ method: "PUT" })));
     const put = mockApi.mock.calls.find((c) => c[0] === "/api/albums/alb_1/members")!;
-    expect(put[1].body.members).toEqual([{ principal_type: "user", principal_id: "u_can", role: "contributor" }]);
+    expect(put[1].body.members).toEqual(["u_can", "u_gone"].map((id) => ({ principal_type: "user", principal_id: id, role: "contributor" })));
   });
 });

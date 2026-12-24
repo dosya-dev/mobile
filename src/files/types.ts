@@ -70,6 +70,8 @@ export interface FileItem {
   /** Live Photo pairing from the API: a still names its twin video, a twin names its still. */
   live_video_id?: string | null;
   live_photo_id?: string | null;
+  /** The photo `live_video_id` belongs to: this one, or another of the same name that shares it. An older server does not say. */
+  live_video_photo_id?: string | null;
 }
 
 /**
@@ -137,6 +139,8 @@ export interface FileListPage {
    */
   can_lock?: boolean;
   can_hide?: boolean;
+  /** The trash left out what was deleted from a folder that is locked for this person. */
+  locked_items_hidden?: boolean;
 }
 
 export interface SearchResults {

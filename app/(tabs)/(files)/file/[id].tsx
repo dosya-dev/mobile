@@ -37,11 +37,12 @@ import { useFavourite } from "@/player/useFavourite";
 import { getForTrack } from "@/player/metadata/metadataStore";
 import { loadReadingState } from "@/reader/readingState";
 import { fileRawUrl } from "@/files/fileUrl";
-import { isLiveStill } from "@/files/livePhotos";
 import type { FileItem } from "@/files/types";
 
 import { useFilePreview } from "@/viewer/useFilePreview";
 import { useViewerList, resolveContext, positionLabel } from "@/viewer/viewerStore";
+import { currentPair } from "@/viewer/livePair";
+import { travellingVideoId } from "@/files/livePhotos";
 import { stagePalette } from "@/viewer/stageTheme";
 import { ZoomableStage } from "@/viewer/ZoomableStage";
 import { audioPlayable } from "@/viewer/audioSupport";
@@ -137,7 +138,8 @@ export default function FileViewerRoute() {
     () => listCtx.files.find((f) => f.id === currentId) ?? null,
     [listCtx.files, currentId],
   );
-  const { data: file, isLoading, isError, error, refetch } = useFile(currentId, listRow);
+  const record = useFile(currentId, listRow);
+  const { data: file, isLoading, isPlaceholderData, isError, error, refetch } = record;
   // The server refused this file. A record restored from the cache - or a copy
   // saved for offline - is not shown over a refusal; useFile has already asked
   // the offline store to re-check access, which removes a copy that is denied.
@@ -148,20 +150,34 @@ export default function FileViewerRoute() {
     [listCtx.files, listCtx.sourceName, currentId, file],
   );
 
-  // The twin's id comes from the LIST row, never from `file`.
-  //
-  // `file` is GET /api/files/:id, whose projection (FILE_COLUMNS) carries no
-  // live_video_id / live_photo_id at all - only the listings compute pairing.
-  // Reading them off the detail row meant isLiveStill() was false for every
-  // Live Photo on the phone: the stage never mounted and Move to trash never
-  // asked about the video.
-  //
-  // The list row does carry them, and it survives resolveContext's overlay:
-  // that spreads the detail row over the list row, and the detail JSON omits
-  // the pairing keys rather than sending them as null, so the list row's value
-  // is not overwritten. Opened without a list (a deep link, a notification)
-  // there is no pairing to know, and a plain image stage is the honest answer.
-  const twinId = ctx.files[ctx.index]?.live_video_id ?? null;
+  // The Live Photo video that goes with this photo, from the list row or from
+  // the file's own record, whichever the server answered later (currentPair).
+  const listReadAt = listCtx.readAt ?? 0;
+  const listOutdated = (listCtx.readAt ?? listCtx.handedAt) < listCtx.changedAt;
+  const recordReadAt = record.dataUpdatedAt ?? 0;
+  const ownRecord = file && file.id === currentId && !record.isPlaceholderData ? file : null;
+  const pair = useMemo(() => currentPair(
+    // Without a time nothing says the record is older than the change: it counts.
+    ownRecord && { file: ownRecord, readAt: recordReadAt, outdated: recordReadAt > 0 && recordReadAt < listCtx.changedAt },
+    listRow && { file: listRow, readAt: listReadAt, outdated: listOutdated },
+  ), [ownRecord, recordReadAt, listRow, listReadAt, listOutdated, listCtx.changedAt]);
+  const twinId = pair.playsVideoId;
+
+  // Hands an action the video to take along. When all that is known is from
+  // before a change made here, the record is on its way already: the action
+  // waits for it. Without that answer the video stays where it is.
+  const shownId = useRef(currentId);
+  shownId.current = currentId;
+  const asking = useRef(false);
+  const withVideo = useCallback((then: (videoId: string | null) => void) => {
+    if (pair.known) return then(pair.videoId);
+    if (asking.current) return;
+    asking.current = true;
+    void refetch({ cancelRefetch: false }).then((r) => {
+      if (shownId.current !== currentId) return;
+      then(r.isSuccess && r.data?.id === currentId ? travellingVideoId(r.data) : null);
+    }).finally(() => { asking.current = false; });
+  }, [pair, refetch, currentId]);
 
   // Saved offline copies for everything that can show a full image right now:
   // this page, the photo pages either side, and a Live Photo's motion. Looked
@@ -270,7 +286,7 @@ export default function FileViewerRoute() {
   // "Open newer version", held against the file it was tapped for.
   const [askedNewer, setAskedNewer] = useState<string | null>(null);
   const preview = useFilePreview(refused ? undefined : file, unlockToken, { origin, userAskedNewer: askedNewer === currentId });
-  const fav = useFavourite(file?.id ?? null);
+  const fav = useFavourite(file?.id ?? null, file?.workspace_id);
   const mutations = useFileMutations();
   const workspaces = useWorkspaces();
   const activeWsId = useWorkspaceStore((s) => s.activeId);
@@ -621,7 +637,7 @@ export default function FileViewerRoute() {
           else sendToTv(file);
           break;
         }
-        void playFileQueue(ctx.files, file.id, sourceName)
+        void playFileQueue(ctx.files, file.id, sourceName, { workspaceId: file.workspace_id })
           .then((ok) => { if (ok) router.push("/player"); })
           .catch(() => toast(t("files.error.couldnTStartPlayback"), "error"));
         break;
@@ -632,7 +648,18 @@ export default function FileViewerRoute() {
         router.push({ pathname: "/file/[id]/calendar", params: { id: file.id } });
         break;
       case "browse":
-        router.push({ pathname: "/file/[id]/archive", params: { id: file.id, name: file.name } });
+        router.push({
+          pathname: "/file/[id]/archive",
+          params: {
+            id: file.id,
+            name: file.name,
+            // A listing's row can carry a made-up version (search sends none),
+            // so only the record's own number travels. Without one the archive
+            // screen asks for it.
+            ...(isPlaceholderData ? {} : { version: String(file.current_version) }),
+            ...(unlockToken ? { ut: unlockToken } : {}),
+          },
+        });
         break;
       case "retry":
         setStageFailed(false);
@@ -651,7 +678,7 @@ export default function FileViewerRoute() {
         void onDownload();
         break;
     }
-  }, [file, primary, router, unlockToken, sourceName, ctx.files, preview, refetch, onDownload, recheckSaved, castStatus, castable, castingHere, sendToTv, t]);
+  }, [file, isPlaceholderData, primary, router, unlockToken, sourceName, ctx.files, preview, refetch, onDownload, recheckSaved, castStatus, castable, castingHere, sendToTv, t]);
 
   // Make available offline / Remove from offline. The viewer only shows Files
   // (the Vault has its own), and canPin refuses a restricted file.
@@ -678,10 +705,20 @@ export default function FileViewerRoute() {
 
   const moreActions: MoreAction[] = useMemo(() => {
     if (!file) return [];
+    // The file's own workspace, which need not be the open one. Not known yet
+    // (a list row says nothing of it): the picker asks the file's record.
+    const pickDestination = (mode: "move" | "copy") => withVideo((videoId) => router.push({
+      pathname: "/pick-destination",
+      params: {
+        fileId: file.id, mode,
+        ...(videoId ? { twinIds: videoId } : {}),
+        ...(file.workspace_id ? { workspaceId: file.workspace_id } : {}),
+      },
+    }));
     const actions: MoreAction[] = [
       { id: "rename", label: t("common.action.rename"), icon: "create-outline", onPress: () => setRenaming(true) },
-      { id: "move-to-folder", label: t("files.action.moveToFolder"), icon: "folder-outline", onPress: () => router.push({ pathname: "/pick-destination", params: { fileId: file.id, mode: "move" } }) },
-      { id: "make-a-copy", label: t("files.action.makeACopy"), icon: "copy-outline", onPress: () => router.push({ pathname: "/pick-destination", params: { fileId: file.id, mode: "copy" } }) },
+      { id: "move-to-folder", label: t("files.action.moveToFolder"), icon: "folder-outline", onPress: () => pickDestination("move") },
+      { id: "make-a-copy", label: t("files.action.makeACopy"), icon: "copy-outline", onPress: () => pickDestination("copy") },
     ];
     if (canDownload(file)) {
       actions.push({ id: "share-via", label: t("files.action.shareVia"), icon: "share-outline", onPress: () => void onShareVia() });
@@ -724,7 +761,7 @@ export default function FileViewerRoute() {
       id: "comments",
       label: file.comment_count > 0 ? t("files.label.commentsCommentCount", { commentCount: file.comment_count }) : t("files.label.comments"),
       icon: "chatbubble-ellipses-outline",
-      onPress: () => router.push({ pathname: "/comments", params: { fileId: file.id, name: file.name } }),
+      onPress: () => router.push({ pathname: "/comments", params: { fileId: file.id, name: file.name, ...(file.workspace_id ? { workspaceId: file.workspace_id } : {}) } }),
     });
     if (offlineRow) actions.push(offlineRow);
     if (albumFile) {
@@ -765,15 +802,14 @@ export default function FileViewerRoute() {
       label: t("common.action.moveToTrash"),
       icon: "trash-outline",
       destructive: true,
-      onPress: () => {
+      onPress: () => withVideo((videoId) => {
         const afterDelete = (outcome?: RemoveWithTwinOutcome) => {
-          toast(outcome?.twinDeleted === false ? t("files.error.photoMovedToTrashButItsVideoCouldNotBeDeleted") : t("files.status.movedToTrashInFiles"));
+          // A video that stayed is announced by the mutation itself.
+          if (outcome?.twinDeleted !== false) toast(t("files.status.movedToTrashInFiles"));
           router.back();
         };
-        // The twin's id is only on the list row (see `twinId` above), so the
-        // prompt and the mutation are given the file with it filled in.
-        const liveFile = { ...file, live_video_id: twinId };
-        if (isLiveStill(liveFile)) {
+        if (videoId) {
+          const liveFile = { ...file, live_video_id: videoId, live_video_photo_id: file.id };
           Alert.alert(t("files.description.deletePhoto"), t("files.description.alsoDeleteItsLivePhotoVideo"), [
             { text: t("files.action.keepVideo"), onPress: () => mutations.removeWithTwin.mutate({ file: liveFile, withTwin: false }, { onSuccess: afterDelete }) },
             { text: t("files.action.deleteBoth"), style: "destructive", onPress: () => mutations.removeWithTwin.mutate({ file: liveFile, withTwin: true }, { onSuccess: afterDelete }) },
@@ -782,10 +818,10 @@ export default function FileViewerRoute() {
         } else {
           mutations.remove.mutate(file.id, { onSuccess: () => afterDelete() });
         }
-      },
+      }),
     });
     return actions;
-  }, [file, twinId, isVcf, expanded, restoring, router, mutations.remove, mutations.removeWithTwin, onRestoreContacts, onShareVia, offlineRow, castable, airPlay, castStatus, castDevice, activeWsId, albumFile, archiveMutate, unarchiveMutate, archiveAction, markArchived, t]);
+  }, [file, withVideo, isVcf, expanded, restoring, router, mutations.remove, mutations.removeWithTwin, onRestoreContacts, onShareVia, offlineRow, castable, airPlay, castStatus, castDevice, activeWsId, albumFile, archiveMutate, unarchiveMutate, archiveAction, markArchived, t]);
 
   // ── loading and hard failure ──────────────────────────────────────────────
   if (isLoading && !file) {

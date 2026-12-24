@@ -114,7 +114,12 @@ export function applyDismiss(state: InboxState, id: string): InboxState {
 export function mergeInboxPages(pages: InboxItem[][]): InboxItem[] {
   const seen = new Map<string, InboxItem>();
   for (const page of pages) {
-    for (const it of page) if (!seen.has(it.id)) seen.set(it.id, it);
+    for (const it of page) {
+      // Later pages were asked for later, so their copy is the newer one. Read
+      // stays read: a copy from before that must not make it look new again.
+      const had = seen.get(it.id);
+      if (!had || !isUnread(it) || isUnread(had)) seen.set(it.id, it);
+    }
   }
   return [...seen.values()].sort((a, b) => b.created_at - a.created_at);
 }

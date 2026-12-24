@@ -26,6 +26,13 @@ jest.mock("@/files/saveToDevice", () => ({
   saveOutcomeMessage: () => "Saved",
 }));
 
+// Reached with three reminders here; the real limit takes tens of thousands of
+// dates (src/calendar/calendarRead.test.ts).
+jest.mock("@/lib/ical.generated", () => {
+  const actual = jest.requireActual("@/lib/ical.generated");
+  return { ...actual, PAGE_LIMITS: { ...actual.PAGE_LIMITS, maxTotal: 1_000 } };
+});
+
 const ICS = [
   "BEGIN:VCALENDAR", "X-WR-CALNAME:Personal",
   "BEGIN:VEVENT", "UID:a", "SUMMARY:Team standup", "DTSTART:20990105T090000Z", "DTEND:20990105T093000Z", "END:VEVENT",
@@ -81,6 +88,29 @@ describe("calendar route", () => {
     fireEvent.press(screen.getByTestId("calendar-source-save"));
     await waitFor(() => expect(mockSave).toHaveBeenCalledWith(expect.objectContaining({ localUri: "file:///cache/Takeout.ics", fileName: "Takeout.ics" })));
     await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Saved"));
+  });
+
+  it("says which dates may be missing when a calendar has more than the phone lists, and only then", async () => {
+    const now = jest.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 1, 12));
+    serve([
+      "BEGIN:VCALENDAR",
+      ...[1, 2, 3].flatMap((i) => ["BEGIN:VEVENT", `UID:r${i}`, `SUMMARY:Reminder ${i}`, "DTSTART:20250101T090000Z", "RRULE:FREQ=DAILY", "END:VEVENT"]),
+      "END:VCALENDAR",
+    ].join("\r\n"));
+    const large = render(<CalendarRoute />);
+    await waitFor(() => expect(screen.getByTestId("calendar-agenda")).toBeTruthy());
+    expect(screen.getByTestId("calendar-cut")).toHaveTextContent(
+      "This calendar is too large to show in full. Events before June 19, 2026 or after May 15, 2027 may be missing.",
+    );
+    fireEvent.press(screen.getByTestId("calendar-tab-month"));
+    expect(screen.getByTestId("calendar-cut")).toBeTruthy();
+    large.unmount();
+
+    serve(ICS);
+    render(<CalendarRoute />);
+    await waitFor(() => expect(screen.getByTestId("calendar-agenda")).toBeTruthy());
+    expect(screen.queryByTestId("calendar-cut")).toBeNull();
+    now.mockRestore();
   });
 
   it("keeps the text stage as the source under the text cap", async () => {

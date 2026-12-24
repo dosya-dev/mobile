@@ -4,6 +4,7 @@ import TrashScreen from "./trash";
 import { getTrash } from "@/files/api";
 import { deleteFile, deleteFolder, restoreFile, restoreFolder } from "@/files/mutations";
 import type { FileItem, FileListPage, FolderItem } from "@/files/types";
+import { ApiError } from "@/api/errors";
 
 // Render options.headerRight rather than stubbing the screen to null: the Empty
 // control lives in the nav bar, and a mock that drops it would leave the whole
@@ -276,5 +277,72 @@ describe("TrashScreen empty and error states", () => {
     expect(screen.queryByText("Trash is empty")).toBeNull();
     fireEvent.press(screen.getByTestId("trash-error-retry"));
     expect(await screen.findByText("September")).toBeTruthy();
+  });
+});
+
+describe("TrashScreen and what lay in a locked folder", () => {
+  const NOTE = "Some items are not shown because they were deleted from a locked folder. Unlock the folder in the web app to see them.";
+
+  it("says so above the rows it does show", async () => {
+    mockGetTrash.mockResolvedValue({ ...page([], [file({ id: "a", name: "a.pdf" })]), locked_items_hidden: true });
+    renderScreen();
+    await waitFor(() => screen.getByText("a.pdf"));
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+  });
+
+  it("does not call the trash empty when all of it was left out", async () => {
+    mockGetTrash.mockResolvedValue({ ...page([], []), locked_items_hidden: true });
+    renderScreen();
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    expect(screen.getByTestId("trash-empty-title")).toHaveTextContent("Trash");
+    expect(screen.queryByText("Trash is empty")).toBeNull();
+  });
+
+  it("says nothing when nothing was left out", async () => {
+    renderScreen();
+    await waitFor(() => screen.getByText("a.pdf"));
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("goes on by itself after a page on which nothing may be shown", async () => {
+    mockGetTrash
+      .mockResolvedValueOnce({ ...page([], [], { total_pages: 3 }), locked_items_hidden: true })
+      .mockResolvedValueOnce({ ...page([], [], { page: 2, total_pages: 3 }), locked_items_hidden: true })
+      .mockResolvedValueOnce(page([], [file({ id: "z", name: "z.pdf" })], { page: 3, total_pages: 3 }));
+    renderScreen();
+    expect(await screen.findByText("z.pdf")).toBeTruthy();
+    expect(mockGetTrash).toHaveBeenCalledTimes(3);
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+  });
+
+  it("stops at a page that cannot be read, and Try again goes on", async () => {
+    let down = true;
+    mockGetTrash.mockImplementation(async (_ws, opts) => {
+      if ((opts?.page ?? 1) === 1) return page([], [], { total_pages: 2 });
+      if (down) throw new ApiError("Network request failed", 0);
+      return page([], [file({ id: "z", name: "z.pdf" })], { page: 2, total_pages: 2 });
+    });
+    renderScreen();
+    expect(await screen.findByText("We couldn't load the trash")).toBeTruthy();
+    expect(mockGetTrash).toHaveBeenCalledTimes(2);
+    down = false;
+    fireEvent.press(screen.getByTestId("trash-error-retry"));
+    expect(await screen.findByText("z.pdf")).toBeTruthy();
+  });
+
+  it("gives the server's reason when a locked folder may not be opened, not a bad connection", async () => {
+    mockParams = { folderId: "d1", name: "September" };
+    const reason = "This folder is locked. Restore it and enter its password to see what is inside.";
+    mockGetTrash.mockRejectedValue(new ApiError(reason, 403));
+    renderScreen();
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(screen.queryByText(/Check your connection/)).toBeNull();
+  });
+
+  it("still speaks of the connection when the request never arrived", async () => {
+    mockGetTrash.mockRejectedValue(new ApiError("Network request failed", 0));
+    renderScreen();
+    expect(await screen.findByText("Nothing is lost. Check your connection and try again.")).toBeTruthy();
   });
 });

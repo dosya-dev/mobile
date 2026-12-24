@@ -1,9 +1,10 @@
+import { useCallback, useEffect } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   dismissMemory, getMemories, getMemoryItems, getMemoryPrefs, hideFromMemories, localDateParam, setMemoriesOff, undismissMemory, unhideFromMemories,
   addAlbumItems, archivePhotos, createAlbum, getAlbum, getAlbumPlaces, getPlaceTrip, listAlbumCaptions, listAlbums, listPlaceTrips, putAlbumCaption, removeAlbumItems, setAlbumMembers, unarchivePhotos, updateAlbumLayout,
   createAlbumLink, deleteLinkComment, listAlbumLinks, listLinkComments, replyLinkComment, revokeAlbumLink, setVisitorBlocked, updateAlbumLink,
-  type AlbumLinkOptions, type AlbumMember,
+  type AlbumDetail, type AlbumLinkOptions, type AlbumMember,
 } from "./api";
 import { MAX_IDS_PER_REQUEST, inChunks } from "./chunk";
 
@@ -54,6 +55,29 @@ export function useAlbum(ws: string | null, albumId: string) {
 }
 
 /**
+ * Read the album again each time a sheet over its screen opens, and hand the
+ * answer to the screen's own entry, which the sheet is filled from. Asked
+ * beside that query on purpose: when it fails, the list on the screen is still
+ * good to start from, and the screen must not turn into an error behind the
+ * sheet. Returns the same read for the sheet's own use: the members as the
+ * server has them now.
+ */
+export function useRereadAlbum(ws: string | null, albumId: string, visible: boolean) {
+  const qc = useQueryClient();
+  const reread = useCallback(async () => {
+    if (!ws) return undefined;
+    const key = albumKey(ws, albumId);
+    const seen = qc.getQueryState(key)?.dataUpdateCount;
+    const fresh = await getAlbum(ws, albumId);
+    // A save or a refetch that landed meanwhile is newer than this answer.
+    if (fresh.album && qc.getQueryState(key)?.dataUpdateCount === seen) qc.setQueryData(key, fresh);
+    return fresh.album ? fresh.members : undefined;
+  }, [ws, albumId, qc]);
+  useEffect(() => { if (visible) reread().catch(() => {}); }, [visible, reread]);
+  return reread;
+}
+
+/**
  * Every album write can change an album list (counts, covers), the album's
  * own record and any library listing (album items, Photos, Archive are all
  * library queries), so each one marks all three stale.
@@ -68,6 +92,7 @@ function useInvalidateAlbum(ws: string | null) {
 }
 
 export function useAlbumMutations(ws: string | null) {
+  const qc = useQueryClient();
   const invalidate = useInvalidateAlbum(ws);
   const w = () => {
     if (!ws) throw new Error("no workspace");
@@ -85,7 +110,14 @@ export function useAlbumMutations(ws: string | null) {
     add: useMutation({ mutationFn: (v: { albumId: string; fileIds: string[] }) => inChunks(v.fileIds, (c) => addAlbumItems(w(), v.albumId, c)), onSuccess: invalidate }),
     // No onSuccess-only invalidate: a 409 (in_home_folder) removed nothing, so there is nothing to refresh.
     remove: useMutation({ mutationFn: (v: { albumId: string; fileIds: string[] }) => inChunks(v.fileIds, (c) => removeAlbumItems(w(), v.albumId, c)), onSuccess: invalidate }),
-    setMembers: useMutation({ mutationFn: (v: { albumId: string; members: AlbumMember[] }) => setAlbumMembers(w(), v.albumId, v.members), onSuccess: invalidate }),
+    setMembers: useMutation({
+      mutationFn: (v: { albumId: string; members: AlbumMember[]; base?: AlbumMember[] }) => setAlbumMembers(w(), v.albumId, v.members, v.base),
+      onSuccess: (members, v) => {
+        // The stored list goes straight into the album's entry: the sheet opened next starts from it.
+        if (members) qc.setQueryData<AlbumDetail>(albumKey(ws, v.albumId), (old) => old && { ...old, members });
+        return invalidate();
+      },
+    }),
     archive: useMutation({ mutationFn: (fileIds: string[]) => inChunks(fileIds, (c) => archivePhotos(w(), c)), onSuccess: invalidate }),
     unarchive: useMutation({ mutationFn: (fileIds: string[]) => inChunks(fileIds, (c) => unarchivePhotos(w(), c)), onSuccess: invalidate }),
   };

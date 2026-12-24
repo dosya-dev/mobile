@@ -17,7 +17,10 @@ const resumable = {
 const mockDisk = new Map<string, string>();
 jest.mock("expo-file-system/legacy", () => ({
   cacheDirectory: "file:///cache/",
-  deleteAsync: jest.fn(async (p: string) => { mockDisk.delete(p); }),
+  // A folder goes with everything in it.
+  deleteAsync: jest.fn(async (p: string) => {
+    for (const f of [...mockDisk.keys()]) if (f === p || f.startsWith(`${p}/`)) mockDisk.delete(f);
+  }),
   makeDirectoryAsync: jest.fn(async () => {}),
   getInfoAsync: jest.fn(async (p: string) => ({ exists: mockDisk.has(p), isDirectory: false, size: 100 })),
   readDirectoryAsync: jest.fn(async () => [] as string[]),
@@ -51,6 +54,8 @@ import { ApiError } from "@/api/errors";
 // cache root, where nothing ever evicted them; now they go through the byte
 // store's transient area, which is capped (LRU) and swept at launch.
 const TRANSIENT = "file:///cache/files/transient/";
+/** <transient area>/<folder of this download>/report.pdf */
+const REPORT = /^file:\/\/\/cache\/files\/transient\/([a-z0-9-]+)\/report\.pdf$/;
 
 describe("download util", () => {
   afterEach(() => {
@@ -62,17 +67,17 @@ describe("download util", () => {
 
   it("downloads into the byte store's transient area, not the cache root, and returns the local uri", async () => {
     const uri = await downloadToCache("https://r2/x", "report.pdf");
-    expect(uri).toBe(`${TRANSIENT}report.pdf`);
+    expect(uri).toMatch(REPORT);
     // No headers for a presigned URL - it carries its own credential.
     expect(FS.createDownloadResumable).toHaveBeenCalledWith(
       "https://r2/x",
-      `${TRANSIENT}report.pdf`,
+      uri,
       {},
       undefined,
     );
     // Registered with the LRU so it can be evicted.
     expect(JSON.parse(mockDisk.get(`${TRANSIENT}index.json`) as string)).toEqual([
-      expect.objectContaining({ fileId: "transient:report.pdf", sizeBytes: 100 }),
+      expect.objectContaining({ fileId: `transient:${REPORT.exec(uri)![1]}`, sizeBytes: 100 }),
     ]);
   });
 
@@ -82,7 +87,7 @@ describe("download util", () => {
     });
     expect(FS.createDownloadResumable).toHaveBeenCalledWith(
       "https://api/files/f1/raw",
-      `${TRANSIENT}report.pdf`,
+      expect.stringMatching(REPORT),
       { headers: { Authorization: "Bearer tok" } },
       undefined,
     );
@@ -112,7 +117,7 @@ describe("download util", () => {
   });
 
   it("rejects with ApiError and deletes the partial file on an HTTP error status", async () => {
-    resumable.result = { uri: "file:///cache/x", status: 403 };
+    resumable.result = { uri: "", status: 403 };
     let caught: unknown;
     try {
       await downloadToCache("https://r2/x", "report.pdf");
@@ -121,7 +126,7 @@ describe("download util", () => {
     }
     expect(caught).toBeInstanceOf(ApiError);
     expect(caught).toMatchObject({ status: 403 });
-    expect(FS.deleteAsync).toHaveBeenCalledWith("file:///cache/x", { idempotent: true });
+    expect([...mockDisk.keys()]).toEqual([]);
   });
 
   it("resolves the uri on a 200 status", async () => {

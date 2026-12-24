@@ -4,9 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import CommentsScreen from "./comments";
 import { listComments, postComment, editComment, deleteComment } from "@/comments/api";
 
+let mockParams: Record<string, string> = {};
 jest.mock("expo-router", () => ({
   Stack: { Screen: () => null },
-  useLocalSearchParams: () => ({ fileId: "f1", name: "report.pdf" }),
+  useLocalSearchParams: () => mockParams,
 }));
 jest.mock("@/comments/api", () => ({
   MAX_COMMENT_LENGTH: 5000,
@@ -15,11 +16,13 @@ jest.mock("@/comments/api", () => ({
   editComment: jest.fn(),
   deleteComment: jest.fn(),
 }));
-jest.mock("@/files/hooks", () => ({ useWorkspaces: () => ({ data: [{ id: "w1" }] }) }));
+const mockRecord = { data: { workspace_id: "w1" } as { workspace_id: string } | undefined, isError: false };
+jest.mock("@/files/hooks", () => ({ useWorkspaces: () => ({ data: [{ id: "w1" }, { id: "w2" }] }), useFile: (id: string) => (id ? mockRecord : { isError: false }) }));
 
-const mockRole = { current: "member" as string | null };
+const mockRole = { id: "role_member" as string | null, name: "Member" as string | null };
+const mockRoleElsewhere = { id: "role_member" };
 jest.mock("@/workspace/usePermissions", () => ({
-  usePermissions: () => ({ userId: "u1", roleName: mockRole.current, can: () => true }),
+  usePermissions: (ws: string | null) => ({ userId: "u1", roleId: ws === "w2" ? mockRoleElsewhere.id : ws ? mockRole.id : null, roleName: mockRole.name, can: () => true }),
 }));
 
 const mockList = listComments as jest.MockedFunction<typeof listComments>;
@@ -52,7 +55,10 @@ function renderScreen() {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockRole.current = "member";
+  mockParams = { fileId: "f1", name: "report.pdf" };
+  Object.assign(mockRecord, { data: { workspace_id: "w1" }, isError: false });
+  mockRoleElsewhere.id = "role_member";
+  Object.assign(mockRole, { id: "role_member", name: "Member" });
   mockList.mockResolvedValue([c()]);
   mockPost.mockResolvedValue(c({ id: "c2" }));
   mockEdit.mockResolvedValue(undefined);
@@ -177,8 +183,19 @@ describe("CommentsScreen", () => {
     expect(screen.queryByTestId("comment-c9-delete")).toBeNull();
   });
 
+  it("offers none to a role of the workspace's own that is called Admin", async () => {
+    Object.assign(mockRole, { id: "role_c4f1", name: "Admin" });
+    mockList.mockResolvedValue([c({ id: "c9", user_id: "u2", user_name: "Grace" }), c({ id: "c1" })]);
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("comment-c9")).toBeTruthy());
+    expect(screen.queryByTestId("comment-c9-delete")).toBeNull();
+    // Its own comments stay its own.
+    expect(screen.getByTestId("comment-c1-delete")).toBeTruthy();
+  });
+
   it("lets an admin delete someone else's comment, after confirming", async () => {
-    mockRole.current = "admin";
+    // The built-in role, whatever the workspace shows as its name.
+    Object.assign(mockRole, { id: "role_admin", name: "Moderation" });
     mockList.mockResolvedValue([c({ id: "c9", user_id: "u2", user_name: "Grace" })]);
     renderScreen();
     await waitFor(() => expect(screen.getByTestId("comment-c9")).toBeTruthy());
@@ -189,8 +206,45 @@ describe("CommentsScreen", () => {
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith("c9"));
   });
 
+  // A notification opens the comments of a file of any workspace.
+  describe("on a file of a workspace that is not the open one", () => {
+    const THEIRS = "comment-c1-delete";
+    it.each([["the screen before names it", true], ["the file's record names it", false]])("reads and judges by that workspace: %s", async (_how, named) => {
+      if (named) mockParams = { ...mockParams, workspaceId: "w2" };
+      else mockRecord.data = { workspace_id: "w2" };
+      mockRoleElsewhere.id = "role_admin";
+      mockList.mockResolvedValue([c({ user_id: "u2", workspace_id: "w2" })]);
+      renderScreen();
+      await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+      expect(mockList).toHaveBeenCalledWith("w2", "f1");
+      expect(screen.getByTestId(THEIRS)).toBeTruthy();
+    });
+
+    it("an admin of the open workspace gets no Delete there", async () => {
+      mockRole.id = "role_admin";
+      mockRecord.data = { workspace_id: "w2" };
+      mockList.mockResolvedValue([c({ user_id: "u2", workspace_id: "w2" })]);
+      renderScreen();
+      await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+      expect(screen.queryByTestId(THEIRS)).toBeNull();
+    });
+
+    it("waits for the record, and does not call that a failure", () => {
+      mockRecord.data = undefined;
+      renderScreen();
+      expect(screen.queryByTestId("comments-error")).toBeNull();
+      expect(mockList).not.toHaveBeenCalled();
+    });
+
+    it("asks in the open workspace, as before, when the record does not load", async () => {
+      Object.assign(mockRecord, { data: undefined, isError: true });
+      renderScreen();
+      await waitFor(() => expect(mockList).toHaveBeenCalledWith("w1", "f1"));
+    });
+  });
+
   it("does not delete when the confirmation is dismissed", async () => {
-    mockRole.current = "admin";
+    Object.assign(mockRole, { id: "role_admin", name: "Admin" });
     mockList.mockResolvedValue([c({ id: "c9", user_id: "u2", user_name: "Grace" })]);
     renderScreen();
     await waitFor(() => expect(screen.getByTestId("comment-c9")).toBeTruthy());

@@ -24,6 +24,7 @@ jest.mock("expo-router", () => ({
 }));
 
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { useWorkspaceStore } from "@/files/workspaceStore";
 import { openMemorySpace, photo, renderWithClient } from "@/test-support/vaultAlbumScreen";
 import { finishSheetDismissal } from "@/ui/sheetTesting";
 import { toast } from "@/ui/toast";
@@ -190,6 +191,18 @@ describe("Vault album screen", () => {
     renderWithClient(<AlbumScreen />);
     fireEvent.press(await screen.findByTestId("vault-thumb-b1"));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: "/vault/file", params: expect.objectContaining({ spaceId: "ws-1", entryId: "b1", name: "b1.jpg" }) }));
+  });
+
+  it("draws nothing of an album whose Space the storage workspace chosen meanwhile does not have", async () => {
+    await seed();
+    renderWithClient(<AlbumScreen />);
+    await waitFor(() => expect(screen.getByTestId("vault-thumb-a1")).toBeTruthy());
+    expect(screen.getByTestId("vault-album-more")).toBeTruthy();
+    act(() => useWorkspaceStore.setState({ activeId: "gw-2" }));
+    expect(screen.queryByTestId("vault-thumb-a1")).toBeNull();
+    expect(screen.queryByTestId("vault-album-more")).toBeNull();
+    act(() => useWorkspaceStore.setState({ activeId: "gw-1" }));
+    await waitFor(() => expect(screen.getByTestId("vault-thumb-a1")).toBeTruthy());
   });
 
   it("with the flag off: the unavailable state, and not one album call", async () => {

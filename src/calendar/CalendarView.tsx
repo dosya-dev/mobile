@@ -1,3 +1,4 @@
+import { foldForMatch } from "@/lib/fold";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { FlatList, Linking, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
@@ -192,7 +193,7 @@ type Item =
 
 function matches(o: IcalOccurrence, q: string): boolean {
   const ev = o.event;
-  return ev.summary.toLowerCase().includes(q) || (ev.location?.toLowerCase().includes(q) ?? false) || (ev.description?.toLowerCase().includes(q) ?? false);
+  return foldForMatch(ev.summary).includes(q) || foldForMatch(ev.location ?? "").includes(q) || foldForMatch(ev.description ?? "").includes(q);
 }
 
 /** Month headers and event rows, flat, so the list can virtualize with fixed heights. */
@@ -239,7 +240,7 @@ function CalendarBrowser({ parsed, text, fileName, source, canExport }: Calendar
     return `${t("common.description.eventCount", { count: eventCount(cal) })} · ${span}`;
   }, [cal, t]);
 
-  const q = query.trim().toLowerCase();
+  const q = foldForMatch(query.trim());
   const all = useMemo(() => buildItems(occ, occ.keys()), [occ]);
   const items = useMemo(() => {
     if (!q) return all;
@@ -438,16 +439,15 @@ function monthShape(y: number, m: number) {
 }
 
 function monthBuckets(occ: IcalOccurrence[], first: number, cells: number, lead: number): Map<string, number[]> {
-  const startKey = new Date(first - lead * DAY_MS).toISOString().slice(0, 10);
-  const endKey = new Date(first + (cells - lead) * DAY_MS).toISOString().slice(0, 10);
+  const shown = { from: first - lead * DAY_MS, to: first + (cells - lead) * DAY_MS };
+  const startKey = new Date(shown.from).toISOString().slice(0, 10);
+  const endKey = new Date(shown.to).toISOString().slice(0, 10);
   const buckets = new Map<string, number[]>();
-  const from = first - (lead + 63) * DAY_MS;
-  let lo = 0, hi = occ.length;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (occ[mid].start < from) lo = mid + 1; else hi = mid; }
-  for (let i = lo; i < occ.length; i++) {
+  // From the top of the list: an event that began long ago may still run.
+  for (let i = 0; i < occ.length; i++) {
     const o = occ[i];
     if (o.start > first + (cells + 1) * DAY_MS) break;
-    for (const k of occurrenceDays(o, viewerZone)) {
+    for (const k of occurrenceDays(o, viewerZone, shown)) {
       if (k < startKey || k >= endKey) continue;
       let b = buckets.get(k);
       if (!b) { b = []; buckets.set(k, b); }
@@ -461,6 +461,10 @@ function monthBuckets(occ: IcalOccurrence[], first: number, cells: number, lead:
 /**
  * One month as a 7-column grid of days with a dot per event, and the picked
  * day's events listed under it. Titles do not fit a phone-width cell.
+ *
+ * The grid is the header of the day's list, not a view above it: a calendar
+ * file can put tens of thousands of events on one day, and a list draws only
+ * the rows around the screen.
  */
 function MonthGrid({ occ, y, m, onPick }: { occ: IcalOccurrence[]; y: number; m: number; onPick: (i: number) => void }) {
   const { first, days, lead, cells } = monthShape(y, m);
@@ -472,8 +476,8 @@ function MonthGrid({ occ, y, m, onPick }: { occ: IcalOccurrence[]; y: number; m:
   const day = picked && inMonth(picked) ? picked : inMonth(today) ? today : [...buckets.keys()].filter(inMonth).sort()[0] ?? null;
   const list = day ? buckets.get(day) ?? [] : [];
 
-  return (
-    <ScrollView testID="calendar-month" contentContainerClassName="pb-6">
+  const grid = (
+    <>
       <View className="flex-row px-2">
         {Array.from({ length: 7 }, (_, k) => (
           <Text key={k} className="flex-1 py-1 text-center text-[10px] font-bold uppercase text-muted-foreground" numberOfLines={1}>
@@ -511,14 +515,19 @@ function MonthGrid({ occ, y, m, onPick }: { occ: IcalOccurrence[]; y: number; m:
           );
         })}
       </View>
-      {day ? (
-        <View className="mt-2 border-t border-border pt-2">
-          {list.map((i) => (
-            <AgendaRow key={i} o={occ[i]} index={i} day={day} first={i === list[0]} onPress={onPick} />
-          ))}
-        </View>
-      ) : null}
-    </ScrollView>
+      {day ? <View className="mt-2 border-t border-border pt-2" /> : null}
+    </>
+  );
+
+  return (
+    <FlatList
+      testID="calendar-month"
+      data={list}
+      keyExtractor={(i) => String(i)}
+      contentContainerClassName="pb-6"
+      ListHeaderComponent={grid}
+      renderItem={({ item: i }) => <AgendaRow o={occ[i]} index={i} day={day!} first={i === list[0]} onPress={onPick} />}
+    />
   );
 }
 

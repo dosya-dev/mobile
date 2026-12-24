@@ -1,3 +1,4 @@
+import { foldForMatch } from "@/lib/fold";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Linking, Pressable, RefreshControl, Share, TextInput, View } from "react-native";
 import { Text } from "@/ui/Text";
@@ -78,12 +79,12 @@ export default function MySharesScreen() {
   const stats = q.data?.stats;
 
   const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
+    const needle = foldForMatch(search.trim());
     return links
       .filter((l) => filter === "all" || l.status === filter)
       .filter((l) => !needle
-        || l.display_name.toLowerCase().includes(needle)
-        || (l.sharer_name ?? "").toLowerCase().includes(needle));
+        || foldForMatch(l.display_name).includes(needle)
+        || foldForMatch(l.sharer_name ?? "").includes(needle));
   }, [links, filter, search]);
 
   const expiringCount = stats?.expiring ?? 0;

@@ -219,7 +219,7 @@ export default function SaveTo() {
               accessibilityState={{ selected: i === trail.length - 1 }}
               onPress={() => setTrail(trail.slice(0, i + 1))}
             >
-              <Text className={i === trail.length - 1 ? "text-sm text-foreground" : "text-sm text-muted-foreground"}>
+              <Text numberOfLines={1} className={`max-w-48 text-sm ${i === trail.length - 1 ? "text-foreground" : "text-muted-foreground"}`}>
                 {c.name}
               </Text>
             </Pressable>
@@ -242,6 +242,7 @@ export default function SaveTo() {
           onPress={() => { void save(); }}
           loading={busy}
           disabled={!workspaceId}
+          numberOfLines={1}
           testID="confirm-save-to"
         />
       </View>

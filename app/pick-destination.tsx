@@ -4,11 +4,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { Button } from "@/ui/Button";
+import { Text } from "@/ui/Text";
 import { useWorkspaceStore } from "@/files/workspaceStore";
-import { useWorkspaces, useFileList } from "@/files/hooks";
+import { useFile, useWorkspaces, useFileList } from "@/files/hooks";
 import { FolderRow } from "@/files/FolderRow";
 import { useFileMutations } from "@/files/mutationHooks";
-import { describeMoveOutcome, moveItems } from "@/files/bulkMove";
+import { describeMoveOutcome, moveItems, withReason } from "@/files/bulkMove";
+import { markFilesChanged } from "@/files/filesChanged";
 import { useSelectionMoves } from "@/files/selection/selectionMoveStore";
 import { toast } from "@/ui/toast";
 import { useT } from "@/lib/i18n";
@@ -19,18 +21,26 @@ const splitIds = (v: string | undefined): string[] => (v ? v.split(",").filter(B
 /**
  * Destination picker for a move/copy.
  *
- * One item: `fileId` or `folderId`. A folder can only be moved (there's no
- * copy-folder endpoint), and the server refuses to move a folder into itself -
- * so the row for the folder being moved is dropped rather than offering a tap
- * that can only fail. Its subtree is still reachable; the server rejects that
- * too and its message is what gets shown.
+ * One item: `fileId` or `folderId`, with `twinIds` naming the Live Photo video
+ * of a still. A folder can only be moved (there's no copy-folder endpoint), and
+ * the server refuses to move a folder into itself - so the row for the folder
+ * being moved is dropped rather than offering a tap that can only fail. Its
+ * subtree is still reachable; the server rejects that too and its message is
+ * what gets shown.
  *
  * A selection: `fileIds` and `folderIds` (comma-joined), plus `twinIds` for
- * the Live Photo videos that travel with selected stills. Every selected
- * folder is dropped from the list for the same reason, and the move runs the
- * same bulk move the drag-and-drop confirm runs. `moveToken` names the
- * browser's selection: once anything moved it is recorded in
- * useSelectionMoves, and that browser leaves selection mode.
+ * the Live Photo videos that travel with selected stills and `twinOf` for the
+ * still of each, in the same order. Every selected folder is dropped from the
+ * list for the same reason, and the move runs the same bulk move the
+ * drag-and-drop confirm runs. `moveToken` names the browser's selection: once
+ * anything moved it is recorded in useSelectionMoves, and that browser leaves
+ * selection mode.
+ *
+ * `workspaceId` is the workspace all of that is in, and its folders are the
+ * ones shown. It is not always the open one: a notification, a link and the
+ * offline list open files of any workspace. The server reads "no folder" as
+ * the top of the file's own workspace, so with another workspace's folders on
+ * screen "Move here" would put it somewhere the screen never named.
  */
 export default function PickDestination() {
   const t = useT();
@@ -42,6 +52,8 @@ export default function PickDestination() {
     fileIds?: string;
     folderIds?: string;
     twinIds?: string;
+    twinOf?: string;
+    workspaceId?: string;
     moveToken?: string;
     mode: "move" | "copy";
   }>();
@@ -51,9 +63,13 @@ export default function PickDestination() {
     : null;
   const twinIds = splitIds(params.twinIds);
   const workspaces = useWorkspaces();
-  const activeId = useWorkspaceStore((s) => s.activeId) ?? workspaces.data?.[0]?.id ?? null;
+  const openId = useWorkspaceStore((s) => s.activeId) ?? workspaces.data?.[0]?.id ?? null;
+  // A file opened from a row that does not say where it is: its own record does.
+  const record = useFile(params.workspaceId || !fileId ? "" : fileId);
+  const workspaceId = params.workspaceId || (fileId ? record.data?.workspace_id : openId) || null;
+  const elsewhere = workspaceId !== openId ? workspaces.data?.find((w) => w.id === workspaceId)?.name : undefined;
   const [folderId, setFolderId] = useState<string | null>(null);
-  const q = useFileList(activeId, folderId, "all", "name_asc");
+  const q = useFileList(workspaceId, folderId, "all", "name_asc");
   const mut = useFileMutations();
   const [bulkBusy, setBulkBusy] = useState(false);
   const excluded = new Set(selection ? selection.folderIds : movingFolderId ? [movingFolderId] : []);
@@ -64,11 +80,9 @@ export default function PickDestination() {
     if (selection) {
       setBulkBusy(true);
       try {
-        const outcome = await moveItems(selection, folderId, twinIds);
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["files"] }),
-          queryClient.invalidateQueries({ queryKey: ["library"] }),
-        ]);
+        const stills = splitIds(params.twinOf);
+        const outcome = await moveItems(selection, folderId, twinIds.map((id, i) => ({ id, still: stills[i] })));
+        await markFilesChanged(queryClient);
         const { message, kind } = describeMoveOutcome(outcome, t);
         toast(message, kind);
         // Intentional: selection ends when ANY item moved, even if others failed
@@ -84,10 +98,18 @@ export default function PickDestination() {
       return;
     }
     try {
+      // A video that stayed behind, and why.
+      let left: string | null = null;
       if (isFolder) await mut.moveFolder.mutateAsync({ id: movingFolderId as string, parentId: folderId });
-      else if (mode === "copy") await mut.copy.mutateAsync({ id: fileId as string, folderId: folderId ?? undefined });
-      else await mut.move.mutateAsync({ id: fileId as string, folderId });
-      toast(mode === "copy" ? t("common.status.copied") : t("files.status.moved"));
+      else if (mode === "copy") {
+        const { twinLeft, reason } = await mut.copy.mutateAsync({ id: fileId as string, folderId: folderId ?? undefined, twinId: twinIds[0] });
+        if (twinLeft) left = withReason(t("files.error.thePhotoWasCopiedButItsVideoCouldNotBe"), reason);
+      } else {
+        const outcome = await mut.move.mutateAsync({ id: fileId as string, folderId, twinId: twinIds[0] });
+        if (outcome.videosLeft > 0) left = describeMoveOutcome(outcome, t).message;
+      }
+      if (left) toast(left, "error");
+      else toast(mode === "copy" ? t("common.status.copied") : t("files.status.moved"));
       router.back();
     } catch {
       // useFileMutations' onError has already shown the server's message (e.g. "Cannot move
@@ -101,16 +123,18 @@ export default function PickDestination() {
   return (
     <SafeAreaView className="flex-1 bg-background" edges={["bottom"]}>
       <Stack.Screen options={{ headerShown: true, title: mode === "copy" ? t("files.heading.copyTo") : t("files.heading.moveTo") }} />
+      {elsewhere ? <Text numberOfLines={1} className="border-b border-border px-5 py-3 text-sm text-muted-foreground">{elsewhere}</Text> : null}
       <FlatList
         data={folders}
         keyExtractor={(f) => f.id}
         renderItem={({ item }) => <FolderRow folder={item} onPress={() => setFolderId(item.id)} />}
-        ListEmptyComponent={<FolderPickerEmpty query={q} />}
+        ListEmptyComponent={<FolderPickerEmpty query={workspaceId ? q : record} />}
       />
       <View className="p-4">
         <Button
           title={mode === "copy" ? t("files.action.copyHere") : t("files.action.moveHere")}
           onPress={applyHere}
+          disabled={!workspaceId}
           loading={busy}
           testID="apply-destination"
         />

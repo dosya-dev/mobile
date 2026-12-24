@@ -28,6 +28,21 @@ describe("listRequests", () => {
   });
 });
 
+describe("invitations that did not go out", () => {
+  it("are named by a new request, and by adding one person", async () => {
+    mockFetch({ ok: true, url: "u", not_mailed: ["a@b.c"] });
+    expect((await createRequest({ workspaceId: "w1", emails: ["a@b.c"] })).notMailed).toEqual(["a@b.c"]);
+    mockFetch({ ok: true, email_sent: false });
+    expect(await addRecipient("fr_1", "a@b.c")).toBe(false);
+  });
+
+  it("are none for a server that does not say", async () => {
+    mockFetch({ ok: true, url: "u" });
+    expect((await createRequest({ workspaceId: "w1", emails: ["a@b.c"] })).notMailed).toEqual([]);
+    expect(await addRecipient("fr_1", "a@b.c")).toBe(true);
+  });
+});
+
 describe("createRequest", () => {
   it("posts to the create endpoint", async () => {
     mockFetch({ ok: true, url: "https://dosya.dev/upload-request/tok" });

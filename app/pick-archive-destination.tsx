@@ -1,7 +1,7 @@
 // apps/mobile/app/pick-archive-destination.tsx
 //
 // Where an archive entry or subtree lands in dosya. Modelled on
-// pick-destination.tsx (active workspace, descend into folders, one confirm
+// pick-destination.tsx (the file's workspace, descend into folders, one confirm
 // button) but deliberately separate: that screen moves or copies a file the
 // workspace already holds in one request; this one takes a job parked by the
 // archive screen (archiveSaveStore.ts) and, for a folder, drives the server
@@ -19,9 +19,9 @@ import { FolderPickerEmpty } from "@/files/FolderPickerEmpty";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { FolderRow } from "@/files/FolderRow";
 import { useWorkspaceStore } from "@/files/workspaceStore";
-import { useWorkspaces, useFileList } from "@/files/hooks";
+import { useFile, useWorkspaces, useFileList } from "@/files/hooks";
 import { apiRequest } from "@/api/client";
-import { runFolderSave } from "@/archive/archiveSave";
+import { runFolderSave, VERSION_GONE } from "@/archive/archiveSave";
 import { useArchiveSaveStore, type ArchiveSaveJob } from "@/archive/archiveSaveStore";
 import { localDigits } from "@/lib/format-locale";
 import { IconButton } from "@/ui/IconButton";
@@ -42,28 +42,36 @@ export default function PickArchiveDestination() {
   const job = taken.current;
 
   const workspaces = useWorkspaces();
-  const activeId = useWorkspaceStore((s) => s.activeId) ?? workspaces.data?.[0]?.id ?? null;
+  const openId = useWorkspaceStore((s) => s.activeId) ?? workspaces.data?.[0]?.id ?? null;
+  // What is saved lands in the workspace the archive is in, which need not be
+  // the open one: a notification or a link opens files of any workspace.
+  const record = useFile(job?.fileId ?? "");
+  const workspaceId = record.data ? record.data.workspace_id ?? openId : null;
+  const elsewhere = workspaceId && workspaceId !== openId ? workspaces.data?.find((w) => w.id === workspaceId)?.name : undefined;
   const [crumbs, setCrumbs] = useState<Crumb[]>([{ id: null, name: "" }]);
   const folderId = crumbs[crumbs.length - 1]!.id;
-  const q = useFileList(activeId, folderId, "all", "name_asc");
+  const q = useFileList(workspaceId, folderId, "all", "name_asc");
   const folders = (q.data?.pages ?? []).flatMap((p) => p.folders);
 
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const cancelRef = useRef(false);
 
+  // The version the job was parked from travels too: `index` is a number inside
+  // that version's archive and names another file (or none) in any other.
   const saveEntry = (index: number, destId: string | null, name: string) =>
     apiRequest<{ ok: boolean; file_id: string; name: string; size_bytes: number }>(
-      `/api/files/${job!.fileId}/archive/save`,
+      `/api/files/${job!.fileId}/archive/save?${job!.from}`,
       { method: "POST", body: { i: index, folder_id: destId, name } },
     );
 
   // POST /api/folders/batch answers `folders`, one row per requested folder,
-  // existing or new, with its id.
+  // existing or new, with its id. A folder it could not make has no row there:
+  // it stands in `skipped`.
   const createFolders = async (parentId: string | null, names: string[]) => {
     const res = await apiRequest<{ ok: boolean; folders: { name: string; parent_id: string | null; id: string }[] }>(
       "/api/folders/batch",
-      { method: "POST", body: { workspace_id: activeId, folders: names.map((name) => ({ name, parent_id: parentId })) } },
+      { method: "POST", body: { workspace_id: workspaceId, folders: names.map((name) => ({ name, parent_id: parentId })) } },
     );
     return new Map(res.folders.map((r) => [r.name, r.id]));
   };
@@ -96,13 +104,18 @@ export default function PickArchiveDestination() {
         failedName: out.failed[0]?.name ?? "",
         cancelled: out.cancelled ? "true" : "false",
       });
-      if (out.failed.length) toast(summary, "error");
+      // The version went away halfway: the count alone would not say why the
+      // folder is not complete, nor that pressing Save again cannot finish it.
+      const gone = out.failed.some((f) => f.message === VERSION_GONE);
+      if (gone) toast(`${summary}\n${t("archive.error.thisVersionNoLongerExists")}`, "error");
+      else if (out.failed.length) toast(summary, "error");
       else toast(summary);
       router.back();
     } catch (err) {
       // The server's own sentence: a refusal (permission, lock, quota) is not a
       // failed transfer, and retrying will not help.
-      toast(err instanceof Error && err.message ? err.message : t("archive.error.couldNotSaveIntoDosya"), "error");
+      const message = err instanceof Error ? err.message : "";
+      toast(message === VERSION_GONE ? t("archive.error.thisVersionNoLongerExists") : message || t("archive.error.couldNotSaveIntoDosya"), "error");
     } finally {
       setBusy(false);
       setProgress(null);
@@ -131,6 +144,7 @@ export default function PickArchiveDestination() {
       <Stack.Screen options={{ headerShown: true, title: t("archive.heading.saveTo") }} />
 
       <View className="border-b border-border px-5 py-3">
+        {elsewhere ? <Text numberOfLines={1} className="mb-1 text-sm text-muted-foreground">{elsewhere}</Text> : null}
         <Text numberOfLines={1} className="text-xs text-muted-foreground">{t("archive.label.savingWhatFromArchiveName", { what, archiveName: job.archiveName })}</Text>
         <View className="mt-1 flex-row items-center gap-2">
           {crumbs.length > 1 && (
@@ -145,7 +159,7 @@ export default function PickArchiveDestination() {
               color={tokens.foreground}
             />
           )}
-          <Text numberOfLines={1} className="text-base font-semibold text-foreground">
+          <Text numberOfLines={1} className="flex-1 text-base font-semibold text-foreground">
             {crumbs.map((c) => (c.id === null ? t("sync.label.root") : c.name)).join(" / ")}
           </Text>
         </View>
@@ -157,7 +171,7 @@ export default function PickArchiveDestination() {
         renderItem={({ item }) => (
           <FolderRow folder={item} onPress={() => { if (!busy) setCrumbs((c) => [...c, { id: item.id, name: item.name }]); }} />
         )}
-        ListEmptyComponent={<FolderPickerEmpty query={q} />}
+        ListEmptyComponent={<FolderPickerEmpty query={workspaceId ? q : record} />}
       />
 
       <View className="p-4">
@@ -167,7 +181,7 @@ export default function PickArchiveDestination() {
             <Button title={t("common.cancel")} variant="ghost" onPress={() => { cancelRef.current = true; }} testID="archive-save-cancel" />
           </View>
         ) : (
-          <Button title={t("common.action.saveHere")} onPress={() => { void saveHere(); }} loading={busy} testID="archive-save-here" />
+          <Button title={t("common.action.saveHere")} onPress={() => { void saveHere(); }} disabled={!workspaceId} loading={busy} testID="archive-save-here" />
         )}
       </View>
     </SafeAreaView>

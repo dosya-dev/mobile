@@ -1,4 +1,4 @@
-import { renameFile, moveFile, deleteFile, batchDelete, createFolder, addFavourite, removeFavourite, restoreVersion, unlockFile } from "./mutations";
+import { renameFile, moveFile, deleteFile, deleteFolder, trashFile, trashFolder, batchDelete, createFolder, addFavourite, removeFavourite, restoreVersion, unlockFile } from "./mutations";
 
 function capture() {
   const calls: { url: string; init: any }[] = [];
@@ -26,11 +26,24 @@ describe("mutations", () => {
     expect(JSON.parse(calls[0].init.body)).toEqual({ folder_id: null });
   });
 
-  it("deletes with DELETE", async () => {
+  it("moves to the trash with a DELETE that can never erase", async () => {
+    const calls = capture();
+    await trashFile("f1");
+    await trashFolder("d1");
+    expect(calls.map((c) => `${c.init.method} ${c.url.slice(c.url.indexOf("/api/"))}`)).toEqual([
+      "DELETE /api/files/f1?trash_only=1",
+      "DELETE /api/folders/d1?trash_only=1",
+    ]);
+  });
+
+  it("erases from the trash and leaves alone what was put back", async () => {
     const calls = capture();
     await deleteFile("f1");
-    expect(calls[0].url).toContain("/api/files/f1");
-    expect(calls[0].init.method).toBe("DELETE");
+    await deleteFolder("d1");
+    expect(calls.map((c) => `${c.init.method} ${c.url.slice(c.url.indexOf("/api/"))}`)).toEqual([
+      "DELETE /api/files/f1?if_trashed=1",
+      "DELETE /api/folders/d1?if_trashed=1",
+    ]);
   });
 
   it("batch-deletes with POST + workspace_id + file_ids", async () => {

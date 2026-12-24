@@ -32,9 +32,16 @@ export interface ViewerContext {
 export type ViewerArchiveMode = "archive" | "unarchive" | "byItem";
 
 interface ViewerListState extends ViewerContext {
+  /** When the server sent these rows, where the screen that handed them over knows it. */
+  readAt?: number;
+  /** When they were handed over. */
+  handedAt: number;
+  /** When this app last moved, renamed, deleted, restored or added a file (files/filesChanged.ts). */
+  changedAt: number;
+  markChanged: () => void;
   archiveMode: ViewerArchiveMode;
   /** `archiveMode` defaults to 'archive' on every hand-off, so it never leaks from the Archive tab to another list. */
-  setViewerList: (files: FileItem[], sourceName: string, archiveMode?: ViewerArchiveMode) => void;
+  setViewerList: (files: FileItem[], sourceName: string, archiveMode?: ViewerArchiveMode, readAt?: number) => void;
   clearViewerList: () => void;
   /** 'byItem' lists only: the viewer archived or unarchived this row, so the list (and the next action) says so. */
   markArchived: (fileId: string, archived: boolean) => void;
@@ -44,8 +51,12 @@ export const useViewerList = create<ViewerListState>((set) => ({
   files: [],
   sourceName: "dosya",
   archiveMode: "archive",
-  setViewerList: (files, sourceName, archiveMode = "archive") => set({ files, sourceName, archiveMode }),
-  clearViewerList: () => set({ files: [], sourceName: "dosya", archiveMode: "archive" }),
+  readAt: undefined,
+  handedAt: 0,
+  changedAt: 0,
+  markChanged: () => set({ changedAt: Date.now() }),
+  setViewerList: (files, sourceName, archiveMode = "archive", readAt) => set({ files, sourceName, archiveMode, readAt, handedAt: Date.now() }),
+  clearViewerList: () => set({ files: [], sourceName: "dosya", archiveMode: "archive", readAt: undefined, handedAt: 0 }),
   markArchived: (fileId, archived) => set((s) => (s.archiveMode !== "byItem" || !s.files.some((f) => f.id === fileId)
     ? s
     : { files: s.files.map((f) => (f.id === fileId ? { ...f, archived } as FileItem : f)) })),

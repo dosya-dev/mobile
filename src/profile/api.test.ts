@@ -1,4 +1,4 @@
-import { requestEmailChange, avatarUrl, getMe, updateLanguage } from "./api";
+import { requestEmailChange, avatarUrl, getMe, updateLanguage, changePassword, getApiKeys, getAiConnections } from "./api";
 import { API_BASE_URL } from "@/api";
 
 function mockFetch(status: number, body: unknown) {
@@ -48,4 +48,34 @@ it("saves the app language with PUT /api/me/language", async () => {
   expect(String(url)).toBe(`${API_BASE_URL}/api/me/language`);
   expect(init.method).toBe("PUT");
   expect(JSON.parse(init.body)).toEqual({ locale: "de" });
+});
+
+describe("changing the password", () => {
+  const request = () => {
+    const [url, init] = (globalThis as any).fetch.mock.calls[0];
+    return { url: String(url), method: init.method, body: JSON.parse(init.body) };
+  };
+
+  it.each([true, false])("always says whether the other apps are signed out too (%s)", async (signOutApps) => {
+    mockFetch(200, { ok: true, revoked_api_keys: 2, disconnected_ai_apps: 1 });
+    expect(await changePassword("old", "new one", signOutApps)).toEqual({ revokedApiKeys: 2, disconnectedAiApps: 1 });
+    expect(request()).toEqual({
+      url: `${API_BASE_URL}/api/me/password`, method: "PUT",
+      body: { current_password: "old", new_password: "new one", revoke_api_keys: signOutApps },
+    });
+  });
+
+  it("keeps apart AI apps nobody could count and a server that leaves them alone", async () => {
+    mockFetch(200, { ok: true, revoked_api_keys: 0, disconnected_ai_apps: null });
+    expect(await changePassword("old", "new one", true)).toEqual({ revokedApiKeys: 0, disconnectedAiApps: null });
+    mockFetch(200, { ok: true });
+    expect(await changePassword("old", "new one", true)).toEqual({ revokedApiKeys: 0, disconnectedAiApps: 0 });
+  });
+
+  it("lists the API keys and the connected AI apps", async () => {
+    mockFetch(200, { ok: true, keys: [{ id: "k1", last_used_at: null, expires_at: 5 }] });
+    expect(await getApiKeys()).toEqual([{ id: "k1", last_used_at: null, expires_at: 5 }]);
+    mockFetch(200, { ok: true, connections: [{ id: "g1", clientName: "Claude" }] });
+    expect(await getAiConnections()).toEqual([{ id: "g1", clientName: "Claude" }]);
+  });
 });

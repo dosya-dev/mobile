@@ -72,7 +72,7 @@ describe("upload queue persistence", () => {
 
     const items = useUploadStore.getState().items;
     // An `uploading` row may have COMPLETED server-side between the last
-    // debounced write and the kill; re-queueing it would silently upload the
+    // debounced write and the kill; re-queueing it could silently upload the
     // file twice. The user decides.
     expect(items.map((i) => [i.id, i.status])).toEqual([
       ["up_1_1000", "queued"],
@@ -87,6 +87,18 @@ describe("upload queue persistence", () => {
     expect(mockStartUploads).toHaveBeenCalledTimes(1);
     // What the launch-time cache sweep must leave alone - the retry needs the file.
     expect(kept).toEqual(new Set(["file:///cache/upload-share-up_1_1000.pdf", "file:///cache/upload-share-up_2_2000.pdf"]));
+  });
+
+  it("keeps the key each row is sent under, and gives a row from an older version one", async () => {
+    const used = { key: "11111111-1111-4111-8111-111111111111", sentFor: "these bytes" };
+    for (const id of ["up_1_1000", "up_2_2000"]) mockStaged.add(`file:///cache/upload-share-${id}.pdf`);
+    useUploadStore.setState({ items: [mk("up_1_1000", { status: "uploading", uploadKey: used }), mk("up_2_2000")] });
+    await persistUploadQueue();
+    useUploadStore.setState({ items: [] });
+    await hydrateUploadQueue();
+    const [first, second] = useUploadStore.getState().items;
+    expect(first.uploadKey).toEqual(used);
+    expect(second.uploadKey?.key).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("marks an interrupted upload whose staged file is also gone with the missing-file reason", async () => {

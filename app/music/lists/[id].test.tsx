@@ -2,7 +2,7 @@ import { ApiError } from "@/api/errors";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ListScreen from "./[id]";
-import { addItems, deleteMusicList, getLibrary, setMembers, getMusicList, listItems, reorderItems, removeItems, StaleOrderError } from "@/music/api";
+import { addItems, deleteMusicList, getLibrary, getMembers, setMembers, getMusicList, listItems, reorderItems, removeItems, StaleOrderError } from "@/music/api";
 import { toast } from "@/ui/toast";
 import { finishSheetDismissal } from "@/ui/sheetTesting";
 import { removeListOffline, saveListOffline, useMusicListPinStore } from "@/music/offline";
@@ -17,7 +17,7 @@ jest.mock("expo-router", () => ({
 jest.mock("@/music/useMusicEnabled", () => ({ useMusicState: () => "on", useMusicEnabled: () => true, useMusicWorkspace: () => "w1" }));
 jest.mock("@/music/api", () => ({
   ...jest.requireActual("@/music/api"),
-  getMusicList: jest.fn(), listItems: jest.fn(), addItems: jest.fn(), removeItems: jest.fn(), reorderItems: jest.fn(), deleteMusicList: jest.fn(), getLibrary: jest.fn(), setMembers: jest.fn(),
+  getMusicList: jest.fn(), listItems: jest.fn(), addItems: jest.fn(), removeItems: jest.fn(), reorderItems: jest.fn(), deleteMusicList: jest.fn(), getLibrary: jest.fn(), getMembers: jest.fn(), setMembers: jest.fn(),
 }));
 jest.mock("@/files/hooks", () => ({ useWorkspaces: () => ({ data: [{ id: "w1", name: "Acme" }] }) }));
 jest.mock("@/player/controller", () => ({ playMusicQueue: jest.fn(), toggleShuffle: jest.fn() }));
@@ -57,6 +57,7 @@ beforeEach(() => {
   (removeItems as jest.Mock).mockResolvedValue(1);
   (deleteMusicList as jest.Mock).mockResolvedValue(undefined);
   (getLibrary as jest.Mock).mockResolvedValue(lib(["a", "x", "y"]));
+  (getMembers as jest.Mock).mockResolvedValue([]);
   useMusicListPinStore.setState({ byList: {} });
   useOfflineStore.setState({ savedFileIds: new Set() });
 });
@@ -103,7 +104,73 @@ describe("Playlist and album page", () => {
     expect(await screen.findByText("Share “Road trip”")).toBeTruthy();
     fireEvent(screen.getByTestId("members-everyone"), "valueChange", true);
     fireEvent.press(screen.getByTestId("members-save"));
-    await waitFor(() => expect(setMembers).toHaveBeenCalledWith("w1", "L1", [{ principal_type: "workspace", principal_id: "w1", role: "viewer" }]));
+    await waitFor(() => expect(setMembers).toHaveBeenCalledWith("w1", "L1", [{ principal_type: "workspace", principal_id: "w1", role: "viewer" }], []));
+  });
+
+  describe("Share next to another window", () => {
+    const person = (id: string, role = "viewer") => ({ principal_type: "user", principal_id: id, role });
+    const flush = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
+    const openShare = async () => { fireEvent.press(await screen.findByTestId("music-share")); await flush(); };
+    const save = async () => { fireEvent.press(screen.getByTestId("members-save")); await flush(); };
+
+    it("asks who has access each time it opens: somebody removed elsewhere is not shown and not sent", async () => {
+      mockGet.mockResolvedValue({ ...detail("owner"), members: [person("u_ann"), person("u_bob")] });
+      (getMembers as jest.Mock).mockResolvedValue([person("u_bob", "contributor")]); // another window removed Ann and changed Bob's role
+      (setMembers as jest.Mock).mockResolvedValue([person("u_bob", "editor")]);
+      renderIt();
+      await openShare();
+      expect(getMembers).toHaveBeenCalledWith("w1", "L1");
+      expect(screen.queryByTestId("members-person-u_ann")).toBeNull();
+      expect(screen.getByTestId("members-role-u_bob-contributor").props.accessibilityState.checked).toBe(true);
+      fireEvent.press(screen.getByTestId("members-role-u_bob-editor"));
+      await save();
+      expect(setMembers).toHaveBeenCalledWith("w1", "L1", [person("u_bob", "editor")], [person("u_bob", "contributor")]);
+      await openShare();
+      expect(getMembers).toHaveBeenCalledTimes(2);
+    });
+
+    it("works from the list it has when asking again fails, and the playlist behind it stays", async () => {
+      mockGet.mockResolvedValue({ ...detail("owner"), members: [person("u_ann")] });
+      (getMembers as jest.Mock).mockRejectedValue(new Error("offline"));
+      (setMembers as jest.Mock).mockResolvedValue([]);
+      renderIt();
+      await openShare();
+      expect(screen.getByTestId("music-list-songs", { includeHiddenElements: true })).toBeTruthy();
+      fireEvent.press(screen.getByTestId("members-remove-u_ann"));
+      await save();
+      expect(setMembers).toHaveBeenCalledWith("w1", "L1", [], [person("u_ann")]);
+    });
+
+    it("an answer asked for before a save does not bring back who that save took off", async () => {
+      let answer: (list: unknown) => void = () => {};
+      mockGet.mockResolvedValue({ ...detail("owner"), members: [person("u_ann")] });
+      (getMembers as jest.Mock).mockReturnValueOnce(new Promise((r) => { answer = r; })).mockReturnValue(new Promise(() => {}));
+      (setMembers as jest.Mock).mockResolvedValue([]);
+      renderIt();
+      await openShare();
+      fireEvent.press(screen.getByTestId("members-remove-u_ann"));
+      mockGet.mockResolvedValue(detail("owner"));
+      await save();
+      await act(async () => { answer([person("u_ann")]); });
+      await openShare();
+      expect(screen.queryByTestId("members-person-u_ann")).toBeNull();
+    });
+
+    it("a playlist another window filled up: says so, reads who has access again and goes on from there", async () => {
+      mockGet.mockResolvedValue({ ...detail("owner"), members: [person("u_ann"), person("u_bob")] });
+      (getMembers as jest.Mock).mockResolvedValue([person("u_ann"), person("u_bob")]);
+      (setMembers as jest.Mock).mockRejectedValueOnce(new ApiError("At most 100 members", 400, "too_many_members")).mockResolvedValue([]);
+      renderIt();
+      await openShare();
+      fireEvent.press(screen.getByTestId("members-role-u_bob-editor"));
+      (getMembers as jest.Mock).mockResolvedValue([person("u_bob"), person("u_eve", "contributor")]);
+      await save();
+      expect(toast).toHaveBeenLastCalledWith("This list is shared with as many people as it can be (100). Remove someone to add another.", "error");
+      expect(screen.queryByTestId("members-person-u_ann")).toBeNull();
+      await save();
+      expect(setMembers).toHaveBeenLastCalledWith("w1", "L1", [person("u_bob", "editor"), person("u_eve", "contributor")], [person("u_bob"), person("u_eve", "contributor")]);
+      expect(screen.queryByTestId("members-sheet")).toBeNull();
+    });
   });
 
   it("editor reorder sends full id list", async () => {

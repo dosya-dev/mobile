@@ -76,7 +76,7 @@ export default function VaultPhotosScreen() {
   const { tokens } = useColorTheme();
   const status = useVault((s) => s.status);
   const enabled = useAlbumVaultEnabled(id);
-  useVaultSpaceOpen(id);
+  const here = useVaultSpaceOpen(id);
   useVaultAlbumSession();
   const index = useVaultIndex(id, enabled);
   const backfill = useVaultBackfill(id, enabled);
@@ -99,6 +99,8 @@ export default function VaultPhotosScreen() {
     }
     return out;
   }, [index.data, trip]);
+
+  if (!here) return <View className="flex-1 bg-background" />;
 
   if (status !== "unlocked") {
     return (

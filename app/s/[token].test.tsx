@@ -12,7 +12,8 @@ jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => {}) }))
 jest.mock("@/files/download", () => ({ downloadToCache: jest.fn(async () => "file:///tmp/x"), shareFile: jest.fn(async () => {}) }));
 // The stages pull in native modules; this screen's job is choosing between
 // them, which the testID below is enough to observe.
-jest.mock("@/share/SharePreview", () => ({ SharePreview: () => null }));
+const mockPreview = jest.fn((_: { uri: string }) => null);
+jest.mock("@/share/SharePreview", () => ({ SharePreview: (p: { uri: string }) => mockPreview(p) }));
 
 function payload(over: Partial<SharePayload> = {}): SharePayload {
   return {
@@ -55,6 +56,14 @@ describe("ShareView", () => {
     expect(screen.getByText("17")).toBeTruthy();
   });
 
+  // Without the word "preview" a view-only link refuses, and on any other link looking counts as a download.
+  it("shows the file as a preview, not as a download", async () => {
+    mockOpen(payload({ lockMode: "view_only" }));
+    render(<ShareView />);
+    await waitFor(() => expect(mockPreview).toHaveBeenCalled());
+    expect(mockPreview.mock.calls.at(-1)![0].uri).toMatch(/\/api\/share\/tok\/download\?preview=1$/);
+  });
+
   // The previous screen printed one sentence for every 410, so "the sender
   // turned this off" and "this expired" were indistinguishable.
   it("tells a revoked link apart from an expired one", async () => {
@@ -93,6 +102,19 @@ describe("ShareView", () => {
     await waitFor(() => expect(screen.getByTestId("shared-folder-s1")).toBeTruthy());
     expect(screen.getByText("notes.pdf")).toBeTruthy();
     expect(screen.getByText("Download all")).toBeTruthy();
+  });
+
+  it("ends the path of a shared folder at the edge of the screen", async () => {
+    const long = "n".repeat(255);
+    mockOpen(payload({
+      isFolder: true, file: null, files: [],
+      folder: { root_id: "r", root_name: "Root", current_id: "s1", current_name: long, breadcrumb: [{ id: "r", name: "Root" }, { id: "s1", name: long }], subfolders: [] },
+    }));
+    render(<ShareView />);
+    const path = await screen.findByText(`Root / ${long}`);
+    expect(path.props.numberOfLines).toBe(1);
+    // Beside the icon it is as wide as the whole row unless it may shrink.
+    expect(path.props.className).toMatch(/\bflex-1\b/);
   });
 
   it("descends into a subfolder by path_id", async () => {

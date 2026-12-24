@@ -21,7 +21,7 @@ import { useT } from "@/lib/i18n";
 import { usePullRefresh } from "@/lib/usePullRefresh";
 import { playMusicQueue, toggleShuffle } from "@/player/controller";
 import { isMusicNotEnabled, ListFullError, StaleOrderError, type MusicItem } from "@/music/api";
-import { musicRootKey, useMusicItems, useMusicList, useMusicMutations } from "@/music/hooks";
+import { musicRootKey, useMusicItems, useMusicList, useMusicMutations, useRereadMusicMembers } from "@/music/hooks";
 import { useMusicState, useMusicWorkspace } from "@/music/useMusicEnabled";
 import { isPlayableTrack, musicItemToTrack } from "@/music/tracks";
 import { AddSongsSheet } from "@/music/components/AddSongsSheet";
@@ -59,6 +59,7 @@ export default function MusicListScreen() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [folderChoice, setFolderChoice] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const rereadMembers = useRereadMusicMembers(enabled, id, sharing);
 
   const list = detail.data?.list;
   const songs = useMemo(() => items.data?.items ?? [], [items.data]);
@@ -326,13 +327,15 @@ export default function MusicListScreen() {
               members={detail.data?.members ?? []}
               title={t("music.heading.shareTitle", { title: list.title })}
               footnote={t("music.description.songsSomeoneCantOpenInFilesStayHidden")}
+              full="music.description.sharingFull"
               countLabel={(count) => t("music.label.countCanListen", { count })}
               roles={[
                 { value: "viewer", label: t("music.label.canListen") },
                 { value: "contributor", label: t("music.label.canAddSongs") },
                 { value: "editor", label: t("music.label.canEdit") },
               ]}
-              onSave={async (members) => { await m.setMembers.mutateAsync({ id, members }); }}
+              onSave={async (members, base) => { await m.setMembers.mutateAsync({ id, members, base }); }}
+              onReread={rereadMembers}
               onClose={() => setSharing(false)}
             />
           ) : null}

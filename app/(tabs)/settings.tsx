@@ -1,3 +1,4 @@
+import { computerTransferNative } from "../../modules/dosya-computer-transfer";
 import { useCallback, useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, View } from "react-native";
 import { Text } from "@/ui/Text";
@@ -264,6 +265,9 @@ export default function SettingsScreen() {
 
         <Section title={t("settings.heading.preferences")}>
           <SettingsRow icon="cloud-upload" label={t("settings.action.backup")} value={autoBackup ? t("about.status.on") : t("common.status.off")} border testID="settings-backup" onPress={() => router.push("/backup-settings")} />
+          {computerTransferNative ? (
+            <SettingsRow icon="desktop" label={t("computer-transfer.heading.sendToComputer")} border testID="settings-send-to-computer" onPress={() => router.push("/send-to-computer")} />
+          ) : null}
           <SettingsRow icon="notifications-outline" label={t("settings.action.notifications")} border testID="settings-notifications" onPress={() => router.push("/notification-settings")} />
           <SettingsRow icon="contrast" label={t("common.action.appearance")} value={t(MODE_LABEL_KEY[mode])} border testID="settings-appearance" onPress={() => router.push("/appearance")} />
           <SettingsRow

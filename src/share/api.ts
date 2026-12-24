@@ -37,15 +37,20 @@ export interface EmailOpts {
   restrictToRecipients: boolean;
 }
 
-export async function shareViaEmail(fileId: string, opts: EmailOpts): Promise<void> {
+/** `failed`: the addresses the mail could not be sent to. The link exists all the same. */
+type EmailShareAnswer = { ok: true; share_url?: string; failed?: string[] };
+
+/** Create a share link for a file and mail it. Returns the addresses that were not reached. */
+export async function shareViaEmail(fileId: string, opts: EmailOpts): Promise<string[]> {
   // One request carrying the whole recipient list. A restricted link has to be
   // a single link bound to that list; one call per address would mint N links
   // and make "only these people" a claim the data does not support.
   const body = buildEmailShareBody(opts);
-  await apiRequest<{ ok: true; share_url?: string }>(`/api/files/${fileId}/share-email`, {
+  const res = await apiRequest<EmailShareAnswer>(`/api/files/${fileId}/share-email`, {
     method: "POST",
     body,
   });
+  return res.failed ?? [];
 }
 
 /**
@@ -59,13 +64,14 @@ export async function createFolderShareLink(folderId: string, opts: CreateLinkOp
   return { ...res.link, url: res.link.url ?? shareUrl(res.link.token) };
 }
 
-/** Create a folder share link and mail it. */
-export async function shareFolderViaEmail(folderId: string, opts: EmailOpts): Promise<void> {
+/** Create a folder share link and mail it. Returns the addresses that were not reached. */
+export async function shareFolderViaEmail(folderId: string, opts: EmailOpts): Promise<string[]> {
   const body = buildEmailShareBody(opts);
-  await apiRequest<{ ok: true; share_url?: string }>(`/api/folders/${folderId}/share-email`, {
+  const res = await apiRequest<EmailShareAnswer>(`/api/folders/${folderId}/share-email`, {
     method: "POST",
     body,
   });
+  return res.failed ?? [];
 }
 
 /**
@@ -93,17 +99,23 @@ export async function getWorkspaceDefaultExpiryDays(workspaceId: string): Promis
 }
 
 export async function listMyShares(workspaceId: string): Promise<MySharesPage> {
-  const qs = new URLSearchParams({ workspace_id: workspaceId });
-  const res = await apiRequest<{ ok: true; links: MyShare[]; stats?: MySharesPage["stats"] }>(`/api/shares?${qs.toString()}`);
+  // The server gives 100 links at a time.
+  const links: MyShare[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const qs = new URLSearchParams({ workspace_id: workspaceId, ...(cursor ? { cursor } : {}) });
+    const res = await apiRequest<{ ok: true; links?: MyShare[]; next_cursor?: string | null }>(`/api/shares?${qs.toString()}`);
+    links.push(...(res.links ?? []));
+    cursor = res.next_cursor;
+  } while (cursor);
   return {
-    links: res.links ?? [],
-    // The endpoint has always returned these; nothing on mobile read them.
-    // Derived here only as a fallback so an older API cannot blank the header.
-    stats: res.stats ?? {
-      total: res.links?.length ?? 0,
-      active: (res.links ?? []).filter((l) => l.status === "active").length,
-      expiring: (res.links ?? []).filter((l) => l.status === "expiring").length,
-      total_views: (res.links ?? []).reduce((sum, l) => sum + (l.view_count ?? 0), 0),
+    links,
+    // Counted here: the server counts each page on its own.
+    stats: {
+      total: links.length,
+      active: links.filter((l) => l.status === "active").length,
+      expiring: links.filter((l) => l.status === "expiring").length,
+      total_views: links.reduce((sum, l) => sum + (l.view_count ?? 0), 0),
     },
   };
 }

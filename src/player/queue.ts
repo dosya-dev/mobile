@@ -19,6 +19,8 @@ export interface BuildTracksOptions {
   includeVideo?: boolean;
   /** The "artist" line per file (CarPlay: the subfolder path of a flattened list); sourceName otherwise. */
   artistFor?: (f: FileItem) => string;
+  /** The workspace the listing is of. A file that names its own goes by that. */
+  workspaceId?: string;
 }
 
 export function isQueueable(f: FileItem, opts: BuildTracksOptions = {}): boolean {
@@ -27,10 +29,16 @@ export function isQueueable(f: FileItem, opts: BuildTracksOptions = {}): boolean
   return kind === "audio" || (opts.includeVideo === true && kind === "video");
 }
 
+function workspaceOf(f: FileItem & { workspace_id?: string }, listed?: string): { workspaceId?: string } {
+  const workspaceId = f.workspace_id ?? listed;
+  return workspaceId ? { workspaceId } : {};
+}
+
 export function buildTracks(files: FileItem[], sourceName: string, opts: BuildTracksOptions = {}): PlayerTrack[] {
   return files
     .filter((f) => isQueueable(f, opts))
     .map((f) => ({
+      ...workspaceOf(f, opts.workspaceId),
       fileId: f.id,
       title: trackTitle(f.name),
       artist: opts.artistFor?.(f) ?? sourceName,
@@ -69,6 +77,6 @@ export async function fetchAllAudioTracks(p: FetchQueueParams): Promise<{ tracks
     page += 1;
     audioCount = buildTracks(filesFromPages(pages), p.sourceName).length;
   }
-  const all = buildTracks(filesFromPages(pages), p.sourceName);
+  const all = buildTracks(filesFromPages(pages), p.sourceName, { workspaceId: p.workspaceId });
   return { tracks: all.slice(0, QUEUE_CAP), truncated: all.length > QUEUE_CAP || page <= totalPages };
 }
