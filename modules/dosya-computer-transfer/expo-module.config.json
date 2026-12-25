@@ -1,6 +1,9 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["DosyaComputerTransferModule"]
+  },
+  "android": {
+    "modules": ["dev.dosya.computertransfer.DosyaComputerTransferModule"]
   }
 }

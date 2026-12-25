@@ -15,7 +15,7 @@ describe("which root screens keep the bottom bar", () => {
   });
 
   it("stays off full-bleed surfaces, modals and the destination pickers", () => {
-    for (const s of [["player"], ["editor"], ["upgrade"], ["file", "[id]", "read"], ["pick-destination"], ["pick-archive-destination"], ["save-to"], ["s", "[token]"]]) {
+    for (const s of [["player"], ["editor"], ["upgrade"], ["file", "[id]", "read"], ["pick-destination"], ["pick-archive-destination"], ["save-to"], ["send-to-computer"], ["s", "[token]"]]) {
       expect(showsRootTabBar(s)).toBe(false);
     }
   });

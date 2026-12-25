@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Linking, ScrollView, View } from "react-native";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Linking, Platform, ScrollView, View } from "react-native";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import * as MediaLibrary from "expo-media-library";
-import { computerTransferNative, type SendProgress, type SendResult } from "../modules/dosya-computer-transfer";
+import { computerTransferNative, type LibraryLook, type SendProgress, type SendResult } from "../modules/dosya-computer-transfer";
 import { errorCode, forgetComputer, greetComputer, pairComputer, savedComputer } from "@/computer-transfer/computer";
 import { LINK_PREFIX, parseComputerLink, readComputerLink, type ComputerLink } from "@/computer-transfer/link";
+import { PhotoWall, WALL_TILES } from "@/computer-transfer/PhotoWall";
+import { Speed } from "@/computer-transfer/speed";
 import { formatBytes, formatDuration, formatSpeed } from "@/lib/format";
+import { formatDateWith, formatNumber } from "@/lib/format-locale";
 import { useT } from "@/lib/i18n";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { Button } from "@/ui/Button";
@@ -18,7 +21,8 @@ type Step = "loading" | "unpaired" | "pairing" | "ready" | "starting" | "sending
 
 /** What went wrong, by the code the computer or the native side gave. */
 const PROBLEMS: Record<string, MessageKey> = {
-  unreachable: "computer-transfer.error.unreachable",
+  // Only iOS has a switch for the local network.
+  unreachable: Platform.OS === "android" ? "computer-transfer.error.unreachableAndroid" : "computer-transfer.error.unreachable",
   disconnected: "computer-transfer.error.disconnected",
   code_used: "computer-transfer.error.codeUsed",
   bad_code: "computer-transfer.error.badCode",
@@ -26,9 +30,16 @@ const PROBLEMS: Record<string, MessageKey> = {
   disk_full: "computer-transfer.error.computerFull",
   camera_denied: "computer-transfer.error.cameraDenied",
   photos_denied: "computer-transfer.error.photosDenied",
+  scanner_missing: "computer-transfer.error.scannerMissing",
 };
 /** The ones only the phone's own Settings can put right. */
-const IN_SETTINGS = new Set(["unreachable", "camera_denied", "photos_denied"]);
+const IN_SETTINGS = new Set(["camera_denied", "photos_denied", ...(Platform.OS === "android" ? [] : ["unreachable"])]);
+
+/** Named, or Android asks about music as well. */
+const askForPhotos = () => MediaLibrary.requestPermissionsAsync(false, ["photo", "video"]);
+
+/** Squares without a picture: access not given yet, or a binary from before the wall. */
+const NO_PICTURES: string[] = Array(WALL_TILES).fill("");
 
 /**
  * Sends the photo library straight to a computer on the same Wi-Fi. The
@@ -45,6 +56,10 @@ export default function SendToComputer() {
   const [limited, setLimited] = useState(false);
   const [progress, setProgress] = useState<SendProgress | null>(null);
   const [result, setResult] = useState<SendResult | null>(null);
+  const [look, setLook] = useState<LibraryLook | null>(null);
+  const [speed, setSpeed] = useState(0);
+  const recent = useRef(new Speed());
+  const router = useRouter();
   const opened = useRef<string | null>(null);
 
   const pair = useCallback(async (link: ComputerLink) => {
@@ -81,12 +96,31 @@ export default function SendToComputer() {
   }, [code, pair]);
 
   useEffect(() => {
-    const sub = computerTransferNative?.addListener("onProgress", setProgress);
+    const sub = computerTransferNative?.addListener("onProgress", (p) => {
+      setProgress(p);
+      setSpeed(recent.current.add(p.seconds, p.bytesDone));
+    });
     return () => {
       sub?.remove();
       computerTransferNative?.cancel();
     };
   }, []);
+
+  // With a computer to send to, the next thing needed is the photos: ask now,
+  // and show them. A no is not a problem yet; it is when sending starts.
+  const connected = step === "ready";
+  useEffect(() => {
+    if (!connected || look) return;
+    let gone = false;
+    void (async () => {
+      const access = await askForPhotos();
+      if (gone || !access.granted) return;
+      setLimited(access.accessPrivileges === "limited");
+      const found = await computerTransferNative?.look?.(WALL_TILES);
+      if (!gone && found) setLook(found);
+    })().catch(() => {});
+    return () => { gone = true; };
+  }, [connected, look]);
 
   const scan = async () => {
     setProblem(null);
@@ -106,10 +140,12 @@ export default function SendToComputer() {
     setProblem(null);
     setProgress(null);
     setResult(null);
+    setSpeed(0);
+    recent.current = new Speed();
     setStep("starting");
     const fail = (why: string) => { setProblem(why); setStep(why === "not_paired" ? "unpaired" : "ready"); };
     try {
-      const access = await MediaLibrary.requestPermissionsAsync();
+      const access = await askForPhotos();
       if (!access.granted) return fail("photos_denied");
       setLimited(access.accessPrivileges === "limited");
       await greetComputer(computer);
@@ -128,36 +164,39 @@ export default function SendToComputer() {
     }
   };
 
+  const close = () => (router.canGoBack() ? router.back() : router.replace("/"));
+
   const name = computer?.name ?? "";
-  const speed = progress && progress.seconds > 1 ? progress.bytesDone / progress.seconds : 0;
-  const left = progress && !progress.planning && speed > 0 ? (progress.bytes - progress.bytesDone) / speed : null;
-  const percent = progress?.bytes ? Math.min(100, Math.floor((progress.bytesDone / progress.bytes) * 100)) : 0;
+  const counting = !progress || progress.planning;
+  const share = !counting && progress.bytes > 0 ? Math.min(1, progress.bytesDone / progress.bytes) : 0;
+  const percent = Math.floor(share * 100);
+  const left = !counting && speed > 0 ? (progress.bytes - progress.bytesDone) / speed : 0;
+  const scanning = step === "unpaired" || step === "pairing";
+  const nothingNew = !!result && result.filesDone === 0 && result.failed === 0;
 
   return (
     <>
       <Stack.Screen options={{ headerShown: true, title: t("computer-transfer.heading.sendToComputer") }} />
       <Screen underNativeHeader>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
-          <View className="items-center px-2 pb-6 pt-4">
-            <View className="mb-4 h-16 w-16 items-center justify-center rounded-2xl bg-secondary">
-              <Icon name={step === "finished" ? "checkmark-circle" : "desktop"} size={32} color={tokens.primary} />
-            </View>
-            <Text className="text-center text-xl font-bold text-foreground" accessibilityRole="header">
-              {step === "finished" ? t("computer-transfer.heading.allOnYourComputer")
-                : step === "sending" ? t("computer-transfer.status.sendingTo", { name })
-                : t("computer-transfer.heading.copyPhotosToYourComputer")}
-            </Text>
-            {step === "unpaired" || step === "ready" ? (
-              <Text className="mt-2 text-center text-sm text-muted-foreground">{t("computer-transfer.description.straightOverWiFi")}</Text>
-            ) : null}
-          </View>
-
           {!computerTransferNative ? (
             <Text className="text-center text-sm text-muted-foreground">{t("computer-transfer.error.updateTheApp")}</Text>
           ) : null}
 
+          {computerTransferNative && step !== "loading" ? (
+            <View className="mb-6">
+              <PhotoWall tiles={look?.tiles ?? NO_PICTURES} sent={step === "finished" ? 1 : step === "sending" ? share : 0}>
+                {scanning ? (
+                  <View className="h-36 w-36 items-center justify-center rounded-2xl border border-border bg-card">
+                    <Icon name="scan-outline" size={80} color={tokens.foreground} />
+                  </View>
+                ) : null}
+              </PhotoWall>
+            </View>
+          ) : null}
+
           {problem ? (
-            <View testID="transfer-problem" accessibilityRole="alert" className="mb-4 rounded-2xl border border-border bg-card p-4">
+            <View testID="transfer-problem" accessibilityRole="alert" className="mb-5 rounded-2xl border border-border bg-card p-4">
               <View className="flex-row items-start gap-2">
                 <Icon name="warning" size={18} color={tokens.destructive} />
                 <Text className="flex-1 text-sm text-foreground">{t(PROBLEMS[problem] ?? "computer-transfer.error.failed")}</Text>
@@ -168,88 +207,142 @@ export default function SendToComputer() {
             </View>
           ) : null}
 
-          {step === "unpaired" ? (
-            <>
-              <View className="mb-4 rounded-2xl border border-border bg-card p-4">
-                <Text className="text-sm text-foreground">{t("computer-transfer.description.stepOne")}</Text>
-                <Text className="mt-2 text-sm text-foreground">{t("computer-transfer.description.stepTwo")}</Text>
-              </View>
-              <Button testID="scan-code" title={t("computer-transfer.action.scanCode")} onPress={() => void scan()} />
-            </>
+          {scanning && computerTransferNative ? (
+            <View className="gap-3">
+              <Heading>{t("computer-transfer.heading.copyYourLibrary")}</Heading>
+              <Body>{t("computer-transfer.description.openOnComputer")}</Body>
+              <Body>{t("computer-transfer.description.noCable")}</Body>
+            </View>
           ) : null}
 
-          {step === "pairing" || step === "starting" ? (
-            <Button loading title={t("computer-transfer.status.connectingTo", { name })} onPress={() => {}} />
-          ) : null}
-
-          {step === "ready" ? (
-            <>
-              <View className="mb-4 flex-row items-center gap-3 rounded-2xl border border-border bg-card p-4">
-                <Icon name="desktop" size={20} color={tokens.primary} />
-                <Text testID="computer-name" className="flex-1 text-base text-foreground" numberOfLines={1}>{name}</Text>
-              </View>
-              <Button testID="send-all" title={t("computer-transfer.action.sendAll")} onPress={() => void send()} />
-              <Button testID="scan-other" variant="ghost" title={t("computer-transfer.action.useAnotherComputer")} onPress={() => void scan()} />
-              <Text className="mt-2 text-center text-xs text-muted-foreground">{t("computer-transfer.description.keepReceiveOpen")}</Text>
-            </>
+          {step === "ready" || step === "starting" ? (
+            <View className="gap-3">
+              <Computer name={name} />
+              <Heading>
+                {look?.count ? t("computer-transfer.heading.photosAndVideos", { count: look.count }) : t("computer-transfer.heading.readyWhenYouAre")}
+              </Heading>
+              <Body>{t("computer-transfer.description.fullQuality")}</Body>
+              <Body>{t("computer-transfer.description.keepReceiveOpen")}</Body>
+            </View>
           ) : null}
 
           {step === "sending" ? (
-            <>
-              <View className="rounded-2xl border border-border bg-card p-4">
-                <View
-                  accessibilityRole="progressbar"
-                  accessibilityLabel={t("computer-transfer.status.sendingTo", { name })}
-                  accessibilityValue={{ min: 0, max: 100, now: percent }}
-                  className="h-2 overflow-hidden rounded-full bg-secondary"
-                >
-                  <View className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
-                </View>
-                <Text testID="transfer-count" className="mt-3 text-base text-foreground">
-                  {progress
-                    ? t("computer-transfer.status.doneOfTotal", { done: progress.filesDone, total: progress.files })
-                    : t("computer-transfer.status.lookingAtPhotos")}
-                </Text>
-                {progress ? (
-                  <Text className="mt-1 text-sm text-muted-foreground">
-                    {[
-                      t("computer-transfer.status.bytesOfTotal", { done: formatBytes(progress.bytesDone), total: formatBytes(progress.bytes) }),
-                      speed > 0 ? formatSpeed(speed) : null,
-                      left !== null && left > 0 ? t("computer-transfer.status.timeLeft", { time: formatDuration(left) }) : null,
-                    ].filter(Boolean).join(" · ")}
-                  </Text>
-                ) : null}
+            <View className="gap-3">
+              <Computer name={name} />
+              <Text
+                testID="time-left"
+                accessibilityRole="header"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                className={(left > 0 ? "text-5xl" : "text-3xl") + " font-bold text-foreground"}
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {counting ? t("computer-transfer.status.countingPhotos")
+                  : left > 0 ? t("computer-transfer.status.timeLeft", { time: formatDuration(left) })
+                  : t("computer-transfer.status.sending")}
+              </Text>
+              <View
+                accessibilityRole="progressbar"
+                accessibilityLabel={t("computer-transfer.status.sendingTo", { name })}
+                accessibilityValue={{ min: 0, max: 100, now: percent }}
+                className="h-2 overflow-hidden rounded-full bg-secondary"
+              >
+                <View className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
               </View>
-              <Text className="my-4 text-center text-sm text-muted-foreground">{t("computer-transfer.description.keepThisOpen")}</Text>
-              <Button testID="stop" variant="ghost" title={t("computer-transfer.action.stop")} onPress={() => computerTransferNative?.cancel()} />
-            </>
+              {progress ? (
+                <View className="flex-row justify-between gap-3">
+                  <Text testID="transfer-count" className="text-base font-semibold text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                    {t("computer-transfer.status.doneOfTotal", { done: formatNumber(progress.filesDone), total: formatNumber(progress.files) })}
+                  </Text>
+                  {speed > 0 ? (
+                    <Text className="text-base text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{formatSpeed(speed)}</Text>
+                  ) : null}
+                </View>
+              ) : null}
+              {progress?.takenAt ? (
+                <Body>{t("computer-transfer.status.copyingMonth", { month: formatDateWith(progress.takenAt / 1000, { month: "long", year: "numeric" }) })}</Body>
+              ) : null}
+              <Body>{t("computer-transfer.description.keepThisOpen")}</Body>
+            </View>
           ) : null}
 
           {step === "finished" && result ? (
-            <>
-              <View testID="transfer-result" className="mb-4 rounded-2xl border border-border bg-card p-4">
-                <Text className="text-base text-foreground">
-                  {t("computer-transfer.status.filesSent", { count: result.filesDone })}
-                </Text>
-                <Text className="mt-1 text-sm text-muted-foreground">
-                  {t("computer-transfer.status.sizeInTime", { size: formatBytes(result.bytesDone), time: formatDuration(result.seconds) })}
-                </Text>
-                {result.already > 0 ? (
-                  <Text className="mt-1 text-sm text-muted-foreground">{t("computer-transfer.status.alreadyThere", { count: result.already })}</Text>
-                ) : null}
-                {result.failed > 0 ? (
-                  <Text testID="transfer-failed" className="mt-1 text-sm text-destructive">{t("computer-transfer.error.someNotRead", { count: result.failed })}</Text>
-                ) : null}
-              </View>
-              <Button testID="send-again" title={t("computer-transfer.action.sendNewPhotos")} onPress={() => void send()} />
-            </>
+            <View testID="transfer-result" className="gap-3">
+              {result.failed === 0 ? (
+                <View className="h-11 w-11 items-center justify-center rounded-full bg-brand">
+                  <Icon name="checkmark" size={24} color={tokens.brandForeground} />
+                </View>
+              ) : null}
+              <Heading>
+                {result.failed > 0 ? t("computer-transfer.heading.someNotSent")
+                  : nothingNew ? t("computer-transfer.heading.nothingNew")
+                  : t("computer-transfer.heading.everythingIsThere")}
+              </Heading>
+              {result.filesDone > 0 ? (
+                <View>
+                  <Text className="text-base font-semibold text-foreground">{t("computer-transfer.status.filesSent", { count: result.filesDone })}</Text>
+                  <Body>{t("computer-transfer.status.sizeInTime", { size: formatBytes(result.bytesDone), time: formatDuration(result.seconds) })}</Body>
+                </View>
+              ) : null}
+              {result.already > 0 ? <Body>{t("computer-transfer.status.alreadyThere", { count: result.already })}</Body> : null}
+              {result.failed > 0 ? (
+                <Text testID="transfer-failed" className="text-base text-destructive">{t("computer-transfer.error.someNotRead", { count: result.failed })}</Text>
+              ) : null}
+              <Body>{t("computer-transfer.description.stillOnThisPhone")}</Body>
+            </View>
           ) : null}
 
-          {limited && step !== "unpaired" ? (
-            <Text testID="limited-access" className="mt-4 text-center text-xs text-muted-foreground">{t("computer-transfer.description.limitedAccess")}</Text>
+          {limited && !scanning ? (
+            <Text testID="limited-access" className="mt-4 text-sm text-muted-foreground">{t("computer-transfer.description.limitedAccess")}</Text>
           ) : null}
         </ScrollView>
+
+        <View className="pb-2 pt-3">
+          {step === "unpaired" && computerTransferNative ? (
+            <Button testID="scan-code" variant="brand" title={t("computer-transfer.action.scanCode")} onPress={() => void scan()} />
+          ) : null}
+          {step === "pairing" || step === "starting" ? (
+            <Button loading variant="brand" title={t("computer-transfer.status.connectingTo", { name })} onPress={() => {}} />
+          ) : null}
+          {step === "ready" ? (
+            <>
+              <Button testID="send-all" variant="brand" title={t("computer-transfer.action.copyEverything")} onPress={() => void send()} />
+              <Button testID="scan-other" variant="ghost" title={t("computer-transfer.action.useAnotherComputer")} onPress={() => void scan()} />
+            </>
+          ) : null}
+          {step === "sending" ? (
+            <Button testID="stop" variant="ghost" title={t("computer-transfer.action.stop")} onPress={() => computerTransferNative?.cancel()} />
+          ) : null}
+          {step === "finished" && result ? (
+            <>
+              {result.failed > 0 ? (
+                <Button testID="send-again" variant="brand" title={t("computer-transfer.action.copyEverything")} onPress={() => void send()} />
+              ) : null}
+              <Button testID="close" variant={result.failed > 0 ? "ghost" : "brand"} title={t("computer-transfer.action.done")} onPress={close} />
+            </>
+          ) : null}
+        </View>
       </Screen>
     </>
+  );
+}
+
+function Heading({ children }: { children: string }) {
+  return <Text accessibilityRole="header" className="text-3xl font-bold text-foreground">{children}</Text>;
+}
+
+function Body({ children }: { children: string }) {
+  return <Text className="text-base text-muted-foreground">{children}</Text>;
+}
+
+/** The computer the photos go to, with the dot that says it is connected. */
+function Computer({ name }: { name: string }) {
+  const { tokens } = useColorTheme();
+  return (
+    <View className="flex-row items-center gap-2.5">
+      <Icon name="desktop" size={20} color={tokens.foreground} />
+      <Text testID="computer-name" className="shrink text-base text-foreground" numberOfLines={1}>{name}</Text>
+      <View className="h-2 w-2 rounded-full bg-brand" />
+    </View>
   );
 }

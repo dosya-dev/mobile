@@ -69,6 +69,17 @@ public class DosyaComputerTransferModule: Module {
       return result
     }
 
+    /// How much there is to send, and small pictures from all through it.
+    AsyncFunction("look") { (tiles: Int) -> [String: Any] in
+      let assets = PhotoItems.library()
+      let wanted = min(max(tiles, 0), 200)
+      let shown = min(wanted, assets.count)
+      let pictures = (0..<shown).map { i in
+        autoreleasepool { Preview.jpeg(assets.object(at: i * assets.count / shown)).map { "data:image/jpeg;base64," + $0 } ?? "" }
+      }
+      return ["count": assets.count, "tiles": pictures]
+    }
+
     Function("cancel") { () in self.running?.cancel() }
     OnDestroy { self.running?.cancel() }
   }

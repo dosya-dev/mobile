@@ -21,6 +21,7 @@ final class TransferRun {
   private var files = 0, bytes: Int64 = 0
   private var filesDone = 0, bytesDone: Int64 = 0
   private var already = 0, failed = 0
+  private var takenAt: Double?
   private var stop: TransferError?
   private var lastReport = Date.distantPast
   private let started = Date()
@@ -80,7 +81,7 @@ final class TransferRun {
             already += items.count - new.count
             return (files, bytes)
           }
-          _ = try await open.json("/v1/plan", token: target.token, ["files": total.0, "bytes": total.1])
+          _ = try await open.json("/v1/plan", token: target.token, ["files": total.0, "bytes": total.1, "planning": index < assets.count])
           break
         } catch {
           line?.close()
@@ -121,7 +122,10 @@ final class TransferRun {
           line = open
           let keepOpen = try await send(item, over: open) { sent += $0 }
           if !keepOpen { open.close(); line = nil }
-          lock.withLock { filesDone += 1 }
+          lock.withLock {
+            filesDone += 1
+            takenAt = item.takenAt ?? takenAt
+          }
           break
         } catch {
           // A connection with half a file on it cannot carry another.
@@ -162,7 +166,12 @@ final class TransferRun {
     guard answer.status == 200 else { throw TransferError.refused(status: answer.status, code: body["error"] as? String ?? "failed") }
     // The computer says how much it wrote. Anything else than all of it is a failure.
     guard (body["bytes"] as? NSNumber)?.int64Value == total else { throw TransferError.disconnected }
-    return answer.keepOpen
+    guard answer.keepOpen, let slot = body["preview"] as? NSNumber else { return answer.keepOpen }
+    // The file is there. A picture that does not make it costs a grey square
+    // on the computer's screen and at most this connection.
+    guard let image = autoreleasepool(invoking: { Preview.jpeg(id: item.id) }) else { return true }
+    do { _ = try await line.json("/v1/preview", token: target.token, ["slot": slot, "image": image]) } catch { return false }
+    return true
   }
 
   /// One unreadable photo must not stop the thousands behind it.
@@ -190,7 +199,8 @@ final class TransferRun {
   private func figures() -> [String: Any] {
     lock.withLock {
       ["planning": !planned, "files": files, "bytes": bytes, "filesDone": filesDone, "bytesDone": bytesDone,
-       "already": already, "failed": failed, "seconds": Date().timeIntervalSince(started)]
+       "already": already, "failed": failed, "seconds": Date().timeIntervalSince(started),
+       "takenAt": takenAt as Any? ?? NSNull()]
     }
   }
 

@@ -4,6 +4,7 @@ const mockNative = {
   deviceName: jest.fn(() => "iPhone"),
   send: jest.fn(),
   cancel: jest.fn(),
+  look: jest.fn(async (_tiles: number) => ({ count: 2655, tiles: ["data:image/jpeg;base64,/9j/AAAA", ""] })),
   addListener: jest.fn((_event: string, _fn: (p: unknown) => void) => ({ remove: jest.fn() })),
 };
 jest.mock("../modules/dosya-computer-transfer", () => ({ get computerTransferNative() { return mockNative; } }));
@@ -14,11 +15,13 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(async (k: string, v: string) => { mockStore.set(k, v); }),
   deleteItemAsync: jest.fn(async (k: string) => { mockStore.delete(k); }),
 }));
-const mockPermission = jest.fn(async () => ({ granted: true, accessPrivileges: "all" }));
-jest.mock("expo-media-library", () => ({ requestPermissionsAsync: () => mockPermission() }));
+const mockPermission = jest.fn(async (..._asked: unknown[]) => ({ granted: true, accessPrivileges: "all" }));
+jest.mock("expo-media-library", () => ({ requestPermissionsAsync: (...a: unknown[]) => mockPermission(...a) }));
 let mockParams: Record<string, string> = {};
-jest.mock("expo-router", () => ({ Stack: { Screen: () => null }, useLocalSearchParams: () => mockParams }));
+const mockRouter = { canGoBack: jest.fn(() => true), back: jest.fn(), replace: jest.fn() };
+jest.mock("expo-router", () => ({ Stack: { Screen: () => null }, useLocalSearchParams: () => mockParams, useRouter: () => mockRouter }));
 
+import { Platform } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import SendToComputer from "./send-to-computer";
 
@@ -60,6 +63,26 @@ describe("SendToComputer", () => {
     expect(screen.getByText("10 files sent")).toBeTruthy();
     expect(screen.getByText("3 files were already there")).toBeTruthy();
     expect(screen.queryByTestId("transfer-failed")).toBeNull();
+    fireEvent.press(screen.getByTestId("close"));
+    expect(mockRouter.back).toHaveBeenCalled();
+  });
+
+  it("shows the library before it starts", async () => {
+    await paired();
+    expect(await screen.findByText("2,655 photos and videos")).toBeTruthy();
+    expect(mockNative.look).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for photos and videos, not for music", async () => {
+    await paired();
+    await waitFor(() => expect(mockPermission).toHaveBeenCalledWith(false, ["photo", "video"]));
+  });
+
+  it("says so when there was nothing new", async () => {
+    mockNative.send.mockResolvedValue({ ...figures, files: 0, bytes: 0, filesDone: 0, bytesDone: 0, outcome: "done" });
+    await paired();
+    fireEvent.press(screen.getByTestId("send-all"));
+    expect(await screen.findByText("Everything was already there")).toBeTruthy();
   });
 
   it("says how many files did not make it", async () => {
@@ -67,6 +90,8 @@ describe("SendToComputer", () => {
     await paired();
     fireEvent.press(screen.getByTestId("send-all"));
     expect(await screen.findByTestId("transfer-failed")).toHaveTextContent(/^2 files could not be sent/);
+    expect(screen.queryByText("Everything is on your computer")).toBeNull();
+    expect(screen.getByTestId("send-again")).toHaveTextContent("Copy everything");
   });
 
   it("shows progress while it sends", async () => {
@@ -74,8 +99,13 @@ describe("SendToComputer", () => {
     await paired();
     fireEvent.press(screen.getByTestId("send-all"));
     await screen.findByTestId("stop");
-    act(() => mockNative.addListener.mock.calls[0][1]({ ...figures, filesDone: 4, bytesDone: 400 }));
+    const tell = (p: object) => act(() => mockNative.addListener.mock.calls[0][1]({ ...figures, takenAt: Date.UTC(2026, 7, 15), ...p }));
+    tell({ planning: true, filesDone: 0, bytesDone: 0, seconds: 0 });
+    expect(screen.getByTestId("time-left")).toHaveTextContent("Counting your photos");
+    tell({ filesDone: 4, bytesDone: 400, seconds: 4 });
     expect(screen.getByTestId("transfer-count")).toHaveTextContent("4 of 10 files");
+    expect(screen.getByTestId("time-left")).toHaveTextContent("6s left");
+    expect(screen.getByText("Copying August 2026")).toBeTruthy();
     fireEvent.press(screen.getByTestId("stop"));
     expect(mockNative.cancel).toHaveBeenCalled();
   });
@@ -88,12 +118,26 @@ describe("SendToComputer", () => {
     expect(mockNative.ask).toHaveBeenCalledTimes(1);
   });
 
-  it.each([["unreachable", /same Wi-Fi/], ["code_used", /already used/]])("explains %s", async (code, words) => {
+  it.each([["unreachable", /same Wi-Fi/], ["code_used", /already used/], ["scanner_missing", /camera app/]])("explains %s", async (code, words) => {
     mockNative.ask.mockRejectedValue(refusal(code));
     mockNative.scan.mockResolvedValue(LINK);
     render(<SendToComputer />);
     fireEvent.press(await screen.findByTestId("scan-code"));
     expect(await screen.findByTestId("transfer-problem")).toHaveTextContent(words);
+  });
+
+  it("sends people to Settings for the local network only where that switch exists", async () => {
+    mockNative.scan.mockResolvedValue(LINK);
+    mockNative.ask.mockRejectedValue(refusal("unreachable"));
+    render(<SendToComputer />);
+    fireEvent.press(await screen.findByTestId("scan-code"));
+    const problem = await screen.findByTestId("transfer-problem");
+    if (Platform.OS === "android") {
+      expect(problem).not.toHaveTextContent(/Settings/);
+      expect(screen.queryByText("Open settings")).toBeNull();
+    } else {
+      expect(problem).toHaveTextContent(/Settings/);
+    }
   });
 
   it("forgets a computer that no longer knows this phone", async () => {
@@ -105,8 +149,10 @@ describe("SendToComputer", () => {
   });
 
   it("does not start without access to the photos, and says when it is partial", async () => {
+    mockPermission.mockResolvedValue({ granted: false, accessPrivileges: "none" });
     await paired();
-    mockPermission.mockResolvedValueOnce({ granted: false, accessPrivileges: "none" });
+    expect(screen.queryByTestId("transfer-problem")).toBeNull();
+    expect(mockNative.look).not.toHaveBeenCalled();
     fireEvent.press(screen.getByTestId("send-all"));
     expect(await screen.findByTestId("transfer-problem")).toHaveTextContent(/see your photos/);
     expect(mockNative.send).not.toHaveBeenCalled();

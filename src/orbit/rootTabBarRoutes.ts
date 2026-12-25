@@ -13,12 +13,13 @@
  *   - modals (upgrade), which already read as a layer above the app
  *   - the destination pickers: one task with its own confirm bar at the bottom;
  *     a tab bar under it would offer a way out that silently drops the move
+ *   - send-to-computer, for the same reason: leaving it stops the transfer
  *   - a share link opened from outside, and the two device-gate screens
  */
 const WITHOUT_BAR = new Set([
   "(tabs)", "(auth)", "auth",
   "player", "editor", "upgrade",
-  "pick-destination", "pick-archive-destination", "save-to",
+  "pick-destination", "pick-archive-destination", "save-to", "send-to-computer",
   "s", "vault-diagnostics", "personas-parity",
 ]);
 
