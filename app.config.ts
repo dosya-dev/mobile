@@ -75,11 +75,11 @@ const googleServicesFile =
 // example. Defined once and referenced from both infoPlist and every plugin
 // that can write the same key, so there is exactly one text per key.
 const PHOTO_LIBRARY_PURPOSE =
-  "dosya.dev needs access to your photo library to back up the photos and videos you pick to your dosya.dev storage. For example, when you turn on Automatic backup in Backup settings, new photos you take are uploaded on their own, and when you tap Upload you can choose photos from your library to send to a folder.";
+  "dosya.dev needs access to your photo library to back up the photos and videos you pick to your dosya.dev storage, and to copy your library to your own computer over Wi-Fi when you ask for it. For example, when you turn on Automatic backup in Backup settings, new photos you take are uploaded on their own, when you tap Upload you can choose photos from your library to send to a folder, and when you tap Copy everything in Send to computer your photos and videos go straight to the computer whose code you scanned.";
 const PHOTO_LIBRARY_ADD_PURPOSE =
   "dosya.dev saves to your photo library when you restore a backed-up photo or video to this device, for example after you download a photo from one of your dosya.dev folders. If you turn on Delete originals after backup in Backup settings, dosya.dev also removes originals from this library once they are safely backed up.";
 const CAMERA_PURPOSE =
-  "dosya.dev uses the camera to take a photo and upload it straight to the dosya.dev folder you are in, for example when you tap Upload and choose Take photo. Photos are uploaded only after you confirm them.";
+  "dosya.dev uses the camera to take a photo and upload it straight to the dosya.dev folder you are in, for example when you tap Upload and choose Take photo. Photos are uploaded only after you confirm them. It also uses the camera to scan the code on your computer when you tap Scan the code in Send to computer.";
 const FACE_ID_PURPOSE =
   "dosya.dev uses Face ID to unlock the app without typing your password, for example when you reopen the app after turning on Unlock with biometrics in Security settings.";
 // Asked the first time one of two things happens, never at launch: the "Cast
