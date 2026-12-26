@@ -518,6 +518,15 @@ describe("welcome deck routing", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  // The code on a computer opens it on a phone that has no account.
+  it("lets a signed-out device send its photos to a computer", async () => {
+    (hasSeenWelcome as jest.Mock).mockResolvedValue(false);
+    mockSegments = ["send-to-computer"];
+    renderSignedOut();
+    await waitFor(() => expect(jest.requireMock("@/lib/queryPersist").restoreQueryCache).toHaveBeenCalled());
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it("lets a signed-out device open the Personas parity screen", async () => {
     (hasSeenWelcome as jest.Mock).mockResolvedValue(false);
     mockSegments = ["personas-parity"];

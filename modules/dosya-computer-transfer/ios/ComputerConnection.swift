@@ -27,13 +27,24 @@ enum TransferError: Error {
 
 struct HTTPAnswer { let status: Int; let body: Data; let keepOpen: Bool }
 
+/// What a TransferRun needs of the way to the computer: the desktop app's
+/// (ComputerConnection) or that of a page in its browser (PageLine).
+protocol ComputerLine: AnyObject {
+  func json(_ path: String, token: String, _ body: [String: Any]) async throws -> [String: Any]
+  func beginFile(token: String, meta: [String: Any]) throws
+  func sendChunk(_ data: Data) throws
+  func endFile() throws
+  func readAnswerStoppingBody() async throws -> HTTPAnswer
+  func close()
+}
+
 /// One HTTPS connection to the computer, over Network.framework.
 ///
 /// Not URLSession, because the body here is a photo coming out of the library
 /// piece by piece: URLSession wants a file, and a file means a second copy of
 /// every video on a phone that is often full. The HTTP used is the small part
 /// our own receiver speaks: chunked bodies out, Content-Length answers in.
-final class ComputerConnection {
+final class ComputerConnection: ComputerLine {
   private let connection: NWConnection
   private let queue: DispatchQueue
   private var buffer = Data()

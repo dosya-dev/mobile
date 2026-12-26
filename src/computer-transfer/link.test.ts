@@ -10,13 +10,19 @@ describe("parseComputerLink", () => {
     expect(parseComputerLink(link())).toEqual({ hosts: ["192.168.1.5", "10.0.0.2"], port: 50123, fingerprint: F, token: T, name: "Kaya's Mac" });
   });
 
+  it("reads the code of a page in a browser", () => {
+    expect(parseComputerLink(`dosya://send-to-computer?v=2&r=K7MPX4QR2B&k=${F}&n=Chrome`)).toEqual({ room: "K7MPX4QR2B", key: F, name: "Chrome" });
+  });
+
   it("keeps the addresses of the network and drops the rest", () => {
-    expect(parseComputerLink(link({ h: "8.8.8.8,172.20.10.2,169.254.3.4" }))?.hosts).toEqual(["172.20.10.2", "169.254.3.4"]);
+    expect(parseComputerLink(link({ h: "8.8.8.8,172.20.10.2,169.254.3.4" }))).toMatchObject({ hosts: ["172.20.10.2", "169.254.3.4"] });
   });
 
   it.each([
+    ["a page's code without its key", "dosya://send-to-computer?v=2&r=K7MPX4QR2B"],
+    ["a page's code with a room that is none", `dosya://send-to-computer?v=2&r=../../me&k=${F}`],
     ["another app's code", "https://example.com"],
-    ["a version from the future", link({ v: "2" })],
+    ["a version from the future", link({ v: "3" })],
     ["no address", link({ h: "evil.example.com" })],
     ["an address on the internet", link({ h: "203.0.113.7,172.32.0.1,127.0.0.1" })],
     ["an address that is none", link({ h: "192.168.1.999,10.0.0.01" })],

@@ -45,6 +45,22 @@ sealed class TransferError(message: String) : Exception(message) {
 class Answer(val status: Int, val body: JSONObject, val keepOpen: Boolean)
 
 /**
+ * What a TransferRun needs of the way to the computer: the desktop app's
+ * (ComputerConnection) or that of a page in its browser (PageLine).
+ */
+interface ComputerLine : Closeable {
+  /** When something last went in or out, for whoever watches for a dead line. */
+  val lastMoved: Long
+  /** Where the next chunk's bytes are to be put: up to CHUNK_BYTES, from FRAME_HEAD on. */
+  val chunk: ByteArray
+  fun json(path: String, token: String, body: JSONObject): JSONObject
+  fun beginFile(token: String, meta: JSONObject)
+  fun sendChunk(count: Int)
+  fun endFile()
+  fun readAnswer(): Answer
+}
+
+/**
  * One HTTPS connection to the computer. The HTTP is the small part our own
  * receiver speaks: chunked bodies out, Content-Length answers in. Written by
  * hand because the answer has to be heard while the file is still going out
@@ -52,15 +68,14 @@ class Answer(val status: Int, val body: JSONObject, val keepOpen: Boolean)
  *
  * Same protocol as ios/ComputerConnection.swift.
  */
-class ComputerConnection private constructor(private val raw: Socket, private val socket: SSLSocket) : Closeable {
+class ComputerConnection private constructor(private val raw: Socket, private val socket: SSLSocket) : ComputerLine {
   private val input = socket.inputStream
   private val output = socket.outputStream
   private var buffer = ByteArray(0)
   /** A chunk with its frame around it, so that it leaves in one write. */
   private val frame = ByteArray(FRAME_HEAD + CHUNK_BYTES + 2)
 
-  /** When something last went in or out, for whoever watches for a dead line. */
-  @Volatile var lastMoved = System.nanoTime()
+  @Volatile override var lastMoved = System.nanoTime()
     private set
 
   /** The socket underneath: closing the TLS one waits for a write that is stuck. */
@@ -70,7 +85,7 @@ class ComputerConnection private constructor(private val raw: Socket, private va
 
   // Requests
 
-  fun json(path: String, token: String, body: JSONObject): JSONObject {
+  override fun json(path: String, token: String, body: JSONObject): JSONObject {
     val payload = body.toString().toByteArray()
     val head = "POST $path HTTP/1.1\r\nhost: computer\r\nauthorization: Bearer $token\r\n" +
       "content-type: application/json\r\ncontent-length: ${payload.size}\r\n\r\n"
@@ -81,15 +96,14 @@ class ComputerConnection private constructor(private val raw: Socket, private va
   }
 
   @OptIn(ExperimentalEncodingApi::class)
-  fun beginFile(token: String, meta: JSONObject) = write(
+  override fun beginFile(token: String, meta: JSONObject) = write(
     ("PUT /v1/file HTTP/1.1\r\nhost: computer\r\nauthorization: Bearer $token\r\n" +
       "x-dosya-file: ${Base64.encode(meta.toString().toByteArray())}\r\ntransfer-encoding: chunked\r\n\r\n").toByteArray(),
   )
 
-  /** Where the next chunk's bytes are to be put: up to CHUNK_BYTES, from FRAME_HEAD on. */
-  val chunk: ByteArray get() = frame
+  override val chunk: ByteArray get() = frame
 
-  fun sendChunk(count: Int) {
+  override fun sendChunk(count: Int) {
     val size = count.toString(16).padStart(FRAME_HEAD - 2, '0')
     for (i in size.indices) frame[i] = size[i].code.toByte()
     frame[FRAME_HEAD - 2] = CR
@@ -99,7 +113,7 @@ class ComputerConnection private constructor(private val raw: Socket, private va
     write(frame, FRAME_HEAD + count + 2)
   }
 
-  fun endFile() = write("0\r\n\r\n".toByteArray())
+  override fun endFile() = write("0\r\n\r\n".toByteArray())
 
   private fun write(data: ByteArray, count: Int = data.size) {
     try {
@@ -113,7 +127,7 @@ class ComputerConnection private constructor(private val raw: Socket, private va
 
   // Answers
 
-  fun readAnswer(): Answer {
+  override fun readAnswer(): Answer {
     while (true) {
       val split = endOfHead()
       if (split < 0) {

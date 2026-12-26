@@ -44,6 +44,16 @@ export interface ComputerTransferNative {
   /** Sends everything the computer does not have yet. Resolves when it ended, however it ended. */
   send(target: ComputerTarget, allowICloud: boolean): Promise<SendResult>;
   cancel(): void;
+  /**
+   * The same for a computer with only a browser open: the phone listens and
+   * the page comes to it. Missing on a binary from before that. Returns the
+   * phone's address sealed with the key of the code (base64url, 32 bytes).
+   */
+  openPage?(key: string): Promise<string>;
+  /** Waits for the page to come. Rejects with `unreachable`. */
+  askPage?(path: "/v1/hello", body: object, timeoutMs: number): Promise<Record<string, unknown>>;
+  sendToPage?(allowICloud: boolean): Promise<SendResult>;
+  closePage?(): void;
   /** Missing on a binary from before the photo wall. Needs access to the photos. */
   look?(tiles: number): Promise<LibraryLook>;
   addListener(event: "onProgress", fn: (p: SendProgress) => void): { remove(): void };

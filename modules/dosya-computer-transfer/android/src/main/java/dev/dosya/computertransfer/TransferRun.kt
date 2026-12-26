@@ -37,14 +37,17 @@ interface PhotoSource {
  * each over its own connection. Same as ios/TransferRun.swift.
  */
 class TransferRun(
-  private val target: ComputerTarget,
+  private val token: String,
   private val photos: PhotoSource,
-  private val connect: (timeoutMs: Int) -> ComputerConnection,
+  private val connect: (timeoutMs: Int) -> ComputerLine,
+  private val senders: Int = 4,
+  /** Gets every line that is whole after its last use. */
+  private val release: (ComputerLine) -> Unit = { it.close() },
   private val report: (Map<String, Any?>) -> Unit,
 ) {
   private val lock = Any()
   private val waiting = ArrayDeque<PhotoItem>()
-  private val lines = HashSet<ComputerConnection>()
+  private val lines = HashSet<ComputerLine>()
   private var planned = false
   private var files = 0
   private var bytes = 0L
@@ -74,7 +77,7 @@ class TransferRun(
         val now = System.nanoTime()
         synchronized(lock) { lines.toList() }.filter { now - it.lastMoved > SILENCE_NS }.forEach { it.close() }
       }, 5, 5, TimeUnit.SECONDS)
-      val work = listOf(pool.submit { plan() }) + List(SENDERS) { pool.submit { sendLoop(pool) } }
+      val work = listOf(pool.submit { plan() }) + List(senders) { pool.submit { sendLoop(pool) } }
       work.forEach { it.get() }
     } finally {
       watch.shutdownNow()
@@ -89,7 +92,11 @@ class TransferRun(
       else -> "done"
     }
     if (outcome == "done") {
-      runCatching { connect(5_000).use { it.json("/v1/done", target.token, JSONObject().put("failed", synchronized(lock) { failed })) } }
+      runCatching {
+        val line = connect(5_000)
+        line.json("/v1/done", token, JSONObject().put("failed", synchronized(lock) { failed }))
+        release(line)
+      }
     }
     return figures() + ("outcome" to outcome)
   }
@@ -98,14 +105,17 @@ class TransferRun(
 
   /** A thread's own connection, opened again after it broke. */
   private inner class Line {
-    private var open: ComputerConnection? = null
-    fun get(): ComputerConnection = open ?: connect(15_000).also {
+    private var open: ComputerLine? = null
+    fun get(): ComputerLine = open ?: connect(15_000).also {
       open = it
       synchronized(lock) { lines.add(it) }
       if (cancelled) it.close()
     }
-    fun drop() {
-      open?.let { line -> synchronized(lock) { lines.remove(line) }; line.close() }
+    fun drop() = end { it.close() }
+    /** After the last use, with nothing half said on it. */
+    fun done() = end(release)
+    private fun end(how: (ComputerLine) -> Unit) {
+      open?.let { line -> synchronized(lock) { lines.remove(line) }; how(line) }
       open = null
     }
   }
@@ -124,7 +134,7 @@ class TransferRun(
         while (!stopped) {
           try {
             val asked = JSONObject().put("items", JSONArray(page.map { it.key }))
-            val have = line.get().json("/v1/check", target.token, asked).optJSONArray("have") ?: JSONArray()
+            val have = line.get().json("/v1/check", token, asked).optJSONArray("have") ?: JSONArray()
             val new = page.filterIndexed { i, _ -> !have.optBoolean(i, false) }
             val plan = synchronized(lock) {
               waiting.addAll(new)
@@ -134,7 +144,7 @@ class TransferRun(
               JSONObject().put("files", files).put("bytes", bytes).put("planning", index < all.size)
             }
             // Asked again after a break here, the page would be counted twice.
-            runCatching { line.get().json("/v1/plan", target.token, plan) }.onFailure { line.drop() }
+            runCatching { line.get().json("/v1/plan", token, plan) }.onFailure { line.drop() }
             break
           } catch (e: Exception) {
             line.drop()
@@ -147,7 +157,7 @@ class TransferRun(
       // The library itself could not be read.
       synchronized(lock) { if (stop == null) stop = TransferError.Unreadable() }
     } finally {
-      line.drop()
+      line.done()
       synchronized(lock) { planned = true }
     }
   }
@@ -194,17 +204,17 @@ class TransferRun(
     } catch (_: InterruptedException) {
       // The run is over.
     } finally {
-      line.drop()
+      line.done()
     }
   }
 
   /** False when this connection is not to be used again. */
-  private fun send(item: PhotoItem, line: ComputerConnection, pool: ExecutorService, count: (Long) -> Unit): Boolean {
+  private fun send(item: PhotoItem, line: ComputerLine, pool: ExecutorService, count: (Long) -> Unit): Boolean {
     val input = try { photos.open(item) } catch (_: Exception) { throw TransferError.Unreadable() }
     var total = 0L
     val answering = FutureTask { line.readAnswer() }
     input.use {
-      line.beginFile(target.token, item.meta)
+      line.beginFile(token, item.meta)
       // Listening while sending: "disk full" comes in the middle of a video.
       pool.execute(answering)
       try {
@@ -237,7 +247,7 @@ class TransferRun(
     // on the computer's screen and at most this connection.
     val image = runCatching { photos.preview(item) }.getOrNull() ?: return true
     val body = JSONObject().put("slot", answer.body.getInt("preview")).put("image", image)
-    return runCatching { line.json("/v1/preview", target.token, body) }.isSuccess
+    return runCatching { line.json("/v1/preview", token, body) }.isSuccess
   }
 
   /** One unreadable photo must not stop the thousands behind it. */
@@ -279,7 +289,6 @@ class TransferRun(
   }
 
   private companion object {
-    const val SENDERS = 4
     const val PAGE = 200
     const val ATTEMPTS = 3
     /** The computer may take a while to put a big file on a slow disk. */

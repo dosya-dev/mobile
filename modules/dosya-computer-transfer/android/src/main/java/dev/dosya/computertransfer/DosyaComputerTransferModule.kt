@@ -25,15 +25,18 @@ import kotlin.concurrent.thread
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
+@OptIn(ExperimentalEncodingApi::class)
+private fun decode(text: String): ByteArray? =
+  runCatching { Base64.UrlSafe.decode(text.padEnd((text.length + 3) / 4 * 4, '=')) }.getOrNull()
+
 class TargetRecord : Record {
   @Field var hosts: List<String> = emptyList()
   @Field var port: Int = 0
   @Field var fingerprint: String = ""
   @Field var token: String = ""
 
-  @OptIn(ExperimentalEncodingApi::class)
   fun target(): ComputerTarget {
-    val pin = runCatching { Base64.UrlSafe.decode(fingerprint.padEnd((fingerprint.length + 3) / 4 * 4, '=')) }.getOrNull()
+    val pin = decode(fingerprint)
     // The token goes into a header line.
     if (pin?.size != 32 || port !in 1..65535 || hosts.isEmpty() || !Regex("[A-Za-z0-9_-]{16,200}").matches(token)) {
       throw CodedException("bad_code", "bad_code", null)
@@ -48,6 +51,7 @@ class TargetRecord : Record {
  */
 class DosyaComputerTransferModule : Module() {
   private val running = AtomicReference<TransferRun?>()
+  private val page = AtomicReference<PageServer?>()
 
   private val context: Context get() = appContext.reactContext ?: throw CodedException("failed", "No context", null)
 
@@ -95,19 +99,42 @@ class DosyaComputerTransferModule : Module() {
     AsyncFunction("send") { record: TargetRecord, _: Boolean, promise: Promise ->
       val target = record.target()
       val library = PhoneLibrary(context)
-      val run = TransferRun(target, library, { ComputerConnection.open(target, waysOut(), it) }) { sendEvent("onProgress", it) }
-      if (!running.compareAndSet(null, run)) throw CodedException("busy", "busy", null)
-      thread(name = "dosya-computer-run", isDaemon = true) {
-        val radio = holdWifi()
-        keepScreenOn(true)
-        val result = runCatching { run.run() }
-        // Before the answer: the next run may start right after it, and wants the screen on.
-        keepScreenOn(false)
-        runCatching { radio?.release() }
-        running.set(null)
-        result.fold({ promise.resolve(it) }, { promise.reject("failed", it.message, it) })
+      val run = TransferRun(target.token, library, { ComputerConnection.open(target, waysOut(), it) }) { sendEvent("onProgress", it) }
+      go(run, promise)
+    }
+
+    // The same for a computer that has only a browser open. PageServer tells how.
+
+    /** Starts to listen for the page with this key. Answers with the address to leave in the room, sealed with it. */
+    AsyncFunction("openPage") { key: String ->
+      val bytes = decode(key)
+      if (bytes?.size != 32) throw CodedException("bad_code", "bad_code", null)
+      val server = try { PageServer(bytes) } catch (e: Exception) { throw CodedException("unreachable", "unreachable", e) }
+      page.getAndSet(server)?.close()
+      server.address()
+    }
+
+    AsyncFunction("askPage") { path: String, body: Map<String, Any?>, timeoutMs: Double, promise: Promise ->
+      thread(name = "dosya-page-ask", isDaemon = true) {
+        try {
+          val server = page.get() ?: throw TransferError.Unreachable()
+          val line = server.line(timeoutMs.toInt())
+          val answer = line.json(path, "", JSONObject(body))
+          server.putBack(line)
+          promise.resolve(answer.keys().asSequence().associateWith { answer.get(it) })
+        } catch (e: Exception) {
+          promise.reject("unreachable", "unreachable", e)
+        }
       }
     }
+
+    AsyncFunction("sendToPage") { _: Boolean, promise: Promise ->
+      val server = page.get() ?: throw CodedException("unreachable", "unreachable", null)
+      // A page has four lines: one for the questions, three for the files.
+      go(TransferRun("", PhoneLibrary(context), { server.line(it) }, senders = 3, release = { server.putBack(it as PageLine) }) { sendEvent("onProgress", it) }, promise)
+    }
+
+    Function("closePage") { page.getAndSet(null)?.close() }
 
     /** How much there is to send, and small pictures from all through it. */
     AsyncFunction("look") { tiles: Int ->
@@ -125,7 +152,24 @@ class DosyaComputerTransferModule : Module() {
     }
 
     Function("cancel") { running.get()?.cancel() }
-    OnDestroy { running.get()?.cancel() }
+    OnDestroy {
+      running.get()?.cancel()
+      page.getAndSet(null)?.close()
+    }
+  }
+
+  private fun go(run: TransferRun, promise: Promise) {
+    if (!running.compareAndSet(null, run)) throw CodedException("busy", "busy", null)
+    thread(name = "dosya-computer-run", isDaemon = true) {
+      val radio = holdWifi()
+      keepScreenOn(true)
+      val result = runCatching { run.run() }
+      // Before the answer: the next run may start right after it, and wants the screen on.
+      keepScreenOn(false)
+      runCatching { radio?.release() }
+      running.set(null)
+      result.fold({ promise.resolve(it) }, { promise.reject("failed", it.message, it) })
+    }
   }
 
   /**

@@ -3,8 +3,8 @@ import { Linking, Platform, ScrollView, View } from "react-native";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import * as MediaLibrary from "expo-media-library";
 import { computerTransferNative, type LibraryLook, type SendProgress, type SendResult } from "../modules/dosya-computer-transfer";
-import { errorCode, forgetComputer, greetComputer, pairComputer, savedComputer } from "@/computer-transfer/computer";
-import { LINK_PREFIX, parseComputerLink, readComputerLink, type ComputerLink } from "@/computer-transfer/link";
+import { errorCode, forgetComputer, greetComputer, pairComputer, savedComputer, sendTo } from "@/computer-transfer/computer";
+import { LINK_PREFIX, isPage, parseComputerLink, readComputerLink, type ComputerLink } from "@/computer-transfer/link";
 import { PhotoWall, WALL_TILES } from "@/computer-transfer/PhotoWall";
 import { Speed } from "@/computer-transfer/speed";
 import { formatBytes, formatDuration, formatSpeed } from "@/lib/format";
@@ -27,6 +27,10 @@ const PROBLEMS: Record<string, MessageKey> = {
   code_used: "computer-transfer.error.codeUsed",
   bad_code: "computer-transfer.error.badCode",
   not_paired: "computer-transfer.error.notPaired",
+  page_unreachable: "computer-transfer.error.pageUnreachable",
+  page_gone: "computer-transfer.error.pageGone",
+  offline: "computer-transfer.error.offline",
+  update_app: "computer-transfer.error.updateTheApp",
   disk_full: "computer-transfer.error.computerFull",
   camera_denied: "computer-transfer.error.cameraDenied",
   photos_denied: "computer-transfer.error.photosDenied",
@@ -43,9 +47,10 @@ const NO_PICTURES: string[] = Array(WALL_TILES).fill("");
 
 /**
  * Sends the photo library straight to a computer on the same Wi-Fi. The
- * desktop app shows a code (LAN Transfer, Receive from phone). Scanned here it
- * pairs at once; opened as a link, from the camera app or anywhere else, it
- * asks first.
+ * desktop app shows a code (LAN Transfer, Receive from phone), and so does
+ * dosya.dev/phone-to-computer in a browser. Scanned here it pairs at once;
+ * opened as a link, from the camera app or anywhere else, it asks first. Works
+ * signed out: nothing here needs an account.
  */
 export default function SendToComputer() {
   const t = useT();
@@ -84,7 +89,7 @@ export default function SendToComputer() {
 
   // Opened from the camera app the code is in the route; opened from Settings
   // the last computer is offered. A code opens the door once, so once per code.
-  const code = params.t;
+  const code = params.t || params.k;
   useEffect(() => {
     if (!computerTransferNative) return;
     if (code) {
@@ -108,6 +113,7 @@ export default function SendToComputer() {
     return () => {
       sub?.remove();
       computerTransferNative?.cancel();
+      computerTransferNative?.closePage?.();
     };
   }, []);
 
@@ -148,20 +154,20 @@ export default function SendToComputer() {
     setSpeed(0);
     recent.current = new Speed();
     setStep("starting");
-    const fail = (why: string) => { setProblem(why); setStep(why === "not_paired" ? "unpaired" : "ready"); };
+    const fail = (why: string) => { setProblem(why); setStep(why === "not_paired" || why === "page_gone" ? "unpaired" : "ready"); };
     try {
       const access = await askForPhotos();
       if (!access.granted) return fail("photos_denied");
       setLimited(access.accessPrivileges === "limited");
       await greetComputer(computer);
       setStep("sending");
-      const { name: _name, ...target } = computer;
-      const end = await computerTransferNative!.send(target, true);
+      const end = await sendTo(computer);
       setResult(end);
       if (end.outcome === "not_paired") await forgetComputer();
       if (end.outcome === "done") setStep("finished");
       else if (end.outcome === "cancelled") setStep("ready");
-      else fail(end.outcome);
+      // A page shows a new code when it loses the phone. One line that broke is not that.
+      else fail(end.outcome === "disconnected" && isPage(computer) ? "page_gone" : end.outcome);
     } catch (e) {
       const why = errorCode(e);
       if (why === "not_paired") await forgetComputer();
@@ -224,7 +230,7 @@ export default function SendToComputer() {
             <View testID="confirm-computer" className="gap-3">
               <Heading>{t("computer-transfer.heading.connectTo", { name })}</Heading>
               <Body>{t("computer-transfer.description.onlyYourComputer")}</Body>
-              <Body>{computer.hosts.join(", ")}</Body>
+              {isPage(computer) ? null : <Body>{computer.hosts.join(", ")}</Body>}
             </View>
           ) : null}
 

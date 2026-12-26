@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { noteOpenedLink } from "@/computer-transfer/opened";
 import { routeIncomingUrl } from "@/share-intent/incoming";
 
 /**
@@ -12,7 +13,8 @@ import { routeIncomingUrl } from "@/share-intent/incoming";
  * Returning null keeps the URL out of the router; the destination picker is
  * then opened by useShareIntentRouting off the share-intent store.
  */
-export async function redirectSystemPath({ path }: { path: string; initial: boolean }): Promise<string | null> {
+export async function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): Promise<string | null> {
+  noteOpenedLink(path, initial);
   try {
     return await routeIncomingUrl(path, Platform.OS);
   } catch {

@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import { Text } from "@/ui/Text";
 import { ErrorBanner } from "@/ui/ErrorText";
 import { useRouter } from "expo-router";
+import { SendWithoutAccount } from "@/computer-transfer/SendWithoutAccount";
 import { useAuthStore } from "@/auth/authStore";
 import { getLastMethod, type LastMethod } from "@/auth/lastMethod";
 import { fonts } from "@/theme/fonts";
@@ -90,6 +91,7 @@ export default function LoginScreen() {
           <Text className="text-sm text-foreground underline" style={{ fontFamily: fonts.medium }}>{t("sign-in.action.signUp")}</Text>
         </Pressable>
       </View>
+      <SendWithoutAccount />
     </AuthCard>
   );
 }

@@ -4,10 +4,16 @@ const mockNative = {
   deviceName: jest.fn(() => "iPhone"),
   send: jest.fn(),
   cancel: jest.fn(),
+  openPage: jest.fn(async (_key: string) => "sealed-address"),
+  askPage: jest.fn(async (..._a: unknown[]) => ({})),
+  sendToPage: jest.fn(),
+  closePage: jest.fn(),
   look: jest.fn(async (_tiles: number) => ({ count: 2655, tiles: ["data:image/jpeg;base64,/9j/AAAA", ""] })),
   addListener: jest.fn((_event: string, _fn: (p: unknown) => void) => ({ remove: jest.fn() })),
 };
 jest.mock("../modules/dosya-computer-transfer", () => ({ get computerTransferNative() { return mockNative; } }));
+const mockLeave = jest.fn(async (..._a: unknown[]) => {});
+jest.mock("@/computer-transfer/room", () => ({ leaveAddress: (...a: unknown[]) => mockLeave(...a) }));
 jest.mock("@/lib/deviceId", () => ({ ensureDeviceId: jest.fn(async () => "device-1") }));
 const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
@@ -187,5 +193,54 @@ describe("SendToComputer", () => {
     fireEvent.press(screen.getByTestId("send-all"));
     expect(await screen.findByTestId("transfer-problem")).toHaveTextContent(/continue where it stopped/);
     expect(screen.getByTestId("send-all")).toBeTruthy();
+  });
+});
+
+describe("SendToComputer to a page in a browser", () => {
+  const PAGE = `dosya://send-to-computer?v=2&r=K7MPX4QR2B&k=${F}&n=Chrome`;
+  async function met() {
+    mockNative.scan.mockResolvedValue(PAGE);
+    render(<SendToComputer />);
+    fireEvent.press(await screen.findByTestId("scan-code"));
+    await screen.findByTestId("send-all");
+  }
+
+  it("meets the page in its room and sends to it, and remembers nothing", async () => {
+    mockNative.sendToPage.mockResolvedValue({ ...figures, outcome: "done" });
+    await met();
+    expect(mockNative.openPage).toHaveBeenCalledWith(F);
+    expect(mockLeave).toHaveBeenCalledWith("K7MPX4QR2B", "sealed-address");
+    expect(mockStore.size).toBe(0);
+    fireEvent.press(screen.getByTestId("send-all"));
+    await screen.findByTestId("transfer-result");
+    expect(mockNative.send).not.toHaveBeenCalled();
+  });
+
+  it("asks for the new code when the page is lost", async () => {
+    mockNative.sendToPage.mockResolvedValue({ ...figures, outcome: "disconnected" });
+    await met();
+    fireEvent.press(screen.getByTestId("send-all"));
+    await screen.findByTestId("transfer-problem");
+    expect(screen.getByTestId("scan-code")).toBeTruthy();
+  });
+
+  it("says what to look for when the page does not come", async () => {
+    mockNative.askPage.mockRejectedValueOnce(refusal("unreachable"));
+    mockNative.scan.mockResolvedValue(PAGE);
+    render(<SendToComputer />);
+    fireEvent.press(await screen.findByTestId("scan-code"));
+    expect(await screen.findByText(/Allow/)).toBeTruthy();
+  });
+
+  it("asks first when the phone's camera opened it, and stops listening when it is left", async () => {
+    mockParams = { v: "2", r: "K7MPX4QR2B", k: F, n: "Chrome" };
+    const { unmount } = render(<SendToComputer />);
+    // A link can come from anywhere: nothing is opened or sent before a yes.
+    const connect = await screen.findByTestId("connect");
+    expect(mockNative.openPage).not.toHaveBeenCalled();
+    fireEvent.press(connect);
+    await screen.findByTestId("send-all");
+    unmount();
+    expect(mockNative.closePage).toHaveBeenCalled();
   });
 });

@@ -28,7 +28,7 @@ class TransferRunTest {
     fun content(item: PhotoItem) = ByteArray(size) { (it * 31 + item.id).toByte() }
   }
 
-  private fun run(photos: PhotoSource) = TransferRun(computer.target, photos, { connect() }) { }
+  private fun run(photos: PhotoSource) = TransferRun(FakeComputer.TOKEN, photos, { connect() }) { }
 
   @Test fun `talks to the computer of the code`() {
     val answer = connect().use { it.json("/v1/hello", FakeComputer.TOKEN, JSONObject()) }

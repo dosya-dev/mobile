@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import { SendWithoutAccount } from "@/computer-transfer/SendWithoutAccount";
 import { Text } from "@/ui/Text";
 import { Button } from "@/ui/Button";
 import { fonts } from "@/theme/fonts";
@@ -130,6 +131,7 @@ export default function WelcomeScreen() {
         <Text className="mt-3 text-center text-xs text-muted-foreground" style={{ fontFamily: fonts.regular }}>
           {t("welcome.description.5GBFreeNoCard")}
         </Text>
+        <SendWithoutAccount />
       </View>
     </SafeAreaView>
   );

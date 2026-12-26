@@ -1,4 +1,5 @@
 import "../global.css";
+import { startedByCode } from "@/computer-transfer/opened";
 import { ToastHost } from "@/ui/ToastHost";
 import { watchMemoryTrim } from "@/lib/memoryTrim";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -351,8 +352,15 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
     // The Personas reader parity screen (dosya://personas-parity) is the same
     // kind of device gate: bundled photos, no account, no user data.
     const inDiagnostics = segments[0] === "vault-diagnostics" || segments[0] === "personas-parity";
+    // Photos go straight to a computer in the same room, so this needs no
+    // account. The code on the computer opens it on a phone that has none.
+    const inSendToComputer = segments[0] === "send-to-computer";
     if (status === "signedOut") {
       if (inOAuthCallback) return;
+      if (inSendToComputer) {
+        startedByCode(); // Arrived: leaving this screen is an ordinary step again.
+        return;
+      }
       if (pending2fa) router.replace("/(auth)/2fa");
       else if (pendingVerification) router.replace("/(auth)/verify");
       else if (!inAuth && !inLegal && !inDiagnostics) {
@@ -360,6 +368,9 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
         // means the check has not resolved yet - bouncing now would land on
         // login and burn the one chance to show it.
         if (welcomeSeen === null) return;
+        // The screen of the code is already up at a cold start, but `segments`
+        // is still empty in this pass. The next one has it.
+        if (startedByCode()) return;
         router.replace(welcomeSeen ? "/(auth)/login" : "/(auth)/welcome");
       }
     } else if (status === "signedIn" && inAuth) {
