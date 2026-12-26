@@ -17,7 +17,7 @@ import { Screen } from "@/ui/Screen";
 import { Text } from "@/ui/Text";
 import type { MessageKey } from "@/i18n/keys";
 
-type Step = "loading" | "unpaired" | "pairing" | "ready" | "starting" | "sending" | "finished";
+type Step = "loading" | "confirm" | "unpaired" | "pairing" | "ready" | "starting" | "sending" | "finished";
 
 /** What went wrong, by the code the computer or the native side gave. */
 const PROBLEMS: Record<string, MessageKey> = {
@@ -43,8 +43,9 @@ const NO_PICTURES: string[] = Array(WALL_TILES).fill("");
 
 /**
  * Sends the photo library straight to a computer on the same Wi-Fi. The
- * desktop app shows a code (LAN Transfer, Receive from phone); scanning it,
- * here or with the phone's camera, brings the person to this screen paired.
+ * desktop app shows a code (LAN Transfer, Receive from phone). Scanned here it
+ * pairs at once; opened as a link, from the camera app or anywhere else, it
+ * asks first.
  */
 export default function SendToComputer() {
   const t = useT();
@@ -75,6 +76,12 @@ export default function SendToComputer() {
     }
   }, []);
 
+  const offerSaved = async () => {
+    const saved = await savedComputer();
+    setComputer(saved);
+    setStep(saved ? "ready" : "unpaired");
+  };
+
   // Opened from the camera app the code is in the route; opened from Settings
   // the last computer is offered. A code opens the door once, so once per code.
   const code = params.t;
@@ -84,14 +91,12 @@ export default function SendToComputer() {
       if (opened.current === code) return;
       opened.current = code;
       const link = readComputerLink(params);
-      if (link) void pair(link);
+      // Any page or app can open this link, so the person says yes first.
+      if (link) { setProblem(null); setComputer(link); setStep("confirm"); }
       else { setProblem("bad_code"); setStep("unpaired"); }
       return;
     }
-    void savedComputer().then((c) => {
-      setComputer(c);
-      setStep(c ? "ready" : "unpaired");
-    });
+    void offerSaved();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, pair]);
 
@@ -215,6 +220,14 @@ export default function SendToComputer() {
             </View>
           ) : null}
 
+          {step === "confirm" && computer ? (
+            <View testID="confirm-computer" className="gap-3">
+              <Heading>{t("computer-transfer.heading.connectTo", { name })}</Heading>
+              <Body>{t("computer-transfer.description.onlyYourComputer")}</Body>
+              <Body>{computer.hosts.join(", ")}</Body>
+            </View>
+          ) : null}
+
           {step === "ready" || step === "starting" ? (
             <View className="gap-3">
               <Computer name={name} />
@@ -298,6 +311,12 @@ export default function SendToComputer() {
         </ScrollView>
 
         <View className="pb-2 pt-3">
+          {step === "confirm" && computer ? (
+            <>
+              <Button testID="connect" variant="brand" title={t("computer-transfer.action.connect")} onPress={() => void pair(computer)} />
+              <Button testID="do-not-connect" variant="ghost" title={t("common.cancel")} onPress={() => void offerSaved()} />
+            </>
+          ) : null}
           {step === "unpaired" && computerTransferNative ? (
             <Button testID="scan-code" variant="brand" title={t("computer-transfer.action.scanCode")} onPress={() => void scan()} />
           ) : null}

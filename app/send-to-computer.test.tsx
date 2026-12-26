@@ -110,12 +110,32 @@ describe("SendToComputer", () => {
     expect(mockNative.cancel).toHaveBeenCalled();
   });
 
-  it("pairs once when the code was opened from the camera app", async () => {
+  it("asks before it pairs with a code opened as a link, then pairs once", async () => {
     mockParams = PARAMS;
     const view = render(<SendToComputer />);
+    const question = await screen.findByTestId("confirm-computer");
+    expect(question).toHaveTextContent(/Connect to MacBook Air\?/);
+    expect(question).toHaveTextContent(/192\.168\.1\.5/);
+    expect(mockNative.ask).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId("connect"));
     await screen.findByTestId("send-all");
     view.rerender(<SendToComputer />);
     expect(mockNative.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the computer it knows when the person says no to a link", async () => {
+    await paired();
+    const kept = [...mockStore.values()].join();
+    screen.unmount();
+    mockNative.ask.mockClear();
+    mockParams = { ...PARAMS, h: "192.168.1.66", t: "someone-elses-token-1", n: "Other PC" };
+    render(<SendToComputer />);
+    fireEvent.press(await screen.findByTestId("do-not-connect"));
+    await screen.findByTestId("send-all");
+    expect(screen.getByText("MacBook Air")).toBeTruthy();
+    expect(screen.queryByText("Other PC")).toBeNull();
+    expect(mockNative.ask).not.toHaveBeenCalled();
+    expect([...mockStore.values()].join()).toBe(kept);
   });
 
   it.each([["unreachable", /same Wi-Fi/], ["code_used", /already used/], ["scanner_missing", /camera app/]])("explains %s", async (code, words) => {

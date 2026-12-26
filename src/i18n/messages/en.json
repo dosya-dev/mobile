@@ -3337,5 +3337,8 @@
   "computer-transfer.status.sending": "Sending",
   "computer-transfer.status.copyingMonth": "Copying {month}",
   "computer-transfer.error.unreachableAndroid": "Can't reach your computer. Check that both are on the same Wi-Fi and that Receive from phone is open on the computer.",
-  "computer-transfer.error.scannerMissing": "The code scanner isn't ready. Connect this phone to the internet and try again, or scan the code with your camera app."
+  "computer-transfer.error.scannerMissing": "The code scanner isn't ready. Connect this phone to the internet and try again, or scan the code with your camera app.",
+  "computer-transfer.heading.connectTo": "Connect to {name}?",
+  "computer-transfer.description.onlyYourComputer": "Only connect if the code is on your own computer. It will be able to receive your photos and videos.",
+  "computer-transfer.action.connect": "Connect"
 }
