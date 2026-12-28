@@ -13,14 +13,15 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("./ledger", () => ({
   distinctWorkspaceIds: jest.fn(async () => ["wA", "wB"]),
   deletePending: jest.fn(async () => 0),
+  clearScanProgress: jest.fn(async () => {}),
 }));
 jest.mock("./watermark", () => ({ clearWatermarks: jest.fn(async () => {}) }));
 
 import {
-  useBackupSettings, DEFAULT_BACKUP_SETTINGS, getLastRunAt, setLastRunAt, __resetBackupSettingsHydration,
+  useBackupSettings, DEFAULT_BACKUP_SETTINGS, DEFAULT_REMINDER_HOUR, getLastRunAt, setLastRunAt, __resetBackupSettingsHydration,
   getHealedVersion, setHealedVersion, resetBackupSettings,
 } from "./settings";
-import { distinctWorkspaceIds, deletePending } from "./ledger";
+import { clearScanProgress, distinctWorkspaceIds, deletePending } from "./ledger";
 import { clearWatermarks } from "./watermark";
 import { DEFAULT_BACKUP_FILTERS } from "./filters";
 
@@ -42,6 +43,9 @@ describe("backup settings store", () => {
       // before filters existed, until the user changes something.
       filters: DEFAULT_BACKUP_FILTERS, filtersMigrated: false, albumDefaultsApplied: false,
       backgroundTransport: true,
+      overnightBackup: false, reminderHour: null,
+      androidWorkerConstraints: { requiresCharging: false, requiresUnmetered: true, requiresBatteryNotLow: true },
+      hostUpload: { enabled: false, checkedAt: null },
     });
   });
 
@@ -114,12 +118,15 @@ describe("backup settings store", () => {
     // Without this the next scan starts from where the last one finished and
     // never re-seeds the assets the NEW filters admit.
     expect(clearWatermarks).toHaveBeenCalled();
+    // Nor may a half-finished full reconcile resume past what it skipped.
+    expect(clearScanProgress).toHaveBeenCalledWith();
   });
 
   it("re-seeds nothing when the patch does not actually change the filters", async () => {
     await useBackupSettings.getState().updateFilters({ albumMode: "all" });
     expect(deletePending).not.toHaveBeenCalled();
     expect(clearWatermarks).not.toHaveBeenCalled();
+    expect(clearScanProgress).not.toHaveBeenCalled();
   });
 
   it("still saves the filters when the ledger cannot be tidied", async () => {
@@ -234,5 +241,74 @@ describe("the healed-version marker", () => {
     await setHealedVersion("1.2.4 (90)");
     mockLocked.value = true;
     expect(await getHealedVersion()).toBeNull();
+  });
+});
+
+describe("overnight, reminder and worker settings", () => {
+  const persisted = () => JSON.parse(mockMem.get("dosya.backup.settings")!);
+
+  it("an install from an older build gets them off, with the constraints following its own Wi-Fi and charger switches", async () => {
+    mockMem.set("dosya.backup.settings", JSON.stringify({ autoBackup: true, wifiOnly: false, chargingOnly: true }));
+    await useBackupSettings.getState().hydrate();
+    expect(useBackupSettings.getState().settings).toMatchObject({
+      overnightBackup: false, reminderHour: null,
+      androidWorkerConstraints: { requiresCharging: true, requiresUnmetered: false, requiresBatteryNotLow: true },
+    });
+  });
+
+  it("fills in constraint fields a stored value lacks", async () => {
+    mockMem.set("dosya.backup.settings", JSON.stringify({ androidWorkerConstraints: { requiresCharging: true } }));
+    await useBackupSettings.getState().hydrate();
+    expect(useBackupSettings.getState().settings.androidWorkerConstraints).toEqual({ requiresCharging: false, requiresUnmetered: true, requiresBatteryNotLow: true });
+  });
+
+  it("the worker waits for a charger only while the user's switch says so", async () => {
+    await useBackupSettings.getState().update({ chargingOnly: true });
+    expect(persisted().androidWorkerConstraints.requiresCharging).toBe(true);
+    await useBackupSettings.getState().update({ chargingOnly: false });
+    expect(persisted().androidWorkerConstraints.requiresCharging).toBe(false);
+  });
+
+  it("the network constraint mirrors wifiOnly, in memory and on disk, whatever a patch says", async () => {
+    await useBackupSettings.getState().update({ wifiOnly: false });
+    expect(useBackupSettings.getState().settings.androidWorkerConstraints.requiresUnmetered).toBe(false);
+    expect(persisted().androidWorkerConstraints.requiresUnmetered).toBe(false);
+    await useBackupSettings.getState().update({ androidWorkerConstraints: { requiresCharging: false, requiresUnmetered: true, requiresBatteryNotLow: false } });
+    expect(persisted().androidWorkerConstraints).toEqual({ requiresCharging: false, requiresUnmetered: false, requiresBatteryNotLow: false });
+    expect(DEFAULT_BACKUP_SETTINGS.androidWorkerConstraints.requiresUnmetered).toBe(true);
+  });
+
+  it("keeps the reminder hour, and null once it is off", async () => {
+    expect(DEFAULT_REMINDER_HOUR).toBe(21);
+    await useBackupSettings.getState().update({ overnightBackup: true, reminderHour: DEFAULT_REMINDER_HOUR });
+    expect(persisted()).toMatchObject({ overnightBackup: true, reminderHour: 21 });
+    await useBackupSettings.getState().update({ reminderHour: null });
+    expect(persisted().reminderHour).toBeNull();
+  });
+});
+
+describe("what the server last said about uploads iOS makes on its own", () => {
+  it("is off and never asked on a new install and on one from an older build", async () => {
+    expect(DEFAULT_BACKUP_SETTINGS.hostUpload).toEqual({ enabled: false, checkedAt: null });
+    mockMem.set("dosya.backup.settings", JSON.stringify({ autoBackup: true }));
+    await useBackupSettings.getState().hydrate();
+    expect(useBackupSettings.getState().settings.hostUpload).toEqual({ enabled: false, checkedAt: null });
+  });
+
+  it("survives a restart, fills a partial value, and goes on sign-out", async () => {
+    await useBackupSettings.getState().update({ hostUpload: { enabled: true, checkedAt: 1_900_000_000_000 } });
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS } });
+    __resetBackupSettingsHydration();
+    await useBackupSettings.getState().hydrate();
+    expect(useBackupSettings.getState().settings.hostUpload).toEqual({ enabled: true, checkedAt: 1_900_000_000_000 });
+
+    mockMem.set("dosya.backup.settings", JSON.stringify({ hostUpload: { enabled: true } }));
+    __resetBackupSettingsHydration();
+    await useBackupSettings.getState().hydrate();
+    expect(useBackupSettings.getState().settings.hostUpload).toEqual({ enabled: true, checkedAt: null });
+
+    await resetBackupSettings();
+    expect(useBackupSettings.getState().settings.hostUpload).toEqual({ enabled: false, checkedAt: null });
+    expect(mockMem.has("dosya.backup.settings")).toBe(false);
   });
 });

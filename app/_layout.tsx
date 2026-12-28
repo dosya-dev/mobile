@@ -32,6 +32,7 @@ import { sweepSessionCaches } from "@/files/cacheControl";
 import { hydrateUploadBlock } from "@/upload/uploadBlock";
 import { startStatusBridge } from "@/backup/statusBridge";
 import { startBackupAlerts } from "@/backup/alerts";
+import { startBackupReminders } from "@/backup/reminders";
 import { startPosterOnUpload } from "@/files/posterOnUpload";
 import { startRemotePushRouting, routeColdStartNotification } from "@/notifications/remote";
 import { syncPushRegistration, unregisterForPush } from "@/notifications/push";
@@ -181,6 +182,7 @@ function AuthGate({ i18nReady }: { i18nReady: boolean }) {
     void hydrateUploadBlock(); // restore a persisted fatal-pause (e.g. storage limit) so the Backup tab shows Paused after a restart
     startStatusBridge(); // mirror engine state to the iOS widget + Live Activity (no-op without the native module)
     startBackupAlerts(); // local notifications when a (background) backup pauses or fails
+    startBackupReminders(); // the evening and morning notes, while the user has them on
     startPosterOnUpload(); // a video uploaded from this phone gets its poster from the local file
     startAnalytics(); // usage data, only after the person agrees (src/analytics); reads the stored answer, sends nothing yet
     // Server pushes: show them in the foreground, route a tap to the thing

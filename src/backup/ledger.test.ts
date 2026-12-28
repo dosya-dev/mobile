@@ -3,7 +3,7 @@ const mockRows = new Map<string, any>();
 // statements below have real consequences. Without this the fake accepted a
 // duplicate ALTER, which is exactly the failure openLedger has to avoid.
 const mockSchema = {
-  cols: ["workspace_id", "local_id", "filename", "size", "created_at", "fingerprint", "status", "remote_file_id", "attempts", "last_error", "mp_session", "pair_checked", "session_id", "job_id", "staged_path", "error_code", "waiting_reason", "waiting_until", "expires_at", "needs_download", "content_type", "wait_count", "first_wait_at"] as string[],
+  cols: ["workspace_id", "local_id", "filename", "size", "created_at", "fingerprint", "status", "remote_file_id", "attempts", "last_error", "mp_session", "pair_checked", "session_id", "job_id", "staged_path", "error_code", "waiting_reason", "waiting_until", "expires_at", "needs_download", "content_type", "wait_count", "first_wait_at", "classified_at", "lease_owner", "lease_until", "ext_job_id", "host_file_id", "uploaded_at", "ext_job_seen_at", "host_excluded"] as string[],
   failAlter: false,
   /** Every DDL statement the ledger executed, so the specs can assert on it
    * without reaching into the shared jest.fn's call list. */
@@ -123,9 +123,9 @@ jest.mock("expo-sqlite", () => ({
         const r = mockRows.get(`${p[p.length - 2]}:${p[p.length - 1]}`);
         if (r) Object.assign(r, { attempts: r.attempts + 1, last_error: p[0] });
       } else if (sql.includes("status = 'queued'")) {
-        // markQueued: (sessionId, jobId, stagedPath, fingerprint, size, expiresAt, contentType, workspace_id, local_id)
-        const r = mockRows.get(`${p[p.length - 2]}:${p[p.length - 1]}`);
-        if (r) Object.assign(r, { status: "queued", session_id: p[0], job_id: p[1], staged_path: p[2], fingerprint: p[3] ?? r.fingerprint, size: p[4], expires_at: p[5], content_type: p[6], waiting_reason: null, waiting_until: null });
+        // markQueued: (sessionId, jobId, stagedPath, fingerprint, size, expiresAt, contentType, workspace_id, local_id, now)
+        const r = mockRows.get(`${p[p.length - 3]}:${p[p.length - 2]}`);
+        if (r && r.status !== "uploaded") Object.assign(r, { status: "queued", session_id: p[0], job_id: p[1], staged_path: p[2], fingerprint: p[3] ?? r.fingerprint, size: p[4], expires_at: p[5], content_type: p[6], waiting_reason: null, waiting_until: null });
       } else if (sql.includes("SET staged_path = ?")) {
         // setStagedPath: (path, workspace_id, local_id)
         const r = mockRows.get(`${p[1]}:${p[2]}`);
@@ -215,11 +215,11 @@ jest.mock("expo-sqlite", () => ({
       rows = rows.filter((r) => r.workspace_id === p[0]);
 
       if (sql.includes("attempts < ?")) {
-        // listPlannable: (workspace_id, maxAttempts, now, ...videoPatterns, limit)
+        // listPlannable: (workspace_id, maxAttempts, now, now, ...videoPatterns, limit)
         const maxAttempts = p[1];
         const now = p[2];
         const limit = p[p.length - 1];
-        const videoPatterns = (p.slice(3, -1) as string[]).map((x) => x.replace("%", ""));
+        const videoPatterns = (p.slice(4, -1) as string[]).map((x) => x.replace("%", ""));
         const isVideo = (r: any) => videoPatterns.some((ext) => String(r.filename).toLowerCase().endsWith(ext));
         return rows
           .filter((r) => r.status === "pending" && r.attempts < maxAttempts)
@@ -292,7 +292,7 @@ describe("openLedger - schema migration paths", () => {
     mockSchema.cols = ["workspace_id", "local_id", "filename", "size", "created_at", "status"];
     await expect(openLedger()).resolves.toBeUndefined();
     const alters = ddl().filter((s) => s.includes("ALTER TABLE"));
-    expect(alters).toHaveLength(12);
+    expect(alters).toHaveLength(20);
     expect(alters.join("\n")).toMatch(/ADD COLUMN pair_checked/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN session_id/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN job_id/);
@@ -304,7 +304,7 @@ describe("openLedger - schema migration paths", () => {
     mockSchema.cols = ["workspace_id", "local_id", "filename", "size", "created_at", "fingerprint", "status", "remote_file_id", "attempts", "last_error", "mp_session", "pair_checked", "session_id", "job_id", "staged_path"];
     await expect(openLedger()).resolves.toBeUndefined();
     const alters = ddl().filter((s) => s.includes("ALTER TABLE"));
-    expect(alters).toHaveLength(8);
+    expect(alters).toHaveLength(16);
     expect(alters.join("\n")).toMatch(/ADD COLUMN content_type TEXT/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN wait_count INTEGER NOT NULL DEFAULT 0/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN first_wait_at INTEGER/);
@@ -313,6 +313,14 @@ describe("openLedger - schema migration paths", () => {
     expect(alters.join("\n")).toMatch(/ADD COLUMN waiting_until INTEGER/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN expires_at INTEGER/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN needs_download INTEGER NOT NULL DEFAULT 0/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN classified_at INTEGER;/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN lease_owner TEXT;/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN lease_until INTEGER;/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN ext_job_id TEXT;/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN host_file_id TEXT;/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN uploaded_at INTEGER;/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN ext_job_seen_at INTEGER;/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN host_excluded INTEGER NOT NULL DEFAULT 0;/);
   });
 
   it("creates the planner's index on every open, idempotently", async () => {
@@ -558,7 +566,7 @@ describe("countByStatus", () => {
     await seed("other-ws", "uploaded");
     (mockRows.get("w1:other-ws") as any).workspace_id = "w2";
 
-    await expect(countByStatus("w1")).resolves.toEqual({ pending: 1, queued: 0, uploaded: 1, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0 });
+    await expect(countByStatus("w1")).resolves.toEqual({ pending: 1, queued: 0, uploaded: 1, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0 });
   });
 
   it("still surfaces a paired video that failed or was too large", async () => {
@@ -567,7 +575,7 @@ describe("countByStatus", () => {
     await seed("c", "uploaded");
     await seed("c#video", "skipped_large");
 
-    await expect(countByStatus("w1")).resolves.toEqual({ pending: 0, queued: 0, uploaded: 2, skipped_large: 1, error: 1, waiting: 0, waitingReason: null, needsDownload: 0 });
+    await expect(countByStatus("w1")).resolves.toEqual({ pending: 0, queued: 0, uploaded: 2, skipped_large: 1, error: 1, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0 });
   });
 
   it("names the reason most held rows share, and counts the originals that need a download", async () => {
@@ -589,7 +597,7 @@ describe("countByStatus", () => {
   });
 
   it("answers zeros without a workspace", async () => {
-    await expect(countByStatus(null)).resolves.toEqual({ pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0 });
+    await expect(countByStatus(null)).resolves.toEqual({ pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0 });
   });
 });
 

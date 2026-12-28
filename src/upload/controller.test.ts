@@ -1,10 +1,11 @@
 import { useUploadStore } from "./store";
 import {
   startUploads, retryItem, classifyUploadError, classifyBackupUploadError, drainPump, setBackupPumpDeadline, isBackupPumpPastDeadline,
-  __setUploadRetryDelay, capBackoffMs,
+  closeBackupPumpWindow, setBackupForegroundSession, __setUploadRetryDelay, capBackoffMs,
 } from "./controller";
 import { ApiError } from "@/api/errors";
 import { NoAnswerError, UploadHttpError } from "./uploadError";
+import { setBackupUploadStart } from "./backupStart";
 import type { UploadItem } from "./types";
 import type { UploadKey } from "./uploadKey";
 
@@ -18,7 +19,7 @@ const mockUploadOne = jest.fn();
 jest.mock("./runner", () => ({ uploadOne: (...a: any[]) => mockUploadOne(...a) }));
 jest.mock("@/lib/queryClient", () => ({ queryClient: { invalidateQueries: jest.fn() } }));
 const mockDeleteAsync = jest.fn(async (..._a: any[]) => {});
-jest.mock("expo-file-system/legacy", () => ({ deleteAsync: (...a: any[]) => mockDeleteAsync(...a) }));
+jest.mock("expo-file-system/legacy", () => ({ deleteAsync: (...a: any[]) => mockDeleteAsync(...a), FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 } }));
 import { queryClient } from "@/lib/queryClient";
 import { useUploadBlock } from "./uploadBlock";
 import { usePacing } from "./pacing";
@@ -511,7 +512,7 @@ describe("backup items are classified by the engine's outcome table", () => {
     mockUploadOne.mockRejectedValue(err);
     useUploadStore.getState().enqueue([bk("a")]);
     startUploads();
-    await new Promise((r) => setTimeout(r, 60));
+    for (let i = 0; i < 400 && useUploadStore.getState().items[0].status !== "error"; i += 1) await new Promise((r) => setTimeout(r, 5));
     expect(useUploadStore.getState().items[0]).toMatchObject({ status: "error", failure: { verdict: "wait" } });
     __setUploadRetryDelay(5000);
   });
@@ -597,5 +598,70 @@ describe("the backup pump deadline", () => {
     setBackupPumpDeadline(null); // nothing else kicks the pump
     await new Promise((r) => setTimeout(r, 20));
     expect(useUploadStore.getState().items[0].status).toBe("done");
+  });
+});
+
+describe("a window that closes early", () => {
+  afterEach(() => setBackupPumpDeadline(null));
+
+  it("moves the deadline in force to now, and leaves a pump without one alone", () => {
+    closeBackupPumpWindow();
+    expect(isBackupPumpPastDeadline()).toBe(false); // the user's own run lifted it
+    setBackupPumpDeadline(Date.now() + 60_000);
+    expect(isBackupPumpPastDeadline()).toBe(false);
+    closeBackupPumpWindow();
+    expect(isBackupPumpPastDeadline()).toBe(true);
+  });
+});
+
+describe("the overnight session's URLSession", () => {
+  afterEach(() => setBackupForegroundSession(false));
+
+  it("reaches backup items only, and only while it is on", async () => {
+    mockUploadOne.mockImplementation(async () => ({ fileId: "f", sizeBytes: null }));
+    const run = async (ids: string[]) => {
+      mockUploadOne.mockClear();
+      useUploadStore.setState({ items: [] });
+      useUploadStore.getState().enqueue(ids.map((i) => mk(i)));
+      startUploads();
+      await new Promise((r) => setTimeout(r, 20));
+      return Object.fromEntries(mockUploadOne.mock.calls.map((c) => [c[0].id, c[3].sessionType]));
+    };
+    expect(await run(["bk_a", "mine"])).toEqual({ bk_a: undefined, mine: undefined });
+    setBackupForegroundSession(true);
+    expect(await run(["bk_b", "mine2"])).toEqual({ bk_b: 1, mine2: undefined });
+  });
+});
+
+describe("what the backup says when one of its uploads starts", () => {
+  afterEach(() => { setBackupUploadStart(null); setBackupPumpDeadline(null); });
+
+  it("an item whose window closed over the question goes back to the queue unsent", async () => {
+    setBackupPumpDeadline(Date.now() + 10_000);
+    setBackupUploadStart(async () => { closeBackupPumpWindow(); return () => {}; });
+    useUploadStore.getState().enqueue([mk("bk_late")]);
+    startUploads();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mockUploadOne).not.toHaveBeenCalled();
+    expect(useUploadStore.getState().items).toMatchObject([{ id: "bk_late", status: "queued" }]);
+  });
+
+  it("an item it no longer wants is not sent, and the next one goes on; the user's own are not asked about", async () => {
+    const asked: string[] = [];
+    const moved = jest.fn();
+    setBackupUploadStart(async (id) => {
+      asked.push(id);
+      if (id !== "bk_gone") return moved;
+      useUploadStore.setState((s) => ({ items: s.items.filter((i) => i.id !== id) }));
+      return null;
+    });
+    mockUploadOne.mockImplementation(async (_item, _ws, onP) => { onP(0.001); onP(1); return { fileId: "f", sizeBytes: null }; });
+    useUploadStore.getState().enqueue([mk("bk_gone"), mk("bk_kept"), mk("own")]);
+    startUploads();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toEqual(["bk_gone", "bk_kept"]);
+    expect(mockUploadOne.mock.calls.map((c) => c[0].id).sort()).toEqual(["bk_kept", "own"]);
+    expect(moved).toHaveBeenCalledTimes(2); // every progress, also one too small to show
+    expect(useUploadStore.getState().items.map((i) => [i.id, i.status])).toEqual([["bk_kept", "done"], ["own", "done"]]);
   });
 });

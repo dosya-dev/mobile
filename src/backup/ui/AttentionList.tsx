@@ -21,6 +21,8 @@ const ICONS: Record<AttentionId, IconName> = {
   "waiting-for-wifi": "wifi",
   "cellular-data": "cellular",
   "plug-in-tonight": "time-outline",
+  "charge-window": "time-outline",
+  "worker-schedule": "time-outline",
 };
 
 /**

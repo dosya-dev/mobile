@@ -8,12 +8,23 @@
   <!-- Android 13+. If the user denies it the service still runs; they just do
        not see progress. -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- Puts the backup worker back after a restart (BootReceiver). -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
   <application>
     <service
       android:name=".BackupForegroundService"
       android:foregroundServiceType="dataSync"
       android:exported="false" />
+    <!-- Not exported: only the system sends BOOT_COMPLETED, and it reaches a
+         receiver that is not. -->
+    <receiver
+      android:name=".BootReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+      </intent-filter>
+    </receiver>
   </application>
 
 </manifest>

@@ -47,6 +47,8 @@ jest.mock("../../modules/dosya-background-upload", () => ({
   STAGING_MAX_BYTES: 500 * 1024 * 1024,
   STAGING_MAX_FILES: 200,
 }));
+jest.mock("@/backup/reminders", () => ({ syncBackupReminders: jest.fn(async () => {}) }));
+jest.mock("@/backup/hostUpload", () => ({ forgetHostUpload: jest.fn(async () => {}) }));
 jest.mock("@/backup/history", () => ({ clearHistory: jest.fn(async () => {}) }));
 jest.mock("@/contacts/backupContacts", () => ({ clearContactsBackupState: jest.fn(async () => {}) }));
 jest.mock("@/backup/completion", () => ({ resetBackupCompletionState: jest.fn() }));
@@ -68,6 +70,7 @@ jest.mock("@/personas/device/settings", () => ({ resetReadSettings: jest.fn(asyn
 import { purgeAccountData } from "./purge";
 import { teardownPersonas } from "@/personas/device/teardown";
 import { wipePersonasDevice } from "@/personas/device/wipe";
+import { syncBackupReminders } from "@/backup/reminders";
 import { resetReadSettings } from "@/personas/device/settings";
 import { lockVaultForPurge } from "@/vault/store";
 import { unlinkFilesProvider } from "@/filesProvider/link";
@@ -77,6 +80,7 @@ import { queryClient } from "@/lib/queryClient";
 import { stopBackup } from "@/backup/orchestrator";
 import { clearLedger } from "@/backup/ledger";
 import { clearHistory } from "@/backup/history";
+import { forgetHostUpload } from "@/backup/hostUpload";
 import { clearContactsBackupState } from "@/contacts/backupContacts";
 import { resetBackupCompletionState } from "@/backup/completion";
 import { clearWidgetLastStats } from "@/backup/statusBridge";
@@ -110,6 +114,21 @@ describe("purgeAccountData", () => {
     await purgeAccountData("acct-1");
     expect(unlinkFilesProvider).toHaveBeenCalledWith("acct-1");
     expect(unlinkedBeforeYield).toBe(true);
+  });
+
+  it("takes the scheduled reminders away, once the setting that asks for them is off", async () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, reminderHour: 21 } });
+    let hourThen: number | null = 21;
+    (syncBackupReminders as jest.Mock).mockImplementationOnce(async () => { hourThen = useBackupSettings.getState().settings.reminderHour; });
+    await purgeAccountData("acct-1");
+    expect(syncBackupReminders).toHaveBeenCalledTimes(1);
+    expect(hourThen).toBeNull();
+  });
+
+  it("switches the photo library's uploads off while the settings and the ledger are still there", async () => {
+    await purgeAccountData("acct-1");
+    expect(forgetHostUpload).toHaveBeenCalledTimes(1);
+    expect((forgetHostUpload as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan((clearLedger as jest.Mock).mock.invocationCallOrder[0]);
   });
 
   it("leaves no account-scoped state behind", async () => {

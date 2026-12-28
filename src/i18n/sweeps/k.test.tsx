@@ -105,6 +105,7 @@ jest.mock("@/lib/queryPersist", () => ({
 }));
 jest.mock("@/files/cacheControl", () => ({ sweepSessionCaches: jest.fn(async () => {}) }));
 jest.mock("@/backup/alerts", () => ({ startBackupAlerts: jest.fn() }));
+jest.mock("@/backup/reminders", () => ({ startBackupReminders: jest.fn() }));
 jest.mock("@/auth/purge", () => ({ purgeAccountData: jest.fn(async () => {}), pendingOfflinePurge: jest.fn(() => null) }));
 jest.mock("@/filesProvider/link", () => ({ linkFilesProvider: jest.fn(async () => {}) }));
 jest.mock("@/auth/sessionDrop", () => ({ shouldPurgeOnSignOut: jest.fn(() => true) }));

@@ -2,6 +2,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { ApiError } from "@/api/errors";
 import { useUploadStore } from "./store";
 import { uploadOne } from "./runner";
+import { startOfBackupUpload } from "./backupStart";
 import { watchRemoval } from "./cancel";
 import { queryClient } from "@/lib/queryClient";
 import { useUploadBlock } from "./uploadBlock";
@@ -194,9 +195,28 @@ export function setBackupPumpDeadline(deadlineMs: number | null): void {
   if (before != null && (backupPumpDeadlineMs == null || backupPumpDeadlineMs > before)) pump();
 }
 
+/** The window behind the deadline in force closed early: nothing more starts
+ * from now. Leaves a pump without a deadline alone, because a run the user
+ * started since has lifted it and the queue is that run's. */
+export function closeBackupPumpWindow(now = Date.now()): void {
+  if (backupPumpDeadlineMs != null && backupPumpDeadlineMs > now) backupPumpDeadlineMs = now;
+}
+
 /** True while a bounded run's deadline is in force and has passed. */
 export function isBackupPumpPastDeadline(now = Date.now()): boolean {
   return backupPumpDeadlineMs != null && now >= backupPumpDeadlineMs;
+}
+
+/**
+ * Whether small backup files go out on a foreground URLSession right now. Only
+ * the overnight session asks for it, while its screen is up (see
+ * OVERNIGHT_FOREGROUND_SESSION in backup/overnight.ts). The user's own uploads
+ * and the parts of a large file never do.
+ */
+let backupForegroundSession = false;
+
+export function setBackupForegroundSession(on: boolean): void {
+  backupForegroundSession = on;
 }
 
 /** Backup items still on the pump's hands: queued or mid-upload. */
@@ -253,6 +273,14 @@ async function runItem(id: string) {
   if (!item) { active -= 1; pump(); return; }
   const removal = watchRemoval(id);
   try {
+    const onItsWay = isBackupItem(id) ? await startOfBackupUpload(id) : undefined;
+    if (onItsWay === null || removal.signal.aborted) return;
+    // The window may have closed over that question: back in the queue, with
+    // the others that did not get to start.
+    if (isBackupItem(id) && isBackupPumpPastDeadline()) {
+      useUploadStore.getState().patch(id, { status: "queued", progress: 0 });
+      return;
+    }
     // Throttle progress writes (~every 2%) so a fast upload doesn't flood the
     // store with re-renders; the dock's own 1s tick keeps speed/ETA moving.
     let lastEmit = 0;
@@ -260,6 +288,7 @@ async function runItem(id: string) {
       item,
       item.workspaceId,
       (p) => {
+        onItsWay?.();
         if (p - lastEmit >= 0.02 || p >= 1) {
           lastEmit = p;
           useUploadStore.getState().patch(id, { progress: p });
@@ -275,6 +304,7 @@ async function runItem(id: string) {
         // instead of sending the whole file each time only to hear no.
         askFirst: capRetries.has(id),
         signal: removal.signal,
+        ...(backupForegroundSession && isBackupItem(id) ? { sessionType: FileSystem.FileSystemSessionType.FOREGROUND } : {}),
       },
     );
     transientRetries.delete(id);

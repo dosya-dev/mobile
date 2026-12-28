@@ -1,10 +1,14 @@
-const mockNative = { stagingUsage: jest.fn(async () => ({ bytes: 0, files: 0 })) };
+const mockNative: Record<string, unknown> = { stagingUsage: jest.fn(async () => ({ bytes: 0, files: 0 })) };
 let mockPresent = true;
 jest.mock("expo-modules-core", () => ({ requireOptionalNativeModule: jest.fn(() => (mockPresent ? mockNative : null)) }));
 import { Platform } from "react-native";
 import {
   backgroundUploadNative, STAGING_MAX_BYTES, STAGING_MAX_FILES, VIDEO_SLOT_MAX_FILES, VIDEO_SLOT_MAX_BYTES,
-  stageAssets, readFinishedJobs, ackFinishedJobs, relaunchWindowOpenedAtMs, type BackgroundUploadNative,
+  stageAssets, readFinishedJobs, ackFinishedJobs, relaunchWindowOpenedAtMs,
+  scheduleChargeWindowSafe, scheduleRefreshSafe, chargeWindowRemainingMsSafe, chargeWindowDoneSafe, onChargeWindow, onChargeWindowExpiring,
+  classifyAssetsSafe, CLASSIFY_BATCH_SIZE, CHARGE_TASK_ID, REFRESH_TASK_ID, type BackgroundUploadNative,
+  appGroupContainerPathSafe, photosUploadExtensionAvailableSafe, setPhotosUploadExtensionEnabledSafe, writeHostCredentialsSafe,
+  clearHostCredentialsSafe, photosUploadExtensionStateSafe, photosUploadExtensionStaysOnWifiSafe, withLedgerAwake, LEDGER_WORK_MAX_ASKS, type HostCredentials,
 } from "./index";
 
 describe("backgroundUploadNative", () => {
@@ -114,5 +118,202 @@ describe("relaunchWindowOpenedAtMs", () => {
     await expect(relaunchWindowOpenedAtMs(n)).resolves.toBe(0);
     n.relaunchWindowOpenedAt.mockResolvedValueOnce(-1);
     await expect(relaunchWindowOpenedAtMs(n)).resolves.toBe(0);
+  });
+});
+
+describe("charge and refresh windows", () => {
+  const os = Platform.OS;
+  const setOS = (v: string) => { (Platform as unknown as { OS: string }).OS = v; };
+  const base = { ...mockNative };
+  beforeEach(() => setOS("ios"));
+  afterEach(() => {
+    setOS(os);
+    mockPresent = true;
+    for (const k of Object.keys(mockNative)) if (!(k in base)) delete mockNative[k];
+  });
+  const throwing = () => jest.fn(() => { throw new Error("x"); });
+
+  it("names the identifiers the app config has to permit", () => {
+    expect([CHARGE_TASK_ID, REFRESH_TASK_ID]).toEqual(["dev.dosya.backup.charge", "dev.dosya.backup.refresh"]);
+  });
+
+  it("reports no window on a binary without the functions, without the module, and on Android", async () => {
+    const addListener = jest.fn();
+    mockNative.addListener = addListener;
+    const none = async () => {
+      await expect(scheduleChargeWindowSafe()).resolves.toBe(false);
+      await expect(scheduleRefreshSafe()).resolves.toBe(false);
+      expect(chargeWindowRemainingMsSafe()).toBe(-1);
+      expect(() => chargeWindowDoneSafe()).not.toThrow();
+      expect(() => onChargeWindow(() => {})()).not.toThrow();
+      expect(() => onChargeWindowExpiring(() => {})()).not.toThrow();
+      await expect(classifyAssetsSafe(["a"])).resolves.toBeNull();
+    };
+    await none();
+    mockPresent = false;
+    await none();
+    mockPresent = true;
+    setOS("android");
+    await none();
+    expect(addListener).not.toHaveBeenCalled();
+  });
+
+  it("passes the native answers on, and a refusal or a failure is false", async () => {
+    mockNative.scheduleChargeWindow = jest.fn(async () => true);
+    mockNative.scheduleRefresh = jest.fn(async () => false);
+    mockNative.chargeWindowRemainingMs = jest.fn(() => 61_000);
+    const done = mockNative.chargeWindowDone = jest.fn();
+    await expect(scheduleChargeWindowSafe()).resolves.toBe(true);
+    await expect(scheduleRefreshSafe()).resolves.toBe(false);
+    expect(chargeWindowRemainingMsSafe()).toBe(61_000);
+    chargeWindowDoneSafe();
+    expect(done).toHaveBeenCalledTimes(1);
+
+    mockNative.scheduleChargeWindow = jest.fn(async () => { throw new Error("refused"); });
+    mockNative.chargeWindowRemainingMs = throwing();
+    mockNative.chargeWindowDone = throwing();
+    await expect(scheduleChargeWindowSafe()).resolves.toBe(false);
+    expect(chargeWindowRemainingMsSafe()).toBe(-1);
+    expect(() => chargeWindowDoneSafe()).not.toThrow();
+  });
+
+  it("subscribes to both events and hands back a disposer", () => {
+    const remove = jest.fn();
+    const addListener = mockNative.addListener = jest.fn((_event: string, _fn: unknown) => ({ remove }));
+    mockNative.chargeWindowDone = jest.fn();
+    const onOpen = jest.fn();
+    const onExpiring = jest.fn();
+    const off = [onChargeWindow(onOpen), onChargeWindowExpiring(onExpiring)];
+    expect(addListener.mock.calls).toEqual([["onChargeWindow", onOpen], ["onChargeWindowExpiring", onExpiring]]);
+    for (const f of off) f();
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("classifies in batches, and keeps what was answered when a later batch fails", async () => {
+    const ids = Array.from({ length: CLASSIFY_BATCH_SIZE + 1 }, (_, i) => `a${i}`);
+    const classify = jest.fn(async (batch: string[]) => batch.map((localId) => ({ localId, local: true })));
+    mockNative.classify = classify;
+    await expect(classifyAssetsSafe(ids)).resolves.toHaveLength(ids.length);
+    expect(classify.mock.calls.map(([b]) => b.length)).toEqual([CLASSIFY_BATCH_SIZE, 1]);
+    await expect(classifyAssetsSafe([])).resolves.toEqual([]);
+
+    classify.mockResolvedValueOnce([{ localId: "a0", local: false }]).mockRejectedValueOnce(new Error("x"));
+    await expect(classifyAssetsSafe(ids)).resolves.toEqual([{ localId: "a0", local: false }]);
+    classify.mockRejectedValueOnce(new Error("x"));
+    await expect(classifyAssetsSafe(ids)).resolves.toBeNull();
+  });
+});
+
+describe("the photo library's upload extension", () => {
+  const os = Platform.OS;
+  const names = ["appGroupContainerPath", "photosUploadExtensionAvailable", "setPhotosUploadExtensionEnabled", "writeHostCredentials", "clearHostCredentials", "photosUploadExtensionState"];
+  const credentials: HostCredentials = { token: "t", workspaceId: "w1", baseUrl: "https://api.dosya.dev", maxBytes: 1, wifiOnly: true, folderPath: null };
+  beforeEach(() => { (Platform as unknown as { OS: string }).OS = "ios"; });
+  afterEach(() => { (Platform as unknown as { OS: string }).OS = os; for (const n of names) delete mockNative[n]; });
+
+  it("an older binary has no container and no extension, and nothing throws", async () => {
+    expect(appGroupContainerPathSafe()).toBeNull();
+    expect(photosUploadExtensionAvailableSafe()).toBe(false);
+    expect(await setPhotosUploadExtensionEnabledSafe(true)).toBeNull();
+    expect(await writeHostCredentialsSafe(credentials)).toBe(false);
+    expect(await clearHostCredentialsSafe()).toBe(true);
+    expect(await photosUploadExtensionStateSafe()).toBeNull();
+  });
+
+  it("Android has none of it, whatever the module says", async () => {
+    mockNative.appGroupContainerPath = () => "/group";
+    mockNative.photosUploadExtensionAvailable = () => true;
+    (Platform as unknown as { OS: string }).OS = "android";
+    expect(appGroupContainerPathSafe()).toBeNull();
+    expect(photosUploadExtensionAvailableSafe()).toBe(false);
+  });
+
+  it("answers with a plain path", () => {
+    for (const [given, want] of [["/private/g/", "/private/g"], ["file:///private/g", "/private/g"], ["", null], [null, null], ["relative", null]] as const) {
+      mockNative.appGroupContainerPath = () => given;
+      expect(appGroupContainerPathSafe()).toBe(want);
+    }
+  });
+
+  it("switches the extension, handing over the options only when set", async () => {
+    const set = jest.fn(async (on: boolean) => on);
+    mockNative.setPhotosUploadExtensionEnabled = set;
+    expect(await setPhotosUploadExtensionEnabledSafe(true, { preventsExpensiveNetworkAccess: false })).toBe(true);
+    expect(set).toHaveBeenLastCalledWith(true, { preventsExpensiveNetworkAccess: false });
+    expect(await setPhotosUploadExtensionEnabledSafe(false)).toBe(false);
+    expect(set.mock.calls[1]).toEqual([false]);
+  });
+
+  it("passes the credentials through, and reports what it could not do", async () => {
+    mockNative.writeHostCredentials = jest.fn(async () => {});
+    expect(await writeHostCredentialsSafe(credentials)).toBe(true);
+    expect(mockNative.writeHostCredentials).toHaveBeenCalledWith(credentials);
+    const fail = async () => { throw new Error("no access"); };
+    for (const n of names) mockNative[n] = fail;
+    expect(await writeHostCredentialsSafe(credentials)).toBe(false);
+    expect(await clearHostCredentialsSafe()).toBe(false);
+    expect(await setPhotosUploadExtensionEnabledSafe(true)).toBeNull();
+    expect(await photosUploadExtensionStateSafe()).toBeNull();
+  });
+
+  it("reads the state, with null for what the binary leaves out", async () => {
+    mockNative.photosUploadExtensionState = () => ({ enabled: true });
+    expect(await photosUploadExtensionStateSafe()).toEqual({ enabled: true, lastRunAt: null, jobLimit: null, queued: null, completed24h: null });
+  });
+});
+
+describe("the shared ledger and a suspended app", () => {
+  const os = Platform.OS;
+  const names = ["beginLedgerWork", "endLedgerWork", "photosUploadExtensionStaysOnWifi"];
+  beforeEach(() => { (Platform as unknown as { OS: string }).OS = "ios"; });
+  afterEach(() => {
+    (Platform as unknown as { OS: string }).OS = os;
+    for (const n of names) delete mockNative[n];
+    jest.useRealTimers();
+  });
+
+  it("runs a statement at once on a binary without the functions", async () => {
+    expect(await withLedgerAwake(async () => 7)).toBe(7);
+    expect(photosUploadExtensionStaysOnWifiSafe()).toBe(false);
+  });
+
+  it("holds the app awake around the statement, and lets go when it fails too", async () => {
+    const order: string[] = [];
+    mockNative.beginLedgerWork = () => { order.push("begin"); return true; };
+    mockNative.endLedgerWork = () => { order.push("end"); };
+    await withLedgerAwake(async () => { order.push("run"); });
+    await expect(withLedgerAwake(async () => { throw new Error("locked"); })).rejects.toThrow("locked");
+    expect(order).toEqual(["begin", "run", "end", "begin", "end"]);
+  });
+
+  it("waits while iOS is about to suspend the app, and not for good", async () => {
+    jest.useFakeTimers();
+    let open = false;
+    const begin = jest.fn(() => open);
+    const end = jest.fn();
+    Object.assign(mockNative, { beginLedgerWork: begin, endLedgerWork: end });
+    const run = jest.fn(async () => "done");
+    const waited = withLedgerAwake(run);
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(run).not.toHaveBeenCalled();
+    open = true;
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(await waited).toBe("done");
+    expect(end).toHaveBeenCalledTimes(1);
+
+    open = false;
+    begin.mockClear();
+    const forced = withLedgerAwake(run);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(await forced).toBe("done");
+    expect(begin).toHaveBeenCalledTimes(LEDGER_WORK_MAX_ASKS);
+    expect(end).toHaveBeenCalledTimes(1); // nothing was held
+  });
+
+  it("knows whether iOS keeps these uploads to Wi-Fi", () => {
+    mockNative.photosUploadExtensionStaysOnWifi = () => true;
+    expect(photosUploadExtensionStaysOnWifiSafe()).toBe(true);
+    mockNative.photosUploadExtensionStaysOnWifi = () => { throw new Error("x"); };
+    expect(photosUploadExtensionStaysOnWifiSafe()).toBe(false);
   });
 });

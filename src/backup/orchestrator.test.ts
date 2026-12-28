@@ -5,9 +5,29 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("./ledger", () => {
   const rows = new Map<string, any>();
+  const progress = new Map<string, any>();
   return {
     __rows: rows,
+    __progress: progress,
+    getScanProgress: jest.fn(async (ws: string) => progress.get(ws) ?? null),
+    setScanProgress: jest.fn(async (ws: string, p: { cursor: string | null }) => {
+      progress.set(ws, { workspace_id: ws, total: null, started_at: progress.get(ws)?.started_at ?? Date.now(), updated_at: Date.now(), cursor: p.cursor });
+    }),
+    clearScanProgress: jest.fn(async (ws: string) => { progress.delete(ws); }),
+    listUnclassified: jest.fn(async () => [] as string[]),
+    setClassified: jest.fn(async () => {}),
     openLedger: jest.fn(async () => {}),
+    isLedgerShared: jest.fn(async () => false),
+    leaseRows: jest.fn(async (_ws: string, ids: string[], owner: string, until: number) => ids.filter((id) => {
+      const r = rows.get(id);
+      if (!r || r.status !== "pending" || (r.lease_owner === "ext" && r.lease_until > Date.now())) return false;
+      Object.assign(r, { lease_owner: owner, lease_until: until });
+      return true;
+    })),
+    releaseLeases: jest.fn(async (owner: string, scope: { localIds?: string[] } = {}) => {
+      for (const [id, r] of rows) if (r.lease_owner === owner && (!scope.localIds || scope.localIds.includes(id))) r.lease_owner = null;
+      return 0;
+    }),
     upsertAsset: jest.fn(async (a: any) => { if (!rows.has(a.local_id)) rows.set(a.local_id, { ...a, status: "pending", fingerprint: null, mp_session: null }); }),
     getAsset: jest.fn(async (_ws: string, id: string) => rows.get(id) ?? null),
     getAssetsBulk: jest.fn(async (_ws: string, ids: string[]) => {
@@ -54,7 +74,7 @@ jest.mock("../../modules/dosya-background-upload", () => {
     removeStaged: jest.fn(async () => {}),
     addListener: jest.fn(() => ({ remove() {} })),
   };
-  return { __native: n, backgroundUploadNative: () => n, STAGING_MAX_BYTES: 500 * 1024 * 1024, STAGING_MAX_FILES: 200, VIDEO_SLOT_MAX_FILES: 2, VIDEO_SLOT_MAX_BYTES: 2 * 1024 * 1024 * 1024 };
+  return { __native: n, classifyAssetsSafe: jest.fn(async () => null), CLASSIFY_BATCH_SIZE: 50, backgroundUploadNative: () => n, STAGING_MAX_BYTES: 500 * 1024 * 1024, STAGING_MAX_FILES: 200, VIDEO_SLOT_MAX_FILES: 2, VIDEO_SLOT_MAX_BYTES: 2 * 1024 * 1024 * 1024 };
 });
 jest.mock("./scanner", () => ({
   scanAssets: jest.fn(async (onBatch: any) => {
@@ -100,6 +120,7 @@ jest.mock("./completion", () => ({
   registerBackupUpload: jest.fn(),
   backupLocalIdsInStore: jest.fn(() => new Set()),
   purgeBackupUploadRegistry: jest.fn(),
+  releaseBackupUploads: jest.fn(),
   settleRunIfDrained: jest.fn(),
   whenCompletionsRecorded: jest.fn(async () => {}),
 }));
@@ -205,7 +226,8 @@ import { flushDeleteAfterBackup } from "./cleanup";
 import { ensureAlbumDefaults } from "./albumDefaults";
 import { resolvePairedVideo } from "./livePhoto";
 import { useUploadBlock } from "@/upload/uploadBlock";
-import { setStatus, setMpSession, getAsset, upsertAsset as mockUpsertAsset, markPairChecked, seedAssets } from "./ledger";
+import { setStatus, setMpSession, getAsset, upsertAsset as mockUpsertAsset, markPairChecked, seedAssets, setScanProgress, clearScanProgress, listUnclassified, setClassified } from "./ledger";
+import { classifyAssetsSafe } from "../../modules/dosya-background-upload";
 import { useBackupRun } from "./runState";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { scanAssets } from "./scanner";
@@ -1899,5 +1921,235 @@ describe("runBackup with the background transport", () => {
     stopBackup();
 
     expect(transport.cancelQueuedJobs).not.toHaveBeenCalled();
+  });
+});
+
+describe("the automatic full reconcile resumes where it was cut off", () => {
+  const progress = (jest.requireMock("./ledger") as { __progress: Map<string, { cursor: string | null; started_at: number }> }).__progress;
+  const transport = jest.requireMock("./transport/backgroundTransport") as Record<string, jest.Mock>;
+  const START = 1_700_000_000; // seconds
+  let clock: jest.SpyInstance;
+  let t = START * 1000;
+  /** `n` photos, newest first, a second apart, the newest `newest`. */
+  const library = (n: number, newest: number, prefix = "s") =>
+    Array.from({ length: n }, (_, i) => ({ id: `${prefix}${newest - i}`, filename: "a.jpg", createdAt: newest - i, modifiedAt: 0, mediaType: "photo" }));
+  const pages = (assets: unknown[], stopAfter = Infinity) => (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: (a: unknown[]) => Promise<void>) => {
+    for (let i = 0; i < assets.length; i += 100) {
+      if (i / 100 === stopAfter) stopBackup();
+      await onBatch(assets.slice(i, i + 100));
+    }
+    return true;
+  });
+  const seeded = () => (seedAssets as jest.Mock).mock.calls.flatMap((c) => (c[1] as { local_id: string }[]).map((a) => a.local_id));
+
+  beforeEach(() => {
+    t = START * 1000;
+    clock = jest.spyOn(Date, "now").mockImplementation(() => t);
+    progress.clear();
+    transport.backgroundTransportAvailable.mockReturnValue(true);
+    transport.queueNextBatch.mockResolvedValue({ queued: 0, deduped: 0, unreadable: 0, skippedLarge: 0, large: [], exhausted: true });
+    transport.settleFinishedJobs.mockResolvedValue({ uploaded: 0, requeued: 0 });
+    transport.queuedJobCount.mockResolvedValue(0);
+    transport.cancelQueuedJobs.mockResolvedValue(undefined);
+    (getWatermark as jest.Mock).mockResolvedValue({ newestCreatedAt: START - 50, lastFullScanAt: START - 90_000 });
+    for (const f of [seedAssets, setScanProgress, clearScanProgress, advanceWatermark]) (f as jest.Mock).mockClear();
+  });
+  afterEach(() => {
+    clock.mockRestore();
+    transport.backgroundTransportAvailable.mockReturnValue(false);
+    (getWatermark as jest.Mock).mockResolvedValue(null);
+  });
+
+  it("saves its place every 500 assets and forgets it at the end", async () => {
+    pages(library(1_200, START - 10));
+    await runBackup("w1", undefined, { auto: true });
+    const places = (setScanProgress as jest.Mock).mock.calls.map((c) => (c[1] as { cursor: string | null }).cursor);
+    expect(places).toEqual([null, JSON.stringify({ album: null, before: START - 509 }), JSON.stringify({ album: null, before: START - 1_009 })]);
+    expect(progress.size).toBe(0);
+    expect(advanceWatermark).toHaveBeenCalledWith("w1", START - 10, expect.objectContaining({ fullScan: true }));
+  });
+
+  it("goes on from the saved place, takes what was photographed since, and only then counts as done", async () => {
+    pages(library(1_000, START - 10), 6);
+    await runBackup("w1", undefined, { auto: true });
+    expect(advanceWatermark).not.toHaveBeenCalled();
+    expect(progress.get("w1")?.cursor).toBe(JSON.stringify({ album: null, before: START - 609 }));
+
+    (seedAssets as jest.Mock).mockClear();
+    t += 3_600_000;
+    pages([...library(2, START + 100, "new"), ...library(1_000, START - 10)]);
+    await runBackup("w1", undefined, { auto: true });
+    const ids = seeded();
+    expect(ids.slice(0, 2)).toEqual([`new${START + 100}`, `new${START + 99}`]);
+    expect(ids).toHaveLength(2 + 401); // the boundary second is looked at again
+    expect(ids).not.toContain(`s${START - 10}`);
+    expect(progress.size).toBe(0);
+    expect(advanceWatermark).toHaveBeenCalledWith("w1", START + 100, expect.objectContaining({ fullScan: true }));
+  });
+
+  it("walks albums one by one and resumes in the right one", async () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, filters: { ...DEFAULT_BACKUP_FILTERS, albumMode: "include", albumIds: ["A", "B"] } } });
+    pages(library(100, START - 10, "a"));
+    pages(library(300, START - 5, "b"), 1);
+    await runBackup("w1", undefined, { auto: true });
+    expect((scanAssets as jest.Mock).mock.calls.slice(-2).map((c) => c[1].filters.albumIds)).toEqual([["A"], ["B"]]);
+    expect(JSON.parse(progress.get("w1")!.cursor!)).toEqual({ album: "B", before: START - 104 });
+    (seedAssets as jest.Mock).mockClear();
+    pages(library(100, START - 10, "a"));
+    pages(library(300, START - 5, "b"));
+    await runBackup("w1", undefined, { auto: true });
+    expect(seeded().every((id) => id.startsWith("b"))).toBe(true);
+    expect(seeded()).toHaveLength(201);
+  });
+
+  it("starts over when the place is days old, and never runs in a bounded window", async () => {
+    progress.set("w1", { cursor: JSON.stringify({ album: null, before: START - 500 }), started_at: (START - 4 * 86_400) * 1000 });
+    pages(library(100, START - 10));
+    await runBackup("w1", undefined, { auto: true });
+    expect(seeded()).toHaveLength(100);
+    (setScanProgress as jest.Mock).mockClear();
+    pages(library(100, START - 10));
+    await runBackup("w1", undefined, { auto: true, deadlineMs: t + 20_000, window: "relaunch" });
+    expect(setScanProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe("originals are located before a window plans", () => {
+  const transport = jest.requireMock("./transport/backgroundTransport") as Record<string, jest.Mock>;
+  // Every window ends at a time of its own, as real ones do.
+  let nth = 0;
+  const window = (ms = 60_000) => { nth += 1; const now = Date.now() + nth * 20; return { auto: true, window: "charge" as const, deadline: { deadlineMs: now + ms, hardEndMs: now + ms + 8_000 } }; };
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `i${i}`);
+  beforeEach(() => {
+    transport.backgroundTransportAvailable.mockReturnValue(true);
+    transport.queueNextBatch.mockReset().mockResolvedValue({ queued: 0, deduped: 0, unreadable: 0, skippedLarge: 0, large: [], exhausted: true });
+    transport.settleFinishedJobs.mockResolvedValue({ uploaded: 0, requeued: 0 });
+    transport.queuedJobCount.mockResolvedValue(0);
+    (listUnclassified as jest.Mock).mockReset().mockResolvedValue([]);
+    (setClassified as jest.Mock).mockClear();
+    (classifyAssetsSafe as jest.Mock).mockReset().mockImplementation(async (l: string[]) => l.map((localId, i) => ({ localId, local: i % 2 === 0 })));
+  });
+  afterAll(() => { transport.backgroundTransportAvailable.mockReturnValue(false); });
+
+  it("asks about the rows nobody has located, in batches, and records the answers before the plan", async () => {
+    (listUnclassified as jest.Mock).mockResolvedValueOnce(ids(70));
+    await runBackup("w1", undefined, window());
+    expect(listUnclassified).toHaveBeenCalledWith("w1", 200, 5);
+    expect((classifyAssetsSafe as jest.Mock).mock.calls.map((c) => c[0].length)).toEqual([50, 20]);
+    expect((setClassified as jest.Mock).mock.calls[0][1]).toEqual(expect.arrayContaining([{ localId: "i0", local: true }, { localId: "i1", local: false }]));
+    expect((setClassified as jest.Mock).mock.invocationCallOrder[1]).toBeLessThan(transport.queueNextBatch.mock.invocationCallOrder[0]);
+  });
+
+  it("asks about 200 at most in one window, however many runs it has", async () => {
+    const w = window();
+    (listUnclassified as jest.Mock).mockImplementation(async (_ws: string, limit: number) => ids(Math.min(limit, 150)));
+    await runBackup("w1", undefined, w);
+    await runBackup("w1", undefined, w);
+    await runBackup("w1", undefined, w);
+    expect((classifyAssetsSafe as jest.Mock).mock.calls.reduce((n, c) => n + c[0].length, 0)).toBe(200);
+  });
+
+  it("plans on when the library does not answer in time, or cannot say", async () => {
+    (listUnclassified as jest.Mock).mockResolvedValue(ids(50));
+    (classifyAssetsSafe as jest.Mock).mockImplementationOnce(() => new Promise(() => {}));
+    const at = Date.now();
+    await runBackup("w1", undefined, window(500));
+    expect(Date.now() - at).toBeLessThan(400);
+    expect(transport.queueNextBatch).toHaveBeenCalledTimes(1);
+    (classifyAssetsSafe as jest.Mock).mockResolvedValueOnce(null);
+    await runBackup("w1", undefined, window());
+    expect(setClassified).not.toHaveBeenCalled();
+    expect(transport.queueNextBatch).toHaveBeenCalledTimes(2);
+  });
+
+  it("is not done outside a window or in one of seconds; a charge window plans with downloads allowed", async () => {
+    await runBackup("w1", undefined, { auto: true });
+    await runBackup("w1", undefined, { ...window(), window: "relaunch" });
+    expect(listUnclassified).not.toHaveBeenCalled();
+    const abort = new AbortController();
+    const w = window();
+    await runBackup("w1", undefined, { ...w, window: "charge", deadline: { ...w.deadline, signal: abort.signal } });
+    const budget = transport.queueNextBatch.mock.calls.at(-1)![1];
+    expect(budget.allowNetwork).toBe(true);
+    expect(budget.signal).toBe(abort.signal);
+  });
+
+  it("the in-process engine is used when the caller asks for it, and leaves the system's own jobs alone", async () => {
+    const rows = (jest.requireMock("./ledger") as { __rows: Map<string, unknown> }).__rows;
+    rows.set("held", { local_id: "held", status: "queued" });
+    (resolveAsset as jest.Mock).mockClear();
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: (a: unknown[]) => Promise<void>) => {
+      await onBatch([{ id: "held", filename: "h.jpg", uri: "file://h", size: 1, createdAt: 5, mediaType: "photo" }, { id: "free", filename: "f.jpg", uri: "file://f", size: 1, createdAt: 4, mediaType: "photo" }]);
+      return true;
+    });
+    const res = await runBackup("w1", undefined, { engine: "in-process" });
+    expect(transport.queueNextBatch).not.toHaveBeenCalled();
+    expect((resolveAsset as jest.Mock).mock.calls.map((c) => c[0].id)).toEqual(["free"]);
+    expect(res.enqueued).toBe(1);
+  });
+});
+
+describe("runBackup - a ledger shared with the photo library's extension", () => {
+  const ledger = jest.requireMock("./ledger") as { __rows: Map<string, any>; isLedgerShared: jest.Mock; releaseLeases: jest.Mock; leaseRows: jest.Mock };
+  const photo = (id: string) => ({ id, filename: `${id}.jpg`, uri: `file://${id}`, size: 100, createdAt: 1710000000, mediaType: "photo" });
+  const pending = (id: string, extra: object = {}) => ({ workspace_id: "w1", local_id: id, filename: `${id}.jpg`, size: 0, status: "pending", attempts: 0, fingerprint: null, mp_session: null, ...extra });
+  const names = () => mockEnqueue.mock.calls.flatMap((c: any[]) => c[0]).map((i: any) => i.name);
+  beforeEach(() => {
+    ledger.__rows.clear();
+    ledger.isLedgerShared.mockResolvedValue(true);
+    mockEnqueue.mockClear();
+    (uploadResumable as jest.Mock).mockClear();
+    (resolveAsset as jest.Mock).mockClear();
+  });
+  afterEach(() => { ledger.isLedgerShared.mockResolvedValue(false); });
+  const scan = (...assets: object[]) => (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch(assets); return true; });
+
+  it("leaves a row iOS has in hand unread, takes the others for itself, and takes over once that lease is out", async () => {
+    ledger.__rows.set("theirs", pending("theirs", { lease_owner: "ext", lease_until: Date.now() + 60_000 }));
+    ledger.__rows.set("expired", pending("expired", { lease_owner: "ext", lease_until: Date.now() - 1 }));
+    ledger.__rows.set("done", pending("done", { status: "uploaded", ext_job_id: "J", pair_checked: 1 }));
+    scan(photo("theirs"), photo("expired"), photo("done"), photo("fresh"));
+    const res = await runBackup("w1", "Personal");
+    expect(names().sort()).toEqual(["expired.jpg", "fresh.jpg"]);
+    expect(res.enqueued).toBe(2);
+    expect((resolveAsset as jest.Mock).mock.calls.map((c) => c[0].id)).toEqual(["expired", "fresh"]);
+    expect(ledger.__rows.get("theirs")).toMatchObject({ status: "pending", lease_owner: "ext" });
+    expect(ledger.__rows.get("done").status).toBe("uploaded");
+    // In the pump: still held, for longer than a window.
+    for (const id of ["expired", "fresh"]) expect(ledger.__rows.get(id)).toMatchObject({ lease_owner: "app" });
+    expect(ledger.__rows.get("fresh").lease_until).toBeGreaterThan(Date.now() + 30 * 60_000);
+  });
+
+  it("drops an upload whose row the extension got to between the read and the queue", async () => {
+    scan(photo("race"));
+    (checkFingerprints as jest.Mock).mockImplementationOnce(async () => {
+      Object.assign(ledger.__rows.get("race"), { lease_owner: "ext", lease_until: Date.now() + 60_000 });
+      return {};
+    });
+    const res = await runBackup("w1", "Personal");
+    expect(names()).toEqual([]);
+    expect(res.enqueued).toBe(0);
+    expect(purgeBackupUploadRegistry).toHaveBeenCalledWith([expect.stringContaining("bk_race_")]);
+  });
+
+  it("lets go of what it could not read and of a large file that has to wait", async () => {
+    ledger.__rows.set("gone", pending("gone"));
+    ledger.__rows.set("big", pending("big", { error_code: "too_large_for_host" }));
+    (resolveAsset as jest.Mock).mockResolvedValueOnce({ asset: null, reason: "unreadable" });
+    (uploadResumable as jest.Mock).mockRejectedValueOnce(new NoAnswerError("offline", false));
+    scan(photo("gone"), { ...photo("big"), filename: "big.mp4", size: 200 * 1024 * 1024, mediaType: "video" });
+    await runBackup("w1", "Personal");
+    // Over the extension's limit: the app sends it, in parts.
+    expect(uploadResumable).toHaveBeenCalledTimes(1);
+    for (const id of ["gone", "big"]) expect(ledger.__rows.get(id)).toMatchObject({ status: "pending", lease_owner: null });
+  });
+
+  it("holds a row for ten minutes past the window it was taken in", async () => {
+    ledger.__rows.set("w", pending("w"));
+    ledger.leaseRows.mockClear();
+    scan(photo("w"));
+    const hardEndMs = Date.now() + 60_000;
+    await runBackup("w1", "Personal", { deadline: { deadlineMs: hardEndMs - 8_000, hardEndMs } });
+    expect(ledger.leaseRows).toHaveBeenCalledWith("w1", ["w"], "app", hardEndMs + 10 * 60_000);
   });
 });

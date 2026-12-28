@@ -19,3 +19,7 @@ run browser-model-test.swift "$targets/_ui/BrowserModel.swift" "$targets/_ui/Bro
 run app-lock-test.swift "$targets/_core/AppLock.swift" "$targets/_core/Session.swift"
 run last-destination-test.swift "$targets/share/LastDestination.swift"
 run link-options-test.swift "$targets/imessage/ShareLinkService.swift" "$targets/_core/APIClient.swift" "$targets/_core/Session.swift" "$targets/_core/Models.swift" "$targets/_core/RefreshLock.swift" "$targets/_core/RefreshPolicy.swift" "$targets/_core/ExpiringActivity.swift" "$targets/_core/Retry.swift"
+run charge-window-test.swift "$here/../../modules/dosya-background-upload/ios/ChargeWindowState.swift"
+run ledger-activity-test.swift "$here/../../modules/dosya-background-upload/ios/LedgerActivity.swift"
+upload="$targets/photos-upload"
+run photos-upload-test.swift "$upload/UploadCredentials.swift" "$upload/UploadRequest.swift" "$upload/UploadOutcome.swift" "$upload/UploadLedger.swift" "$upload/UploadRun.swift" "$here/../../modules/dosya-background-upload/ios/HostCredentialsFile.swift"

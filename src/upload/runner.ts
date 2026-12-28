@@ -93,7 +93,7 @@ export interface UploadSource {
   release(): void;
 }
 
-async function openSource(item: UploadItem, onProgress: (p: number) => void, signal?: AbortSignal): Promise<UploadSource> {
+async function openSource(item: UploadItem, onProgress: (p: number) => void, signal?: AbortSignal, sessionType?: FileSystem.FileSystemSessionType): Promise<UploadSource> {
   // The native upload task (NSURLSession) can't reliably read a source outside
   // our sandbox - e.g. an iOS Photos-library file:// path from a backup - which
   // surfaces as `NSURLErrorDomain -1`. Copy it into our own cache first (the
@@ -159,6 +159,7 @@ async function openSource(item: UploadItem, onProgress: (p: number) => void, sig
           onProgress(sent / total);
         },
         signal,
+        ...(sessionType !== undefined ? { sessionType } : {}),
       });
     };
     // Keep the native message (e.g. NSURLErrorDomain codes) + resolved source.
@@ -251,6 +252,8 @@ export async function uploadOne(
     askFirst?: boolean;
     /** Ends the upload when it fires (see cancel.ts). */
     signal?: AbortSignal;
+    /** The URLSession the whole file goes out on (see putFile.ts). The parts of a large file never use it. */
+    sessionType?: FileSystem.FileSystemSessionType;
   },
 ): Promise<UploadResult> {
   // A stored session means this is a retry of a large file. Resume it and skip
@@ -275,7 +278,7 @@ export async function uploadOne(
     }
   }
 
-  const source = await openSource(item, onProgress, opts?.signal);
+  const source = await openSource(item, onProgress, opts?.signal, opts?.sessionType);
   try {
     let size = source.size;
     if (!opts?.askFirst && (size === null || size <= ONE_REQUEST_MAX_BYTES)) {

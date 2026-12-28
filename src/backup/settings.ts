@@ -1,8 +1,30 @@
 import { create } from "zustand";
 import { getItem, setItem, deleteItem } from "@/lib/keychain";
 import { DEFAULT_BACKUP_FILTERS, type BackupFilters } from "./filters";
-import { distinctWorkspaceIds, deletePending } from "./ledger";
+import { clearScanProgress, distinctWorkspaceIds, deletePending } from "./ledger";
 import { clearWatermarks } from "./watermark";
+
+/** What Android's scheduler waits for before it starts the backup worker. */
+export interface AndroidWorkerConstraints {
+  /** Always the same as `chargingOnly`: set by the store, never on its own. */
+  requiresCharging: boolean;
+  /** Always the same as `wifiOnly`: set by the store, never on its own. */
+  requiresUnmetered: boolean;
+  requiresBatteryNotLow: boolean;
+}
+
+/** The last answer about uploads iOS makes on its own (GET
+ * /api/backup/host/status). Not a user setting. */
+export interface HostUploadState {
+  /** Whether the server offered it to the backup's workspace. */
+  enabled: boolean;
+  /** When it answered (epoch ms), null when never asked. */
+  checkedAt: number | null;
+}
+
+/** The hour (0-23, local time) a reminder gets when the user turns reminders
+ * on. */
+export const DEFAULT_REMINDER_HOUR = 21;
 
 export interface BackupSettings {
   autoBackup: boolean;
@@ -28,6 +50,12 @@ export interface BackupSettings {
    * after the phone locks. Off = the in-process runner (the Android path). A
    * kill switch for a bad TestFlight round, not a user-facing feature. */
   backgroundTransport: boolean;
+  /** The user has opted in to the overnight screen. */
+  overnightBackup: boolean;
+  /** Hour of the daily "plug in tonight" reminder, null = off. */
+  reminderHour: number | null;
+  androidWorkerConstraints: AndroidWorkerConstraints;
+  hostUpload: HostUploadState;
 }
 
 export const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
@@ -41,7 +69,19 @@ export const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
   filtersMigrated: false,
   albumDefaultsApplied: false,
   backgroundTransport: true,
+  overnightBackup: false,
+  reminderHour: null,
+  androidWorkerConstraints: { requiresCharging: false, requiresUnmetered: true, requiresBatteryNotLow: true },
+  hostUpload: { enabled: false, checkedAt: null },
 };
+
+/** Keeps the worker's constraints equal to the Wi-Fi and charger switches,
+ * whichever of the two a patch or an older stored value carried. */
+function withMirroredConstraints(s: BackupSettings): BackupSettings {
+  const c = s.androidWorkerConstraints;
+  if (c.requiresUnmetered === s.wifiOnly && c.requiresCharging === s.chargingOnly) return s;
+  return { ...s, androidWorkerConstraints: { ...c, requiresUnmetered: s.wifiOnly, requiresCharging: s.chargingOnly } };
+}
 
 /**
  * The workspaces a backup run writes to: the configured destination set, or
@@ -131,14 +171,16 @@ export const useBackupSettings = create<BackupSettingsState>((set, get) => ({
       try {
         const parsed = JSON.parse(raw) as Partial<BackupSettings>;
         set({
-          settings: {
+          settings: withMirroredConstraints({
             ...DEFAULT_BACKUP_SETTINGS,
             ...parsed,
             // Merge the nested object explicitly. The spread above would
             // otherwise replace it wholesale with a partial written by an older
             // build, leaving newer fields undefined at runtime.
             filters: { ...DEFAULT_BACKUP_FILTERS, ...(parsed.filters ?? {}) },
-          },
+            androidWorkerConstraints: { ...DEFAULT_BACKUP_SETTINGS.androidWorkerConstraints, ...(parsed.androidWorkerConstraints ?? {}) },
+            hostUpload: { ...DEFAULT_BACKUP_SETTINGS.hostUpload, ...(parsed.hostUpload ?? {}) },
+          }),
         });
       } catch {
         // Corrupt value - fall back to defaults.
@@ -149,7 +191,7 @@ export const useBackupSettings = create<BackupSettingsState>((set, get) => ({
     return await attempt;
   },
   update: async (patch) => {
-    const next = { ...get().settings, ...patch };
+    const next = withMirroredConstraints({ ...get().settings, ...patch });
     set({ settings: next });
     await setItem(SETTINGS_KEY, JSON.stringify(next));
   },
@@ -174,7 +216,8 @@ export const useBackupSettings = create<BackupSettingsState>((set, get) => ({
  *
  * Only `pending` rows go: a `queued` row has a job in flight (the transport
  * settles it and drops its staged copy), and uploaded / failed / size-capped
- * rows are history. The watermarks go with them, or the next scan would start
+ * rows are history. The watermarks (and the position of an unfinished full
+ * reconcile) go with them, or the next scan would start
  * from where the last one finished and never re-seed the assets the new
  * filters do admit.
  *
@@ -187,6 +230,7 @@ async function resetSeededWork(): Promise<void> {
       await deletePending(workspaceId);
     }
     await clearWatermarks();
+    await clearScanProgress();
   } catch {
     // Worst case the next scan re-seeds over rows it did not need to.
   }

@@ -15,13 +15,25 @@ jest.mock("@/auth/authStore", () => ({
   getAccessToken: () => "dosm_tok",
   useAuthStore: { getState: () => ({ hydrateForBackground: async () => "ready" }) },
 }));
-jest.mock("@/upload/controller", () => ({ drainPump: jest.fn(async () => {}), setBackupPumpDeadline: jest.fn() }));
+jest.mock("@/upload/controller", () => ({ drainPump: jest.fn(async () => {}), setBackupPumpDeadline: jest.fn(), closeBackupPumpWindow: jest.fn(), setBackupForegroundSession: jest.fn() }));
 jest.mock("./completion", () => ({ whenCompletionsRecorded: async () => {} }));
 jest.mock("./policy", () => ({
   ...jest.requireActual("./policy"),
   readPolicyInputs: jest.fn(async () => ({ connected: true, onWifi: true, charging: false, batteryPercent: 90 })),
 }));
-jest.mock("../../modules/dosya-background-upload", () => ({ backgroundUploadNative: () => null, STAGING_MAX_FILES: 200 }));
+jest.mock("../../modules/dosya-background-upload", () => ({
+  backgroundUploadNative: () => null, appGroupContainerPathSafe: () => null, STAGING_MAX_FILES: 200, onChargeWindow: () => () => {}, onChargeWindowExpiring: () => () => {},
+}));
+/** The worker of our own; absent until a test puts it there. */
+const mockWorker = { present: false, done: jest.fn() };
+// No initializer: background.ts subscribes while the imports below run.
+// eslint-disable-next-line no-var
+var mockOpenWindow: (e: unknown) => void;
+jest.mock("../../modules/dosya-backup-service", () => ({
+  isBackupWorkerAvailable: () => mockWorker.present, scheduleWorkerSafe: async () => true, cancelWorkerSafe: async () => {}, armMediaTriggerSafe: async () => true,
+  workerWindowRemainingMsSafe: () => 60_000, workerWindowDoneSafe: (r: string) => mockWorker.done(r),
+  onWorkerWindow: (fn: (e: unknown) => void) => { mockOpenWindow = fn; return () => {}; },
+}));
 const mockRun = jest.fn();
 jest.mock("./orchestrator", () => ({
   whenRunIdle: async () => {}, isManuallyStopped: () => false, clearManualStop: () => {}, dropUnstartedBackupItems: () => 0,
@@ -63,4 +75,27 @@ it("counts the files the worker finished, and the dashboard says so", async () =
   expect(history).toHaveLength(1);
   expect(history[0]).toMatchObject({ platform: "android", window_kind: "worker", settled: 2, planned: 3, queued: 3, staging_ms: 40, outcome: "ran" });
   expect(backgroundRunLine(lastBackgroundRun(history))).toMatch(/, 2 files\.$/);
+});
+
+it("a window of our own worker ends with the files it finished in the history, and is given back once", async () => {
+  mockDb.current = memoryDatabase();
+  mockWorker.present = true;
+  const os = Platform.OS;
+  Object.defineProperty(Platform, "OS", { value: "android", configurable: true });
+  useUploadStore.setState({ items: [] });
+  mockRun.mockImplementationOnce(async () => {
+    useUploadStore.setState({ items: [{ id: "bk_z_9", status: "done", fileId: "f9" }] as never });
+    return { scanned: 1, enqueued: 1, deduped: 0, largeUploaded: 0, largeFailed: 0, unreadable: 0, skippedLarge: 0, planned: 1, stagingMs: 5 };
+  });
+  try {
+    const now = Date.now();
+    mockOpenWindow({ openedAt: now, deadlineMs: now + 9 * 60_000, charging: true, source: "periodic" });
+    for (let i = 0; i < 200 && mockWorker.done.mock.calls.length === 0; i += 1) await new Promise((r) => setTimeout(r, 5));
+  } finally {
+    Object.defineProperty(Platform, "OS", { value: os, configurable: true });
+    mockWorker.present = false;
+  }
+  expect(mockWorker.done.mock.calls).toEqual([["ok"]]);
+  const wake = (await getBackupHistory()).find((r) => r.queued === 1);
+  expect(wake).toMatchObject({ window_kind: "worker", settled: 1, planned: 1, outcome: "ran" });
 });

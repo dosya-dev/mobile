@@ -9,7 +9,8 @@ import { resolve } from "node:path";
 import { apiRequest, readAnswer } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { initBatch, completeDirect, WritesPausedError, isWritesPaused, writesPausedRetryAfterS, WRITES_PAUSED_MARKER } from "./directApi";
-import { classifyOutcome, DEFAULT_BUSY_HOLD_MS } from "./transport/outcomes";
+import { resignDirect } from "./api";
+import { classifyOutcome, DEFAULT_BUSY_HOLD_MS, isCompletedElsewhere } from "./transport/outcomes";
 
 function answer(status: number, body: unknown, headers: Record<string, string> = {}): void {
   (globalThis as { fetch: unknown }).fetch = jest.fn(async () => ({
@@ -188,6 +189,27 @@ maybe.each(["before", "now"] as const)("this client reading the recorded answers
       upl_short: { verdict: "charge", reason: "size_mismatch" },
       upl_gone: { verdict: "wait", reason: "reopen" },
     });
+  });
+});
+
+maybe("this client reading the recorded answers about an upload the server finished by itself", () => {
+  const now = JSON.parse(existsSync(RECORDED) ? readFileSync(resolve(RECORDED, "backup-answers.now.json"), "utf8") : "{}") as Record<string, { status: number; body: unknown }>;
+
+  it("complete-direct lists it as completed, like any other", async () => {
+    const { status, body } = now["complete-direct-arrived"];
+    answer(status, body);
+    const out = await completeDirect([{ session_id: "upl_arrived" }]);
+    expect(out.refused).toEqual([]);
+    expect(out.completed).toEqual([{ session_id: "upl_arrived", file_id: "file_arrived", version: expect.any(Number), size_bytes: expect.any(Number), already_completed: true }]);
+  });
+
+  it("resign-direct says so with a code that is not a failure, and names the file", async () => {
+    const { status, body } = now["resign-direct-arrived"];
+    answer(status, body);
+    const out = await resignDirect(["upl_arrived"]);
+    expect(out.uploads).toEqual([]);
+    expect(out.refused[0]).toMatchObject({ session_id: "upl_arrived", file_id: "file_arrived" });
+    expect(isCompletedElsewhere(out.refused[0].code)).toBe(true);
   });
 });
 

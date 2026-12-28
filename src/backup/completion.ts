@@ -1,7 +1,9 @@
 import { useUploadStore } from "@/upload/store";
+import { setBackupUploadStart } from "@/upload/backupStart";
 import { t } from "@/lib/i18n";
 import { getAsset, setStatus, requeueToPending } from "./ledger";
 import { classifyOutcome, type Outcome } from "./transport/outcomes";
+import { appLeaseUntil, claimForApp, leaseKeeper, releaseForApp } from "./leases";
 import { recordFingerprint } from "./api";
 import { queueDeleteAfterBackup } from "./cleanup";
 import { useBackupRun } from "./runState";
@@ -55,12 +57,13 @@ export function registerBackupUpload(uploadId: string, workspaceId: string, loca
 // registry mapping (no id parsing). Used by the orchestrator to avoid
 // re-enqueuing an asset that's already mid-flight from a prior/overlapping
 // runBackup (e.g. double-tap "Back up now", or a background run overlapping a
-// foreground one) - otherwise the same file uploads twice.
-export function backupLocalIdsInStore(): Set<string> {
+// foreground one) - otherwise the same file uploads twice. With a workspace,
+// only its own: the same photo may still have to go to another one.
+export function backupLocalIdsInStore(workspaceId?: string): Set<string> {
   const active = new Set<string>();
   for (const it of useUploadStore.getState().items) {
     const info = registry.get(it.id);
-    if (info && (it.status === "queued" || it.status === "uploading" || (it.status === "done" && !!it.fileId))) active.add(info.localId);
+    if (info && (workspaceId === undefined || info.workspaceId === workspaceId) && (it.status === "queued" || it.status === "uploading" || (it.status === "done" && !!it.fileId))) active.add(info.localId);
   }
   return active;
 }
@@ -207,6 +210,7 @@ async function handleError(uploadId: string, info: BackupUploadInfo, error: stri
       await requeueToPending(info.workspaceId, info.localId, error, {
         charge: false, reason: o.reason, until: o.holdMs ? Date.now() + o.holdMs : null, code: o.reason,
       });
+      await releaseForApp(info.workspaceId, [info.localId]);
     } else {
       await setStatus(info.workspaceId, info.localId, "error", { lastError: error, errorCode: o.reason, incAttempts: true });
     }
@@ -218,8 +222,30 @@ async function handleError(uploadId: string, info: BackupUploadInfo, error: stri
   }
 }
 
+/**
+ * Takes the row again as its upload starts: the lease it was enqueued under
+ * may have run out while the app was suspended, and the photo library's
+ * extension may have picked or finished it since. The item goes then, as if
+ * it had never been queued. An item nobody registered (a large file, whose
+ * run holds the row) and a ledger that does not answer do not stop an upload.
+ */
+async function startBackupUpload(uploadId: string): Promise<(() => void) | null> {
+  const info = registry.get(uploadId);
+  if (!info) return () => {};
+  const mine = await claimForApp(info.workspaceId, [info.localId], appLeaseUntil()).catch(() => null);
+  if (!mine || mine.has(info.localId)) return leaseKeeper(info.workspaceId, info.localId);
+  const uri = useUploadStore.getState().items.find((i) => i.id === uploadId)?.uri;
+  registry.delete(uploadId);
+  lastActed.delete(uploadId);
+  useUploadStore.setState((s) => ({ items: s.items.filter((i) => i.id !== uploadId) }));
+  if (uri && isLivePhotoLedgerId(info.localId)) await discardLivePhotoTemp(uri);
+  settleRunIfDrained();
+  return null;
+}
+
 export function ensureBackupCompletionSubscribed(): void {
   if (unsubscribe) return;
+  setBackupUploadStart(startBackupUpload);
   unsubscribe = useUploadStore.subscribe((state) => {
     for (const it of state.items) {
       const info = registry.get(it.id);
@@ -257,6 +283,7 @@ export function __resetBackupCompletion(): void {
   if (unsubscribe) {
     unsubscribe();
     unsubscribe = null;
+    setBackupUploadStart(null);
   }
 }
 
@@ -267,10 +294,26 @@ export function __resetBackupCompletion(): void {
  * the whole app session.
  */
 export function purgeBackupUploadRegistry(uploadIds: Iterable<string>): void {
-  for (const id of uploadIds) {
+  const ids = [...uploadIds];
+  releaseBackupUploads(ids);
+  for (const id of ids) {
     registry.delete(id);
     lastActed.delete(id);
   }
+}
+
+/**
+ * Lets go of the ledger rows behind uploads that were taken out of the queue
+ * before they ended, so whoever comes next may have them. Not waited for: the
+ * callers are synchronous, and a lease runs out by itself.
+ */
+export function releaseBackupUploads(uploadIds: Iterable<string>): void {
+  const byWorkspace = new Map<string, string[]>();
+  for (const id of uploadIds) {
+    const info = registry.get(id);
+    if (info) byWorkspace.set(info.workspaceId, [...(byWorkspace.get(info.workspaceId) ?? []), info.localId]);
+  }
+  for (const [workspaceId, localIds] of byWorkspace) void releaseForApp(workspaceId, localIds);
 }
 
 /** Account purge (sign-out): the upload store is cleared wholesale, so every

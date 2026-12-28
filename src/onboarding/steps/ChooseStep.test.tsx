@@ -10,6 +10,11 @@ jest.mock("../librarySize", () => ({
   estimateLibrary: jest.fn(),
 }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
+// Its own rules (platform, reading, Samsung) are covered by its test.
+jest.mock("@/backup/ui/BatteryGuidance", () => {
+  const { View } = jest.requireActual("react-native");
+  return { BatteryGuidance: () => <View testID="battery-guidance" /> };
+});
 
 // Babel's jest-hoist plugin forbids a jest.mock() factory from closing over
 // an out-of-scope variable unless its name is `mock`-prefixed (the brief's
@@ -81,6 +86,13 @@ beforeEach(() => {
 });
 
 describe("ChooseStep", () => {
+  it("carries the background-activity guidance without holding setup up on it", async () => {
+    render(<ChooseStep {...props} />);
+    expect(await screen.findByTestId("battery-guidance")).toBeTruthy();
+    fireEvent.press(screen.getByText("Start backup"));
+    await waitFor(() => expect(props.onDone).toHaveBeenCalled());
+  });
+
   it("shows exact counts", async () => {
     render(<ChooseStep {...props} />);
     expect(await screen.findByText(/12,483/)).toBeTruthy();

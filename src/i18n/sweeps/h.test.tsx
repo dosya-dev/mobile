@@ -5,7 +5,7 @@
  * rewordings in English.
  */
 import type { ReactElement } from "react";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, configure, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { __resetI18nForTests, useLocale } from "@/lib/i18n";
 import { collectTexts, leftoverEnglish, renderInLocale } from "../../../test-utils/i18n-sweep";
@@ -446,6 +446,11 @@ describe("group counts keep each language's own text", () => {
 });
 
 describe("switching the language while mounted", () => {
+  // The first switch loads a whole catalog, which takes over a second on a
+  // machine that runs the full suite beside it.
+  beforeAll(() => configure({ asyncUtilTimeout: 4_000 }));
+  afterAll(() => configure({ asyncUtilTimeout: 1_000 }));
+
   function Probe({ to }: { to: "de" }) {
     const { setPreference } = useLocale();
     // eslint-disable-next-line @typescript-eslint/no-require-imports

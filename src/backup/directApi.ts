@@ -42,7 +42,17 @@ export interface CompleteResult {
   file_id: string;
   version: number;
   size_bytes: number;
+  /** True when the server had already finished this session on its own, having
+   * seen the object arrive, and this call only confirms it. The entry is a
+   * success like any other: `file_id` is the file. Absent otherwise, and on
+   * servers older than the field. */
+  already_completed?: boolean;
 }
+
+/** The code resign-direct refuses a session with once the server has finished
+ * it: there is nothing left to send. `completeDirect` for the same session
+ * answers with its `file_id`. */
+export const SESSION_COMPLETED_CODE = "completed";
 
 export interface CompleteRefusal {
   session_id: string;

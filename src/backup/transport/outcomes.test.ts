@@ -17,7 +17,7 @@ jest.mock("@/api", () => ({
 import { ApiError } from "@/api";
 import { WritesPausedError } from "../directApi";
 import {
-  classifyOutcome, SERVER_ERROR_HOLD_MS, DEFAULT_BUSY_HOLD_MS, PLATFORM_ERROR_PATTERNS, PLATFORM_ERROR_I18N,
+  classifyOutcome, isCompletedElsewhere, SERVER_ERROR_HOLD_MS, DEFAULT_BUSY_HOLD_MS, PLATFORM_ERROR_PATTERNS, PLATFORM_ERROR_I18N,
   RACE_MESSAGE, BUSY_MESSAGE, NOT_STARTED_MESSAGE, TASK_MISSING_AFTER_RELAUNCH, type OutcomeInput,
 } from "./outcomes";
 
@@ -60,6 +60,7 @@ describe("classifyOutcome", () => {
     ["resign not_found reopens", { source: "resign", code: "not_found" }, { verdict: "wait", reason: "reopen" }],
     ["resign not_started waits like busy", { source: "resign", code: "not_started" }, { verdict: "wait", reason: "busy", holdMs: DEFAULT_BUSY_HOLD_MS }],
     ["a codeless resign refusal reopens", { source: "resign", message: "unknown" }, { verdict: "wait", reason: "reopen" }],
+    ["resign completed is only a fallback charge", { source: "resign", code: "completed", message: "Upload session is already completed" }, { verdict: "charge", reason: "completed_elsewhere" }],
     // Staging.
     ["stage deadline waits", { source: "stage", code: "deadline" }, { verdict: "wait", reason: "deadline" }],
     ["stage network_required waits", { source: "stage", code: "network_required" }, { verdict: "wait", reason: "network_required" }],
@@ -84,6 +85,11 @@ describe("classifyOutcome", () => {
     expect(classifyOutcome({ source: "complete", error: { session_id: "s", code: "busy", error: "x", retry_after_s: 5 } })).toMatchObject({ verdict: "wait", holdMs: 5000 });
     expect(classifyOutcome({ source: "put", error: new TypeError("fetch blew up") })).toMatchObject({ verdict: "charge" });
     expect(classifyOutcome({ source: "put", error: "The request timed out" })).toMatchObject({ verdict: "wait" });
+  });
+
+  it("isCompletedElsewhere names only the server's own completion", () => {
+    expect(isCompletedElsewhere("completed")).toBe(true);
+    for (const code of ["not_pending", "expired", "", null, undefined]) expect(isCompletedElsewhere(code)).toBe(false);
   });
 
   it("explicit fields win over what the error carries", () => {

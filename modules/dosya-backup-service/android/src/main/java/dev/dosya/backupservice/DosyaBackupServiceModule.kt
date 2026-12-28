@@ -9,9 +9,21 @@ import android.os.SystemClock
 import android.util.Log
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
+
+/** ScheduleWorkerOptions in index.ts. */
+class ScheduleWorkerOptions : Record {
+  @Field val requiresCharging: Boolean = false
+  @Field val requiresUnmetered: Boolean = true
+  @Field val requiresBatteryNotLow: Boolean = true
+  @Field val initialDelayMinutes: Double = 0.0
+}
 
 /**
- * Start/update/stop the backup foreground service from the JS engine.
+ * Start/update/stop the backup foreground service from the JS engine, and
+ * schedule the worker that backs up with the app closed (see BackupWorker and
+ * index.ts).
  *
  * JS treats this module as optional (see src/backup/foregroundService.ts): it is
  * absent in Expo Go and on iOS, and every call is best-effort. A backup must
@@ -30,6 +42,59 @@ class DosyaBackupServiceModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DosyaBackupService")
+
+    Events(BackupWindows.WINDOW_EVENT)
+
+    OnCreate {
+      BackupWindows.attach(this@DosyaBackupServiceModule) { name, body -> sendEvent(name, body) }
+    }
+
+    OnDestroy {
+      BackupWindows.detach(this@DosyaBackupServiceModule)
+    }
+
+    OnStartObserving(BackupWindows.WINDOW_EVENT) {
+      BackupWindows.startListening(this@DosyaBackupServiceModule)
+    }
+
+    OnStopObserving(BackupWindows.WINDOW_EVENT) {
+      BackupWindows.stopListening(this@DosyaBackupServiceModule)
+    }
+
+    AsyncFunction("scheduleWorker") { opts: ScheduleWorkerOptions ->
+      val limits = BackupSchedule.Limits(opts.requiresCharging, opts.requiresUnmetered, opts.requiresBatteryNotLow)
+      try {
+        val delayMinutes = opts.initialDelayMinutes.toLong().coerceAtLeast(0L)
+        BackupSchedule.schedule(context.applicationContext, limits, delayMinutes).result.get()
+        true
+      } catch (e: Exception) {
+        Log.w(WORK_TAG, "worker not enqueued", e)
+        false
+      }
+    }
+
+    AsyncFunction("cancelWorker") {
+      for (operation in BackupSchedule.cancel(context.applicationContext)) operation.result.get()
+    }
+
+    AsyncFunction("armMediaTrigger") {
+      try {
+        val operation = BackupSchedule.armMedia(context.applicationContext)
+        operation?.result?.get()
+        operation != null
+      } catch (e: Exception) {
+        Log.w(WORK_TAG, "media trigger not armed", e)
+        false
+      }
+    }
+
+    Function("workerWindowRemainingMs") { BackupWindows.remainingMs() }
+
+    Function("isPluggedIn") { BackupWorker.isPluggedIn(context) }
+
+    Function("workerWindowDone") { result: String ->
+      BackupWindows.end(if (result == "retry") BackupWindows.End.RETRY else BackupWindows.End.OK)
+    }
 
     Function("start") { text: String ->
       Log.i(BackupForegroundService.TAG, "module.start called at=${SystemClock.elapsedRealtime()}")
@@ -141,5 +206,9 @@ class DosyaBackupServiceModule : Module() {
   private fun startCompat(intent: Intent) {
     BackupForegroundService.ensureChannel(context)
     context.startService(intent)
+  }
+
+  private companion object {
+    const val WORK_TAG = "DosyaBackupWork"
   }
 }

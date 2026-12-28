@@ -1,9 +1,10 @@
 import {
   openLedger, upsertAsset, getAsset, getAssetsBulk, setStatus, setMpSession, markPairChecked, seedAssets, healPlatformErrors,
-  bumpAttempts, listOwed, oldestOwedCreatedAt, requeueToPending, retireExhausted, type LedgerRow,
+  bumpAttempts, listOwed, oldestOwedCreatedAt, requeueToPending, retireExhausted, listUnclassified, setClassified,
+  getScanProgress, setScanProgress, clearScanProgress, type LedgerRow,
 } from "./ledger";
 import { backgroundTransportAvailable, queueNextBatch, settleFinishedJobs, cancelQueuedJobs, releaseStagedLarge, queuedJobCount } from "./transport/backgroundTransport";
-import { backgroundUploadNative } from "../../modules/dosya-background-upload";
+import { backgroundUploadNative, classifyAssetsSafe, CLASSIFY_BATCH_SIZE } from "../../modules/dosya-background-upload";
 import { scanAssets, resolveAsset, type ResolvedAsset, type ScannedAsset } from "./scanner";
 import { assetPasses } from "./filters";
 import { getWatermark, advanceWatermark, WATERMARK_OVERLAP_S, FULL_RECONCILE_AFTER_S } from "./watermark";
@@ -15,11 +16,12 @@ import { useBackupSettings, getHealedVersion, setHealedVersion } from "./setting
 import { classifyOutcome, HEAL_UNREADABLE_ROWS, PLATFORM_ERROR_PATTERNS, PLATFORM_ERROR_I18N, UNREADABLE_I18N_KEY } from "./transport/outcomes";
 import { ensureAlbumDefaults } from "./albumDefaults";
 import { mimeForFilename } from "./mime";
-import { resolvePairedVideo, livePhotoLedgerId } from "./livePhoto";
+import { resolvePairedVideo, livePhotoLedgerId, discardLivePhotoTemp } from "./livePhoto";
+import { appLeaseUntil, claimForApp, heldByExtension, leaseKeeper, releaseForApp } from "./leases";
 import { UploadWindowClosedError, watchRemoval } from "@/upload/cancel";
 import { uploadResumable, type ResumableSession } from "@/upload/resumable";
 import { resolveBackupFolder } from "./folders";
-import { ensureBackupCompletionSubscribed, registerBackupUpload, backupLocalIdsInStore, purgeBackupUploadRegistry, settleRunIfDrained, whenCompletionsRecorded } from "./completion";
+import { ensureBackupCompletionSubscribed, registerBackupUpload, backupLocalIdsInStore, purgeBackupUploadRegistry, releaseBackupUploads, settleRunIfDrained, whenCompletionsRecorded } from "./completion";
 import { useBackupRun } from "./runState";
 import { recordBackupRun } from "./history";
 import { AppState, Platform } from "react-native";
@@ -67,6 +69,16 @@ export function __setLivePhotoBackfillLimit(n: number): void {
  * ledger, and how many at a time go through the pipeline. */
 const OWED_ROWS_PER_RUN = 1_000;
 const OWED_BATCH = 50;
+/** A full reconcile saves its place every this many assets. */
+const SCAN_PROGRESS_EVERY = 500;
+/** One started longer ago than this begins again from the newest photo: what
+ * was added behind its place since has waited long enough. */
+const SCAN_RESUME_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+/** Originals a window may ask the photo library to locate, and the share of
+ * its staging time (up to a ceiling) that asking may take. */
+const CLASSIFY_PER_WINDOW = 200;
+const CLASSIFY_TIME_SHARE = 0.2;
+const CLASSIFY_MAX_MS = 10_000;
 /** The ending of a Live Photo motion half's ledger id (see livePhotoLedgerId). */
 const PAIRED_VIDEO_SUFFIX = livePhotoLedgerId("");
 
@@ -171,12 +183,13 @@ export interface BackupSummary {
 }
 
 /** How the process was woken, when a bounded window is behind the run. */
-export type RunWindow = "relaunch" | "processing" | "worker" | "launch";
+export type RunWindow = "relaunch" | "processing" | "worker" | "launch" | "charge";
 
 /** A live reading of the deadline, so a plan resumed in a later window sees
  * that window's deadline rather than the one it was frozen with. `hardEndMs`
- * is when the window closes for good, when the caller knows it. */
-export interface DeadlineRef { readonly deadlineMs: number; readonly hardEndMs?: number }
+ * is when the window closes for good, when the caller knows it; `signal`
+ * fires when it closes before that. */
+export interface DeadlineRef { readonly deadlineMs: number; readonly hardEndMs?: number; readonly signal?: AbortSignal }
 
 /** A policy hold the caller decided to run through rather than skip: inside
  * a window the settle still has to happen, and `wifi` plans for later over
@@ -202,6 +215,55 @@ export interface RunOptions {
   settled?: boolean;
   /** The policy hold in force when the caller decided to run anyway. */
   hold?: PolicyHold;
+  /** "in-process": upload from this process even where the system's
+   * background transport could take the files. For the overnight session and
+   * the charge window, where the process stays alive to do it. */
+  engine?: "in-process";
+}
+
+/** Where a full reconcile is: photos captured at or before `before` are still
+ * to be looked at, in `album` when albums are walked one by one. */
+interface ScanPlace { album: string | null; before: number }
+
+function parseScanPlace(cursor: string | null | undefined): ScanPlace | null {
+  if (!cursor) return null;
+  try {
+    const p = JSON.parse(cursor) as Partial<ScanPlace>;
+    return typeof p.before === "number" ? { album: typeof p.album === "string" ? p.album : null, before: p.before } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The window whose originals are being located, by its end, and how many
+ * have been asked about in it. */
+let classifiedIn = { window: 0, count: 0 };
+
+/**
+ * Asks the photo library which of the next originals are on the phone, so the
+ * planner does not spend a short window finding out by exporting. Bounded in
+ * number and time. No answer changes nothing: staging refuses a download by
+ * itself where there is no time for one.
+ */
+async function classifyBeforePlanning(workspaceId: string, deadlineMs: number, windowEndMs: number): Promise<void> {
+  if (classifiedIn.window !== windowEndMs) classifiedIn = { window: windowEndMs, count: 0 };
+  const w = classifiedIn;
+  const stopAt = Date.now() + Math.min(CLASSIFY_MAX_MS, (deadlineMs - Date.now()) * CLASSIFY_TIME_SHARE);
+  if (w.count >= CLASSIFY_PER_WINDOW || Date.now() >= stopAt) return;
+  const work = (async () => {
+    const ids = await listUnclassified(workspaceId, CLASSIFY_PER_WINDOW - w.count, MAX_BACKUP_ATTEMPTS);
+    for (let i = 0; i < ids.length && Date.now() < stopAt; i += CLASSIFY_BATCH_SIZE) {
+      const chunk = ids.slice(i, i + CLASSIFY_BATCH_SIZE);
+      w.count += chunk.length;
+      const found = await classifyAssetsSafe(chunk);
+      if (!found) return;
+      await setClassified(workspaceId, found);
+    }
+  })().catch(() => {});
+  // An answer that comes late is still recorded; the plan does not wait for it.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise<void>((r) => { timer = setTimeout(r, Math.max(0, stopAt - Date.now())); })]);
+  clearTimeout(timer);
 }
 
 let uploadSeq = 0;
@@ -258,9 +320,15 @@ export function stopBackup(): void {
   useBackupRun.getState().setBackgroundJobs(0);
   // Take the notification down with the run, or it outlives the engine.
   stopBackupService();
+  const dropped: string[] = [];
   useUploadStore.setState((s) => ({
-    items: s.items.filter((i) => !(i.id.startsWith("bk_") && (i.status === "queued" || i.status === "uploading"))),
+    items: s.items.filter((i) => {
+      const live = i.id.startsWith("bk_") && (i.status === "queued" || i.status === "uploading");
+      if (live) dropped.push(i.id);
+      return !live;
+    }),
   }));
+  releaseBackupUploads(dropped);
   // Those items are gone from the store, so the completion subscription will
   // never see a last settle - the usual moment a manual run's "over mobile data
   // this time" permission lapses. Hand it back here instead, or Wi-Fi-only
@@ -447,8 +515,9 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   // iOS with the background transport on: uploads are handed to the OS, which
   // runs them after the app is suspended. The scan only seeds ledger rows and
   // the transport plans from there.
-  const background = backgroundTransportAvailable(workspaceId);
-  if (background && !opts.settled) {
+  const transport = backgroundTransportAvailable(workspaceId);
+  const background = transport && opts.engine !== "in-process";
+  if (transport && !opts.settled) {
     // Results first: a relaunch's finished uploads become ledger rows before
     // the planner looks at what is still pending. Not when the wake that
     // started this run has already done it: one settle per window.
@@ -480,6 +549,10 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     const from = Date.now();
     try { return await resolveAsset(a); } finally { planned += 1; stagingMs += Date.now() - from; }
   };
+  /** Takes rows for this run, so the photo library's extension does not send
+   * them as well. Answers with the ones it may have. */
+  const claim = (ids: string[]): Promise<Set<string>> =>
+    claimForApp(workspaceId, ids, appLeaseUntil(bounded ? opts.deadline?.hardEndMs ?? deadlineAt() : undefined));
   /** Assets this run took from the ledger, so the scan does not take them again. */
   const fromLedger = new Set<string>();
 
@@ -528,9 +601,24 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     const pairedId = livePhotoLedgerId(a.id);
     if (active.has(pairedId)) return false;
     const pair = rowsById.get(pairedId);
+    if (pair && heldByExtension(pair)) return false;
     // `pending` with nothing in flight: opened by a run whose window closed.
     if (pair) return (pair.status === "error" || pair.status === "pending") && (pair.attempts ?? 0) < MAX_BACKUP_ATTEMPTS;
     return !row.pair_checked;
+  };
+
+  /**
+   * The last look before items go to the pump: takes their rows, again for
+   * those held since they were read (the wait for the pump starts now), and
+   * leaves out what the extension has got to meanwhile.
+   */
+  const claimItems = async (entries: { item: UploadItem; localId: string }[]): Promise<{ item: UploadItem; localId: string }[]> => {
+    const mine = await claim(entries.map((e) => e.localId));
+    const gone = entries.filter((e) => !mine.has(e.localId));
+    if (gone.length === 0) return entries;
+    purgeBackupUploadRegistry(gone.map((e) => e.item.id));
+    for (const e of gone) if (e.localId.endsWith(PAIRED_VIDEO_SUFFIX)) await discardLivePhotoTemp(e.item.uri);
+    return entries.filter((e) => mine.has(e.localId));
   };
 
   const onBatch = async (assets: ScannedAsset[], owed = false) => {
@@ -560,6 +648,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     // instead of rejecting runBackup() outright, which callers were reporting
     // as "Backup failed" and which left the background task retrying every
     // ~15 minutes against a paused surface.
+    /** Rows taken here that nothing has been handed to yet. */
+    const idle = new Set<string>();
     try {
       // Assets that already have a live (queued/uploading/done) item in the
       // upload store - e.g. a second runBackup overlapping an in-flight one
@@ -577,6 +667,9 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         batch.flatMap((a) => (a.mediaType === "photo" ? [a.id, livePhotoLedgerId(a.id)] : [a.id])),
       );
 
+      const free = await claim(batch.filter((a) => rowsById.get(a.id)?.status === "pending" && !activeLocalIds.has(a.id)).map((a) => a.id));
+      for (const id of free) idle.add(id);
+
       // 1. Reconcile into the ledger; keep only not-yet-uploaded, not-in-flight assets.
       const fresh: ResolvedAsset[] = [];
       const pairBackfill: ScannedAsset[] = [];
@@ -593,12 +686,15 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
           continue;
         }
         if (row?.status === "skipped_large") continue;
+        // The system is uploading this one already (an earlier window queued it).
+        if (row?.status === "queued") continue;
         // Give up on a permanently-failing asset: past the cap, stop re-hashing
         // and re-uploading it every run. It stays `error` permanently (visible
         // in the Backup screen's Failed count) - there is no retry/reset path,
         // so this asset is never attempted again by a later run.
         if (row?.status === "error" && (row.attempts ?? 0) >= MAX_BACKUP_ATTEMPTS) continue;
         if (activeLocalIds.has(a.id)) continue; // already has a live backup upload in flight - don't re-enqueue
+        if (row?.status === "pending" && !free.has(a.id)) continue; // iOS is sending it for the extension
         // Fresh - materialize the file now (downloads an iCloud original just in
         // time). Skip if it can't be read (won't download / Limited access).
         const outcome = await readAsset(a);
@@ -627,6 +723,11 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         }
         const resolved = outcome.asset;
         await upsertAsset({ workspace_id: workspaceId, local_id: a.id, filename: a.filename, size: resolved.size, created_at: a.createdAt });
+        if (!row) {
+          // Open to the extension from the moment it is in the ledger.
+          if (!(await claim([a.id])).has(a.id)) continue;
+          idle.add(a.id);
+        }
         // The size cap can only be applied here - size is unknowable until the
         // file is materialized. Over the cap the row is marked and leaves the
         // pending count for good, so later runs drop it in the id-dedup check
@@ -644,7 +745,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       // Live Photo backfill for stills already on the server. Bounded per run;
       // whatever is left is picked up by the next one, since only probed stills
       // get marked.
-      const pairedOnly: UploadItem[] = [];
+      const pairs: { item: UploadItem; localId: string }[] = [];
       for (const a of pairBackfill) {
         if (cutShort()) break;
         if (livePhotoProbes >= LIVE_PHOTO_BACKFILL_PER_RUN) break;
@@ -656,15 +757,16 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         // path uses.
         const withUri = Platform.OS === "android" ? { ...a, uri: (await resolveAsset(a)).asset?.uri } : a;
         const item = await stageLivePhotoPair(withUri);
-        if (item) pairedOnly.push(item);
+        if (item) pairs.push({ item, localId: livePhotoLedgerId(a.id) });
         // The pair has a row and its file is not to be had: a try, or the row
         // would be looked for on every run.
         else if (rowsById.has(livePhotoLedgerId(a.id))) {
           await bumpAttempts(workspaceId, livePhotoLedgerId(a.id), t("backup.error.couldNotReadThisItemFromTheLibrary"), "unreadable");
         }
       }
+      const pairedOnly = await claimItems(pairs);
       if (pairedOnly.length > 0) {
-        useUploadStore.getState().enqueue(pairedOnly);
+        useUploadStore.getState().enqueue(pairedOnly.map((e) => e.item));
         startUploads();
         summary.enqueued += pairedOnly.length;
       }
@@ -679,7 +781,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       const existing = await checkFingerprints(workspaceId, Array.from(new Set(fps.values())));
 
       // 3. Classify each fresh asset.
-      const toEnqueue: UploadItem[] = [];
+      const toSend: { item: UploadItem; localId: string }[] = [];
       for (const a of fresh) {
         const fp = fps.get(a.id);
         if (fp && existing[fp]) {
@@ -691,6 +793,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         if (a.size > MAX_SINGLE_SHOT) {
           if (fp) await setStatus(workspaceId, a.id, "pending", { fingerprint: fp });
           pendingLarge.push({ asset: a, fp: fp ?? null });
+          idle.delete(a.id);
           continue;
         }
         const folderId = await resolveBackupFolder(workspaceId, a.createdAt);
@@ -700,7 +803,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         // back apart) - PHAsset local identifiers can themselves contain `_`,
         // which would make id-parsing fragile.
         registerBackupUpload(uploadId, workspaceId, a.id);
-        toEnqueue.push({
+        toSend.push({ localId: a.id, item: {
           id: uploadId,
           name: a.filename,
           uri: a.uri,
@@ -714,9 +817,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
           // taken rather than the day this backup ran.
           sourceCreatedAt: a.createdAt,
           sourceModifiedAt: a.modifiedAt,
-        });
+        } });
         if (fp) await setStatus(workspaceId, a.id, "pending", { fingerprint: fp });
-        summary.enqueued += 1;
 
         // Live Photos carry a second, paired video that expo-media-library never
         // surfaces - without this the motion half is silently dropped. It rides
@@ -724,16 +826,16 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         // dedupes and retries like any other asset.
         if (a.mediaType === "photo" && !rowsById.get(livePhotoLedgerId(a.id))) {
           const pairedItem = await stageLivePhotoPair(a, folderId);
-          if (pairedItem) {
-            toEnqueue.push(pairedItem);
-            summary.enqueued += 1;
-          }
+          if (pairedItem) toSend.push({ localId: livePhotoLedgerId(a.id), item: pairedItem });
         }
       }
 
+      const toEnqueue = await claimItems(toSend);
       if (toEnqueue.length > 0) {
-        useUploadStore.getState().enqueue(toEnqueue);
+        for (const e of toEnqueue) idle.delete(e.localId);
+        useUploadStore.getState().enqueue(toEnqueue.map((e) => e.item));
         startUploads();
+        summary.enqueued += toEnqueue.length;
         const done = summary.deduped + summary.largeUploaded;
         const seen = summary.scanned || 1;
         updateBackupService(t("backup.label.backingUpEnqueuedItems", { enqueued: localDigits(summary.enqueued) }), (done + summary.enqueued) / seen);
@@ -754,6 +856,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         return;
       }
       throw e;
+    } finally {
+      await releaseForApp(workspaceId, [...idle]);
     }
   };
 
@@ -793,12 +897,70 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     }
   };
 
+  /**
+   * The automatic full reconcile, from where the last one was cut off. The
+   * library is paged newest first, so the photos captured between that place
+   * and the start of the reconcile have been handled and are passed over; ones
+   * taken since are not. Albums are walked one by one, each with its own place.
+   */
+  const reconcileLibrary = async (): Promise<boolean> => {
+    let saved = await getScanProgress(workspaceId);
+    let place = saved && Date.now() - saved.started_at < SCAN_RESUME_MAX_AGE_MS ? parseScanPlace(saved.cursor) : null;
+    const albums: (string | null)[] = filters.albumMode === "include" && filters.albumIds.length > 0 ? filters.albumIds : [null];
+    if (place && !albums.includes(place.album)) place = null;
+    if (!place) {
+      saved = null;
+      await clearScanProgress(workspaceId).catch(() => {});
+      await setScanProgress(workspaceId, { cursor: null });
+    }
+    const startedS = Math.floor((saved?.started_at ?? 0) / 1000);
+    // What the cut-off reconcile planned and did not send is behind its place.
+    if (place && !background) await planOwedRows();
+    const resumeAt = place ? albums.indexOf(place.album) : -1;
+    for (let n = 0; n < albums.length; n += 1) {
+      const album = albums[n];
+      let before = Number.POSITIVE_INFINITY;
+      if (place && n < resumeAt) before = Number.NEGATIVE_INFINITY;
+      else if (place && n === resumeAt) before = place.before;
+      let sinceSave = 0;
+      let unsaved = false;
+      const save = async (): Promise<void> => {
+        await setScanProgress(workspaceId, { cursor: JSON.stringify({ album, before } satisfies ScanPlace) });
+        sinceSave = 0;
+        unsaved = false;
+      };
+      const whole = await scanAssets(async (batch) => {
+        if (batch.length === 0) return;
+        const todo = batch.filter((a) => a.createdAt <= before || a.createdAt > startedS);
+        for (const a of batch) newestSeen = Math.max(newestSeen, a.createdAt);
+        if (todo.length > 0) await onBatch(todo);
+        if (cutShort()) return;
+        const reached = batch[batch.length - 1].createdAt;
+        if (reached >= before) return;
+        before = reached;
+        sinceSave += todo.length;
+        unsaved = true;
+        if (sinceSave >= SCAN_PROGRESS_EVERY) await save();
+      }, { filters: album === null ? filters : { ...filters, albumIds: [album] } });
+      if (unsaved && (cutShort() || !whole || n < albums.length - 1)) await save();
+      if (!whole) return false;
+      if (cutShort()) return true;
+    }
+    return true;
+  };
+  /** The full reconcile is over: the next one starts from the newest photo. */
+  const finishReconcile = async (): Promise<void> => {
+    if (fullScan) await clearScanProgress(workspaceId).catch(() => {});
+  };
+
   let scanCompleted: boolean;
   try {
     if (!background && opts.auto && !fullScan && !opts.targetedAssets) await planOwedRows();
     if (opts.targetedAssets) {
       if (opts.targetedAssets.length > 0) await onBatch(opts.targetedAssets);
       scanCompleted = true;
+    } else if (fullScan && opts.auto) {
+      scanCompleted = await reconcileLibrary();
     } else {
       scanCompleted = await scanAssets((batch) => onBatch(batch), {
         filters,
@@ -826,6 +988,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   const scanWhole = scanCompleted && !cutShort();
   if (scanWhole && background) {
     await advanceWatermark(workspaceId, newestSeen, { fullScan, now: nowS });
+    await finishReconcile();
   }
 
   // `haltedForMaintenance` gates this the same way it gates the scan above: a
@@ -842,7 +1005,10 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     // Top up until the staging budget is full or nothing is left to plan. Past
     // the staging deadline the planner may still queue copies an earlier
     // window exported, so the calls go on until the window's real end.
-    const planUntil = (): number => Math.max(deadlineAt(), opts.deadline?.hardEndMs ?? 0);
+    const planUntil = (): number => (opts.deadline?.signal?.aborted ? 0 : Math.max(deadlineAt(), opts.deadline?.hardEndMs ?? 0));
+    // Only where there are minutes. In a window of seconds staging refuses a
+    // download by itself, and the seconds are for the exports.
+    if (bounded && (opts.window === "processing" || opts.window === "charge")) await classifyBeforePlanning(workspaceId, deadlineAt(), planUntil());
     while (!cancelRequested && !haltedForMaintenance && !useUploadBlock.getState().reason && Date.now() < planUntil()) {
       // Staging exports iCloud originals, so a policy hold (Wi-Fi dropped,
       // charger unplugged) has to stop it just as it stops the in-process
@@ -858,6 +1024,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         allowNetwork: limits ? limits.allowNetwork : defaultAllowNetwork,
         ...(limits?.allowsCellular !== undefined ? { allowsCellular: limits.allowsCellular } : {}),
         ...(limits?.maxFiles !== undefined ? { maxFiles: limits.maxFiles } : {}),
+        ...(opts.deadline?.signal ? { signal: opts.deadline.signal } : {}),
       };
       let batch;
       try { batch = await queueNextBatch(workspaceId, budget); }
@@ -906,6 +1073,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     // Nor past the window: a multipart upload is minutes, not seconds.
     if (Date.now() >= deadlineAt()) deadlinePassed = true;
     if (cutShort()) break;
+    if (!(await claim([asset.id])).has(asset.id)) continue;
     let fp = plannedFp;
     // The transport hands large files back unhashed (it fingerprints only what
     // it queues itself), so hash the staged copy here - otherwise these files
@@ -937,6 +1105,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       // registering would double-record. The dock/stats read it from the store.
       useUploadStore.getState().enqueue([item]);
       const removal = watchRemoval(uploadId);
+      const keep = leaseKeeper(workspaceId, asset.id);
       if (useUploadStore.getState().batchStartedAt == null) {
         useUploadStore.getState().setBatchStartedAt(Date.now());
       }
@@ -950,7 +1119,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       const fileId = await uploadResumable(
         item,
         workspaceId,
-        (p) => useUploadStore.getState().patch(uploadId, { progress: p }),
+        (p) => { keep(); useUploadStore.getState().patch(uploadId, { progress: p }); },
         {
           savedSession,
           onSession: (s) => setMpSession(workspaceId, asset.id, JSON.stringify(s)),
@@ -1044,6 +1213,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     await backgroundUploadNative()?.removeStaged([...stagedLargeUris]).catch(() => {});
     stagedLargeUris.clear();
   }
+  // Sent, failed or not reached: none of them is in this run's hands any more.
+  await releaseForApp(workspaceId, pendingLarge.map((l) => l.asset.id));
   // Reset the speed/ETA clock if the whole run (small + large) has drained.
   if (!useUploadStore.getState().items.some((i) => i.status === "uploading" || i.status === "queued")) {
     useUploadStore.getState().setBatchStartedAt(null);
@@ -1067,6 +1238,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       await whenCompletionsRecorded();
       const owed = await oldestOwedCreatedAt(workspaceId, newestSeen, MAX_BACKUP_ATTEMPTS);
       await advanceWatermark(workspaceId, owed == null ? newestSeen : Math.max(0, Math.min(newestSeen, owed - 1)), { fullScan, now: nowS });
+      await finishReconcile();
     };
     if (unsettledBkCount() === 0) {
       await advance();

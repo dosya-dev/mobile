@@ -200,6 +200,28 @@ describe("deriveAttention - the phone's own settings", () => {
   });
 });
 
+describe("deriveAttention - what the phone has scheduled", () => {
+  it("says the charge window is set only when iOS took the request and files are left", () => {
+    const scheduled = { platform: "ios", pending: 5, charging: true, chargeWindowScheduled: true };
+    const [row] = deriveAttention({ ...quiet, ...scheduled });
+    expect(row).toMatchObject({ id: "charge-window", tone: "info", actionable: false, title: "Set to continue while charging" });
+    expect(row.detail).toMatch(/iOS decides when/);
+    expect(deriveAttention({ ...quiet, ...scheduled, chargeWindowScheduled: false })).toEqual([]);
+    expect(deriveAttention({ ...quiet, ...scheduled, pending: 0 })).toEqual([]);
+    expect(deriveAttention({ ...quiet, ...scheduled, platform: "android" })).toEqual([]);
+  });
+
+  it.each([
+    [true, true, "Runs while charging on Wi-Fi. Android decides when."],
+    [true, false, "Runs while charging. Android decides when."],
+    [false, true, "Runs on Wi-Fi. Android decides when."],
+    [false, false, "Runs on any connection. Android decides when."],
+  ])("names what the Android worker waits for (charging %s, Wi-Fi %s)", (charging, wifi, detail) => {
+    const rows = deriveAttention({ ...quiet, platform: "android", pending: 5, charging: true, worker: { charging, wifi } });
+    expect(rows.map((r) => [r.id, r.detail])).toEqual([["worker-schedule", detail]]);
+  });
+});
+
 describe("attentionHeading", () => {
   it("is silent for a single item - the row speaks for itself", () => {
     expect(attentionHeading(0, true)).toBeNull();
@@ -209,4 +231,14 @@ describe("attentionHeading", () => {
     expect(attentionHeading(2, true)).toBe("2 things before the first backup");
     expect(attentionHeading(3, false)).toBe("3 things need attention");
   });
+});
+
+it("gives the background-upload reason for full access, in the same row", () => {
+  const [item, ...rest] = deriveAttention({ ...quiet, limited: true, systemUploadsNeedFullAccess: true });
+  expect(rest).toEqual([]);
+  expect(item).toMatchObject({ id: "limited-access", actionable: true, actionLabel: "Open Settings" });
+  expect(item.detail).toBe("Background uploads need access to your whole library. Right now we only see the photos you selected.");
+  const [plain] = deriveAttention({ ...quiet, limited: true });
+  expect(plain.detail).toMatch(/^Only selected photos back up/);
+  expect(ids({ limited: false, systemUploadsNeedFullAccess: true })).toEqual([]);
 });

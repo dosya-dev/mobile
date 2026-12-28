@@ -8,7 +8,11 @@ import { t } from "@/lib/i18n";
  * written by a build that did not record one and is not claimed as
  * background work.
  */
-export const BACKGROUND_WINDOW_KINDS: ReadonlySet<string> = new Set(["relaunch", "processing", "worker"]);
+export const BACKGROUND_WINDOW_KINDS: ReadonlySet<string> = new Set(["relaunch", "processing", "charge", "refresh", "worker"]);
+
+/** The overnight screen's own row in the run history. Not a background run: the
+ * app was open. */
+export const OVERNIGHT_WINDOW_KIND = "overnight";
 
 /** How far back "tonight" reaches: the last 24 hours. */
 export const TONIGHT_MS = 24 * 60 * 60 * 1000;

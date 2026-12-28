@@ -1,4 +1,4 @@
-import * as SQLite from "expo-sqlite";
+import { openBackupDatabase } from "./ledger";
 
 export interface BackupRunRecord {
   id: string;
@@ -11,7 +11,8 @@ export interface BackupRunRecord {
   /** How the run was woken and what it managed. Optional: rows written by
    * earlier builds, and runs that do not know, carry null. Counts only. */
   platform?: string | null;
-  /** relaunch / processing / worker / launch / foreground. */
+  /** relaunch / processing / charge / refresh / worker / launch / foreground,
+   * or overnight for a session on the overnight screen. */
   window_kind?: string | null;
   /** How long the window was, in ms. */
   window_ms?: number | null;
@@ -39,11 +40,8 @@ const ADDED_COLUMNS: ReadonlyArray<readonly [name: string, ddl: string]> = [
   ["outcome", "TEXT"],
 ];
 
-let dbP: Promise<SQLite.SQLiteDatabase> | null = null;
-function db() {
-  if (!dbP) dbP = SQLite.openDatabaseAsync("backup.db");
-  return dbP;
-}
+// The runs are a table in the ledger's file, wherever that is.
+const db = openBackupDatabase;
 
 // Monotonic counter for id uniqueness within a run of the process - avoids
 // Math.random() collisions when two runs land in the same second.

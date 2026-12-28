@@ -14,12 +14,15 @@
  */
 const mockDb = { current: null as null | import("../testing/memorySqlite").MemoryDatabase };
 jest.mock("expo-sqlite", () => ({ openDatabaseAsync: jest.fn(async () => mockDb.current) }));
+// The ledger is where the photo library's extension can reach it, so every
+// window here takes and lets go of its rows.
+jest.mock("expo-file-system/legacy", () => ({ ...jest.requireActual("expo-file-system/legacy"), getInfoAsync: jest.fn(async () => ({ exists: true })) }));
 
 const mockServer = {
   nextSession: 1,
   /** Presigned links live this long (the server's TTL after Phase 0). */
   ttlS: 7 * 24 * 3600 - 3600,
-  sessions: new Map<string, { expiresAt: number; uploaded: boolean; done: boolean }>(),
+  sessions: new Map<string, { ref: string; expiresAt: number; uploaded: boolean; done: boolean }>(),
   /** Answer the next complete-direct with `busy` for every session, once. */
   busyOnce: false,
   /** Refuse part of the next init-batch with the "not now" codes, once. */
@@ -55,7 +58,7 @@ jest.mock("@/api", () => {
       const uploads = files.slice(refused.length).map((f) => {
         const id = `upl_${mockServer.nextSession++}`;
         const expiresAt = now + mockServer.ttlS;
-        mockServer.sessions.set(id, { expiresAt, uploaded: false, done: false });
+        mockServer.sessions.set(id, { ref: f.client_ref, expiresAt, uploaded: false, done: false });
         return { client_ref: f.client_ref, session_id: id, url: `https://storage.test/${id}?exp=${expiresAt}`, headers: { "Content-Type": f.mime_type }, expires_at: expiresAt };
       });
       return { ok: true, uploads, refused };
@@ -90,17 +93,25 @@ const mockNative = {
   finished: [] as { jobId: string; ok: boolean; httpStatus?: number; error?: string }[],
   reads: 0,
   stageCalls: 0,
+  /** Runs before each export, with the asset and whether it may be downloaded. */
+  onExport: null as null | ((localId: string, allowNetwork: boolean) => void),
   /** Uploads that answered 403 because their link had run out. */
   expiredPuts: 0,
   windowOpenedAt: 0,
+  chargeDone: 0,
+  chargeAsked: 0,
+  /** Whether this binary can say which originals are on the phone. */
+  classifies: false,
+  scheduleChargeWindow: async () => true,
   onJobFinished: null as null | (() => void),
-  reset() { this.expiredPuts = 0; this.windowOpenedAt = 0; this.assets.clear(); this.staged.clear(); this.jobs.clear(); this.finished = []; this.reads = 0; this.stageCalls = 0; },
+  reset() { this.onExport = null; this.chargeDone = 0; this.chargeAsked = 0; this.classifies = false; this.expiredPuts = 0; this.windowOpenedAt = 0; this.assets.clear(); this.staged.clear(); this.jobs.clear(); this.finished = []; this.reads = 0; this.stageCalls = 0; },
   async stage(reqs: { localId: string; kind: string }[], options?: { deadlineMs?: number; allowNetwork?: boolean }) {
     this.stageCalls += 1;
     const staged: unknown[] = [];
     const failed: unknown[] = [];
     for (const r of reqs) {
       if (r.kind === "pairedVideo") { failed.push({ localId: r.localId, kind: r.kind, reason: "unreadable" }); continue; }
+      this.onExport?.(r.localId, options?.allowNetwork !== false);
       const a = this.assets.get(r.localId);
       if (!a) { failed.push({ localId: r.localId, kind: r.kind, reason: "unreadable" }); continue; }
       if (!a.local && options?.allowNetwork === false) { failed.push({ localId: r.localId, kind: r.kind, reason: "network_required" }); continue; }
@@ -149,8 +160,23 @@ const mockNative = {
 };
 jest.mock("../../../modules/dosya-background-upload", () => {
   const actual = jest.requireActual("../../../modules/dosya-background-upload");
-  return { ...actual, backgroundUploadNative: () => mockNative };
+  return {
+    ...actual,
+    appGroupContainerPathSafe: () => "/group",
+    backgroundUploadNative: () => mockNative,
+    onChargeWindow: (fn: (e: unknown) => void) => { (mockWindowOn ??= {}).open = fn; return () => {}; },
+    onChargeWindowExpiring: (fn: (e: unknown) => void) => { (mockWindowOn ??= {}).expiring = fn; return () => {}; },
+    chargeWindowDoneSafe: () => { mockNative.chargeDone += 1; },
+    scheduleChargeWindowSafe: async () => { mockNative.chargeAsked += 1; return true; },
+    scheduleRefreshSafe: async () => true,
+    classifyAssetsSafe: async (ids: string[]) => (mockNative.classifies
+      ? ids.filter((id) => mockNative.assets.has(id)).map((localId) => ({ localId, local: mockNative.assets.get(localId)!.local }))
+      : null),
+  };
 });
+// No initializer: background.ts subscribes while the imports below run.
+// eslint-disable-next-line no-var
+var mockWindowOn: Record<string, (e: unknown) => void>;
 const mockClock = { t: 1_700_000_000_000, now() { return this.t; }, advance(ms: number) { this.t += ms; } };
 
 jest.mock("../fingerprint", () => ({ computeFingerprint: jest.fn(async (uri: string) => `fp:${uri}`) }));
@@ -187,7 +213,7 @@ jest.mock("@/upload/resumable", () => ({ uploadResumable: jest.fn(async () => "f
 jest.mock("@/files/posterOnUpload", () => ({ startPosterOnUpload: jest.fn() }));
 jest.mock("@/upload/controller", () => ({
   isFatalUploadError: (m: string) => /storage limit/i.test(m), startUploads: jest.fn(), drainPump: jest.fn(async () => {}),
-  setBackupPumpDeadline: jest.fn(), isBackupPumpPastDeadline: () => false,
+  setBackupPumpDeadline: jest.fn(), isBackupPumpPastDeadline: () => false, closeBackupPumpWindow: jest.fn(), setBackupForegroundSession: jest.fn(),
 }));
 
 // What the wake-up path touches besides the transport.
@@ -224,7 +250,8 @@ const mockQueued = { n: 0 };
 import { DatabaseSync } from "node:sqlite";
 import { memoryDatabase } from "../testing/memorySqlite";
 import { queueNextBatch, __resetTransportState } from "./backgroundTransport";
-import { startBackgroundUploadEvents, __settleIdle } from "../background";
+import { startBackgroundUploadEvents, __setChargePauses, __settleIdle } from "../background";
+import { whenRunIdle } from "../orchestrator";
 import { openLedger, seedAssets, listPlannable, countByStatus } from "../ledger";
 import { getBackupHistory } from "../history";
 import { lastBackgroundRun } from "../ui/backgroundRun";
@@ -274,6 +301,12 @@ beforeEach(async () => {
 });
 
 const maxAttempts = (): number => (db.prepare("SELECT COALESCE(MAX(attempts), 0) AS m FROM backup_assets").get() as { m: number }).m;
+/** Photos whose bytes the server has under more than one session: it finishes
+ * every one of them by itself, so each would be a second file. */
+const storedTwice = (): string[] => {
+  const refs = [...mockServer.sessions.values()].filter((s) => s.uploaded).map((s) => s.ref);
+  return refs.filter((r, i) => refs.indexOf(r) !== i);
+};
 const errorRows = (): number => (db.prepare("SELECT COUNT(*) AS n FROM backup_assets WHERE status = 'error'").get() as { n: number }).n;
 
 /** One relaunch window: iOS opens it and reports a burst of finished jobs. */
@@ -316,6 +349,193 @@ function betweenWindows(gapMs = 5 * 60_000): void {
   mockNative.runUploads();
 }
 
+/** A charge window: minutes, the network allowed, and iOS uploading in it. */
+async function chargeWindow(rounds: number): Promise<void> {
+  const doneBefore = mockNative.chargeDone;
+  const opened = Date.now();
+  const settled = async (): Promise<void> => {
+    for (let i = 0; i < 30; i += 1) { await __settleIdle(); await whenRunIdle(); await new Promise((r) => setImmediate(r)); }
+  };
+  mockWindowOn.open({ kind: "charge", openedAt: opened, deadlineMs: opened + 25 * 60_000 });
+  await settled();
+  for (let i = 0; i < rounds; i += 1) {
+    mockClock.advance(60_000);
+    mockNative.runUploads();
+    mockNative.onJobFinished?.();
+    await settled();
+  }
+  expect(mockNative.chargeDone).toBe(doneBefore); // still being used
+  // The charger was pulled: iOS wants the window back.
+  mockWindowOn.expiring({ kind: "charge" });
+  for (let i = 0; i < 200 && mockNative.chargeDone === doneBefore; i += 1) await new Promise((r) => setTimeout(r, 5));
+  await settled();
+  expect(mockNative.chargeDone).toBe(doneBefore + 1);
+}
+
+describe("beside the photo library's extension", () => {
+  const ext = (where: string): void => { db.exec(`UPDATE backup_assets SET ${where}`); };
+  const rows = (where: string): number => (db.prepare(`SELECT COUNT(*) AS n FROM backup_assets WHERE ${where}`).get() as { n: number }).n;
+
+  it("never touches a row the extension holds, counts what it finished, and takes back what it let go", async () => {
+    const day = Date.now() + 24 * 60 * 60_000;
+    // The oldest rows, which the chain would take first.
+    ext(`lease_owner = 'ext', lease_until = ${day} WHERE local_id IN ('L0','L1','L2','L3','L4','L5')`);
+    const exported = new Set<string>();
+    mockNative.onExport = (id: string) => { exported.add(id); };
+    for (let i = 0; i < 3; i += 1) {
+      await window();
+      expect(rows("lease_owner = 'app'")).toBe(0); // nothing is left held when a window ends
+      betweenWindows();
+    }
+    expect(rows("lease_owner = 'ext' AND status = 'pending'")).toBe(6);
+    expect([...exported].filter((id) => /^L[0-5]$/.test(id))).toEqual([]);
+
+    // Three are sent, one is too large, one fails, one is forgotten.
+    ext("status = 'uploaded', ext_job_id = 'J', host_file_id = 'f', remote_file_id = 'f', lease_owner = NULL, lease_until = NULL WHERE local_id IN ('L0','L1','L2')");
+    ext("error_code = 'too_large_for_host', lease_owner = NULL, lease_until = NULL WHERE local_id = 'L3'");
+    ext("error_code = 'transport', waiting_reason = 'transport', lease_owner = NULL, lease_until = NULL WHERE local_id = 'L4'");
+    ext(`lease_until = ${Date.now() - 1} WHERE local_id = 'L5'`);
+    await window();
+    betweenWindows();
+    await window();
+    for (const id of ["L0", "L1", "L2"]) expect(exported.has(id)).toBe(false);
+    for (const id of ["L3", "L4", "L5"]) expect(exported.has(id)).toBe(true);
+    expect(rows("local_id IN ('L0','L1','L2') AND status = 'uploaded' AND remote_file_id = 'f'")).toBe(3);
+    expect(rows("local_id IN ('L3','L4','L5') AND status = 'uploaded'")).toBe(3);
+    expect(maxAttempts()).toBe(0);
+    expect(storedTwice()).toEqual([]);
+  });
+});
+
+describe("three charge windows between the relaunches", () => {
+  it.each([[true], [false]])("moves the originals that are only in iCloud, charges nothing, and leaves the chain running (classifier: %s)", async (classifies) => {
+    mockNative.classifies = classifies;
+    // The pass wakes on a finished job, not on its own clock.
+    __setChargePauses(60_000, 60 * 60_000);
+    // A library no three charge windows get to the end of.
+    const more = Array.from({ length: 2_400 }, (_, i) => ({ local_id: `L${LOCAL + i}`, filename: `L${LOCAL + i}.jpg`, created_at: LOCAL + i }));
+    for (const a of more) mockNative.assets.set(a.local_id, { local: true });
+    await seedAssets("w1", more);
+    let before = 0;
+    for (let i = 0; i < 9; i += 1) {
+      if (i % 3 === 2) {
+        const uploadedBefore = (await countByStatus("w1")).uploaded;
+        await chargeWindow(2);
+        // More than a relaunch window could stage, however good it was.
+        expect((await countByStatus("w1")).uploaded - uploadedBefore).toBeGreaterThan(Math.floor(STAGING_MS / mockNative.msPerFile) * 2);
+      } else {
+        await window();
+      }
+      expect(maxAttempts()).toBe(0);
+      expect(errorRows()).toBe(0);
+      const counts = await countByStatus("w1");
+      expect(counts.uploaded).toBeGreaterThanOrEqual(before);
+      before = counts.uploaded;
+      if (counts.pending > 0) expect((await mockNative.pending()).length).toBeGreaterThan(0);
+      betweenWindows();
+    }
+    await window();
+    // Every iCloud-only original went out in a charge window, and none twice.
+    const cloud = db.prepare("SELECT COUNT(*) AS n FROM backup_assets WHERE local_id LIKE 'C%' AND status = 'uploaded'").get() as { n: number };
+    expect(cloud.n).toBe(IN_CLOUD);
+    expect(storedTwice()).toEqual([]);
+    expect(mockNative.chargeAsked).toBeGreaterThan(3);
+    const kinds = (await getBackupHistory()).map((r) => r.window_kind);
+    expect(kinds.filter((k) => k === "charge")).toHaveLength(3);
+  });
+
+  it("a short window does not ask where the originals are: a refused export says so by itself", async () => {
+    mockNative.classifies = true;
+    await window();
+    const known = db.prepare("SELECT COUNT(*) AS n FROM backup_assets WHERE classified_at IS NOT NULL").get() as { n: number };
+    expect(known.n).toBe(0);
+    expect((await countByStatus("w1")).needsDownload).toBeGreaterThan(0);
+    expect(maxAttempts()).toBe(0);
+  });
+});
+
+describe("a night on the charger: three windows of four minutes", () => {
+  const FOUR_MINUTES = 4 * 60_000;
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 30; i += 1) { await __settleIdle(); await whenRunIdle(); await new Promise((r) => setImmediate(r)); }
+  };
+  const returned = async (count: number): Promise<void> => {
+    for (let i = 0; i < 400 && mockNative.chargeDone < count; i += 1) await new Promise((r) => setTimeout(r, 5));
+    await settle();
+  };
+  const cloudRows = (where: string): number => (db.prepare(`SELECT COUNT(*) AS n FROM backup_assets WHERE local_id LIKE 'C%' AND ${where}`).get() as { n: number }).n;
+
+  it("marks the originals that are only in iCloud, downloads them, gives every window back once and charges nothing", async () => {
+    const perFile = mockNative.msPerFile;
+    mockNative.msPerFile = 3_000;
+    mockNative.classifies = true;
+    __setChargePauses(60_000, 60 * 60_000);
+    // Four hundred photos, every fourth only in iCloud: more than the night can move.
+    mockNative.assets.clear();
+    db.exec("DELETE FROM backup_assets");
+    const library = Array.from({ length: 400 }, (_, i) => {
+      const id = `${i % 4 === 0 ? "C" : "L"}${i}`;
+      mockNative.assets.set(id, { local: i % 4 !== 0 });
+      return { local_id: id, filename: `${id}.jpg`, created_at: i };
+    });
+    await seedAssets("w1", library);
+
+    let markedBeforeExport = -1;
+    let refusedNetwork = 0;
+    const watch = (_id: string, allowNetwork: boolean): void => {
+      if (markedBeforeExport < 0) markedBeforeExport = cloudRows("needs_download = 1 AND classified_at IS NOT NULL");
+      if (!allowNetwork) refusedNetwork += 1;
+    };
+    try {
+      let uploaded = 0;
+      for (let night = 1; night <= 3; night += 1) {
+        const opened = Date.now();
+        mockNative.onExport = watch;
+        mockWindowOn.open({ kind: "charge", openedAt: opened, deadlineMs: opened + FOUR_MINUTES });
+        await settle();
+        expect(Date.now()).toBeLessThanOrEqual(opened + FOUR_MINUTES);
+        if (night === 3) {
+          // Pulled off the charger in the middle of an export.
+          let fired = false;
+          mockNative.onExport = (id, allowNetwork) => {
+            watch(id, allowNetwork);
+            if (!fired) { fired = true; mockWindowOn.expiring({ kind: "charge" }); }
+          };
+          mockNative.runUploads();
+          mockNative.onJobFinished?.();
+          await settle();
+          expect(fired).toBe(true);
+        } else {
+          mockNative.runUploads();
+          mockNative.onJobFinished?.();
+          await settle();
+          if (mockNative.chargeDone < night) mockWindowOn.expiring({ kind: "charge" });
+        }
+        await returned(night);
+        expect(mockNative.chargeDone).toBe(night);
+        expect(maxAttempts()).toBe(0);
+        expect(errorRows()).toBe(0);
+        const now = (await countByStatus("w1")).uploaded;
+        expect(now).toBeGreaterThan(uploaded);
+        uploaded = now;
+        mockNative.onExport = null;
+        betweenWindows(60 * 60_000);
+      }
+      expect(markedBeforeExport).toBeGreaterThan(0);
+      expect(refusedNetwork).toBe(0);
+      expect(cloudRows("status = 'uploaded'")).toBeGreaterThan(0);
+      expect(cloudRows("status IN ('uploaded', 'queued') AND needs_download = 1")).toBe(0);
+      // What the cut window had in hand is not lost: the next relaunch sends on.
+      await window();
+      expect(maxAttempts()).toBe(0);
+      expect(mockNative.chargeDone).toBe(3);
+      expect((await getBackupHistory()).filter((r) => r.window_kind === "charge")).toHaveLength(3);
+    } finally {
+      mockNative.msPerFile = perFile;
+    }
+  });
+});
+
 describe("the relaunch chain over twenty windows", () => {
   it("queues in every window, charges nothing for what the platform did, and keeps iOS holding a job", async () => {
     let uploadedTotal = 0;
@@ -343,12 +563,26 @@ describe("the relaunch chain over twenty windows", () => {
     expect(mockServer.refusedCount).toBe(3);
     // A night of windows moved a meaningful part of the library.
     expect(uploadedTotal).toBeGreaterThan(WINDOWS * 5);
+    expect(storedTwice()).toEqual([]);
     // The expired links were re-opened and sent again, not retired: every
     // local photo that was queued before the long sleep is uploaded or queued.
     const stranded = db.prepare("SELECT COUNT(*) AS n FROM backup_assets WHERE status = 'pending' AND waiting_reason = 'expired_link'").get() as { n: number };
     expect(stranded.n).toBe(0);
     // Every staged copy belongs to a job iOS holds or to a result the next settle will read.
     expect(mockNative.staged.size).toBeLessThanOrEqual((await mockNative.pending()).length + mockNative.finished.length);
+  });
+
+  it("a reboot that loses the finished jobs does not send their photos again", async () => {
+    const { queued } = await window();
+    expect(queued).toBeGreaterThan(0);
+    betweenWindows();
+    // Uploaded, and nothing on the phone says so any more.
+    mockNative.finished = [];
+    await window();
+    expect((await countByStatus("w1")).uploaded).toBeGreaterThanOrEqual(queued);
+    for (let i = 0; i < 3; i += 1) { betweenWindows(); await window(); }
+    expect(storedTwice()).toEqual([]);
+    expect(maxAttempts()).toBe(0);
   });
 
   it("sizes the batch to the window: a slow library stages fewer files and still queues before the deadline", async () => {

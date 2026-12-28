@@ -18,6 +18,13 @@ import { useBackupSettings, DEFAULT_BACKUP_SETTINGS } from "@/backup/settings";
 import { DEFAULT_BACKUP_FILTERS } from "@/backup/filters";
 import { finishSheetDismissal } from "@/ui/sheetTesting";
 
+const mockSystemUploads = { available: false };
+jest.mock("../modules/dosya-background-upload", () => ({
+  ...jest.requireActual("../modules/dosya-background-upload"),
+  photosUploadExtensionAvailableSafe: () => mockSystemUploads.available,
+  photosUploadExtensionStateSafe: async () => ({ enabled: true }),
+}));
+
 const withFilters = (over: Partial<typeof DEFAULT_BACKUP_FILTERS>) =>
   useBackupSettings.setState({
     settings: { ...DEFAULT_BACKUP_SETTINGS, filters: { ...DEFAULT_BACKUP_FILTERS, ...over } },
@@ -28,6 +35,7 @@ beforeEach(() => {
   mockPush.mockClear();
 });
 afterEach(() => {
+  mockSystemUploads.available = false;
   Platform.OS = "ios";
 });
 
@@ -66,6 +74,23 @@ describe("BackupSettingsScreen", () => {
     fireEvent(await screen.findByTestId("backup-auto"), "valueChange", false);
     await waitFor(() => expect(useBackupSettings.getState().settings.autoBackup).toBe(false));
     expect(runOptInBackup).not.toHaveBeenCalled();
+  });
+
+  it("has the reminders switch, off until the user turns it on", async () => {
+    render(<BackupSettingsScreen />);
+    expect((await screen.findByTestId("backup-reminders")).props.value).toBe(false);
+  });
+
+  it("says when uploads by iOS are not open to this workspace, and hides the line on other phones", async () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true, hostUpload: { enabled: false, checkedAt: 1 } } });
+    const first = render(<BackupSettingsScreen />);
+    await screen.findByTestId("backup-auto");
+    expect(screen.queryByTestId("backup-system-uploads")).toBeNull();
+    first.unmount();
+    mockSystemUploads.available = true;
+    render(<BackupSettingsScreen />);
+    expect(await screen.findByText("Not available for this workspace yet")).toBeTruthy();
+    expect(screen.getByTestId("backup-system-uploads-switch").props.value).toBe(false);
   });
 
   it("renders all four setting rows", async () => {

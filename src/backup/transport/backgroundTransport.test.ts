@@ -20,6 +20,7 @@ jest.mock("../ledger", () => ({
   markPairChecked: jest.fn(async () => {}), getAssetsBulk: jest.fn(async () => new Map()), listByStatus: jest.fn(async () => [] as unknown[]),
   bumpAttempts: jest.fn(async () => {}), distinctWorkspaceIds: jest.fn(async () => [] as string[]),
   listUploadedUnpaired: jest.fn(async () => [] as unknown[]),
+  isLedgerShared: jest.fn(async () => false), leaseRows: jest.fn(async (_ws: string, ids: string[]) => ids), releaseLeases: jest.fn(async () => 0),
   setStagedPath: jest.fn(async () => {}), listPendingStagedPaths: jest.fn(async () => [] as string[]), setNeedsDownload: jest.fn(async () => {}),
 }));
 jest.mock("@/api", () => ({
@@ -65,6 +66,8 @@ import {
   queueNextBatch, settleFinishedJobs, cancelQueuedJobs, reconcileQueuedRows, clearBackgroundUploads,
   backgroundTransportAvailable, sweepStagedOrphans, releaseStagedLarge, stageTimingMs, hasUnsettledResults, __resetTransportState,
 } from "./backgroundTransport";
+import { registerBackupUpload, __resetBackupCompletion } from "../completion";
+import { useUploadStore } from "@/upload/store";
 import { useUploadBlock } from "@/upload/uploadBlock";
 import { usePacing } from "@/upload/pacing";
 import { useWorkspaceStore } from "@/files/workspaceStore";
@@ -151,6 +154,10 @@ beforeEach(() => {
   }
   api.initBatch.mockReset();
   api.completeDirect.mockReset();
+  // Nothing arrived, unless a spec says it did.
+  api.completeDirect.mockImplementation(async (entries: { session_id: string }[]) => ({
+    completed: [], refused: entries.map((e) => ({ session_id: e.session_id, code: "not_uploaded", error: "No object" })),
+  }));
   (checkFingerprints as jest.Mock).mockReset();
   (checkFingerprints as jest.Mock).mockResolvedValue({});
   (resignDirect as jest.Mock).mockReset();
@@ -1539,21 +1546,100 @@ describe("cancelQueuedJobs", () => {
     expect(native.removeStaged).toHaveBeenCalledWith(["/s/carried"]);
   });
 
-  it("drops a cancelled session from the awaiting-object set", async () => {
+  it("registers what had already ended instead of taking it back, keeping its staged copy until then", async () => {
+    // `a` was uploaded a moment before Stop, `b` is still on its way.
+    const rows = [queuedRow("a", "j1", "/s/a"), queuedRow("b", "j2", "/s/b")];
+    ledger.listByStatus.mockResolvedValueOnce(rows);
+    native.pending.mockResolvedValueOnce([{ jobId: "j1", state: "done" }, { jobId: "j2", state: "running" }]);
     native.drain.mockResolvedValueOnce([{ jobId: "j1", ok: true }]);
-    ledger.getByJobIds.mockResolvedValueOnce([queuedRow("a", "j1", "/s/a")]);
-    api.completeDirect.mockResolvedValueOnce({ completed: [], refused: [{ session_id: "j1", code: "not_uploaded", error: "" }] });
-    await settleFinishedJobs();
+    ledger.getByJobIds.mockResolvedValueOnce([rows[0]]);
+    api.completeDirect.mockResolvedValueOnce({ completed: [{ session_id: "j1", file_id: "f1", version: 1, size_bytes: 1 }], refused: [] });
 
-    ledger.listByStatus.mockResolvedValueOnce([queuedRow("a", "j1", "/s/a")]);
-    native.pending.mockResolvedValueOnce([]);
     await cancelQueuedJobs("w1");
 
-    // Nothing left to ask about, so a settle with an empty drain does no work.
-    native.drain.mockResolvedValueOnce([]);
-    ledger.getByJobIds.mockClear();
-    expect(await settleFinishedJobs()).toEqual({ uploaded: 0, requeued: 0 });
-    expect(ledger.getByJobIds).not.toHaveBeenCalled();
+    expect(native.cancel).toHaveBeenCalledWith(["j2"]);
+    expect(ledger.requeueToPending.mock.calls.map((c) => c[1])).toEqual(["b"]);
+    expect(ledger.setStatus).toHaveBeenCalledWith("w1", "a", "uploaded", { remoteFileId: "f1" });
+    expect(native.removeStaged.mock.calls.map((c) => c[0])).toEqual([["/s/b"], ["/s/a"]]);
+  });
+
+  it("leaves an upload the server is still registering queued, to be asked about again", async () => {
+    native.drain.mockResolvedValueOnce([{ jobId: "j1", ok: true }]);
+    ledger.getByJobIds.mockResolvedValue([queuedRow("a", "j1", "/s/a")]);
+    api.completeDirect.mockResolvedValue({ completed: [], refused: [{ session_id: "j1", code: "busy", error: "" }] });
+    await settleFinishedJobs();
+    ledger.listByStatus.mockResolvedValueOnce([queuedRow("a", "j1", "/s/a")]);
+    await cancelQueuedJobs("w1");
+    expect(ledger.requeueToPending).not.toHaveBeenCalled();
+    expect(native.removeStaged).not.toHaveBeenCalled();
+  });
+});
+
+describe("an upload whose answer was lost", () => {
+  const stored = { completed: [{ session_id: "j1", file_id: "f1", version: 1, size_bytes: 1, already_completed: true }], refused: [] };
+
+  it("a job that is gone ends as uploaded when the server has the file, and is not sent again", async () => {
+    ledger.listByStatus.mockResolvedValueOnce([queuedRow("a", "j1", "/s/a", { fingerprint: "fpa", created_at: 7 }), queuedRow("b", "j2", "/s/b")]);
+    api.completeDirect.mockResolvedValueOnce({ ...stored, refused: [{ session_id: "j2", code: "not_uploaded", error: "" }] });
+    expect(await reconcileQueuedRows()).toBe(1);
+    expect(api.completeDirect).toHaveBeenCalledTimes(1);
+    expect(api.completeDirect.mock.calls[0][0][0]).toEqual({ session_id: "j1", fingerprint: "fpa", source_created_at: 7, source_modified_at: 7 });
+    expect(ledger.setStatus).toHaveBeenCalledWith("w1", "a", "uploaded", { remoteFileId: "f1" });
+    expect(queueDeleteAfterBackup).toHaveBeenCalledWith("a");
+    expect(ledger.requeueToPending.mock.calls.map((c) => c[1])).toEqual(["b"]);
+    expect(native.removeStaged).toHaveBeenCalledWith(["/s/a", "/s/b"]);
+  });
+
+  it.each([["is offline", new ApiError("Network", 0)], ["is down", new ApiError("Oops", 503)]])("a job that is gone stays queued while the server %s", async (_n, error) => {
+    ledger.listByStatus.mockResolvedValue([queuedRow("a", "j1", "/s/a")]);
+    api.completeDirect.mockRejectedValueOnce(error).mockResolvedValueOnce(stored);
+    expect(await reconcileQueuedRows()).toBe(0);
+    expect(ledger.requeueToPending).not.toHaveBeenCalled();
+    expect(native.removeStaged).not.toHaveBeenCalled();
+    await reconcileQueuedRows();
+    expect(ledger.setStatus).toHaveBeenCalledWith("w1", "a", "uploaded", { remoteFileId: "f1" });
+  });
+
+  it("a call the server refuses outright does not keep the row queued for good", async () => {
+    ledger.listByStatus.mockResolvedValueOnce([queuedRow("a", "j1", "/s/a")]);
+    api.completeDirect.mockRejectedValueOnce(new ApiError("Not found", 404));
+    expect(await reconcileQueuedRows()).toBe(1);
+  });
+
+  it("a failed job is asked about too, and one the server cannot be asked about is kept and not counted as unread", async () => {
+    let held = [{ jobId: "j1", ok: false, error: "The network connection was lost." }];
+    native.drainKeep = jest.fn(async () => held);
+    native.ack = jest.fn(async (ids: string[]) => { held = held.filter((h) => !ids.includes(h.jobId)); });
+    native.pending.mockImplementation(async () => held.map((h) => ({ jobId: h.jobId, state: "failed" })));
+    ledger.getByJobIds.mockResolvedValue([queuedRow("a", "j1", "/s/a")]);
+    try {
+      api.completeDirect.mockRejectedValueOnce(new ApiError("Network", 0)).mockResolvedValueOnce(stored);
+      expect(await settleFinishedJobs()).toEqual({ uploaded: 0, requeued: 0 });
+      expect(held).toHaveLength(1);
+      expect(await hasUnsettledResults()).toBe(false);
+      expect(await settleFinishedJobs()).toEqual({ uploaded: 1, requeued: 0 });
+      expect(held).toHaveLength(0);
+      expect(ledger.requeueToPending).not.toHaveBeenCalled();
+      expect(native.removeStaged).toHaveBeenCalledWith(["/s/a"]);
+    } finally {
+      delete (native as Record<string, unknown>).drainKeep;
+      delete (native as Record<string, unknown>).ack;
+    }
+  });
+});
+
+describe("photos the in-process engine is uploading", () => {
+  afterEach(() => { __resetBackupCompletion(); useUploadStore.setState({ items: [] } as never); });
+
+  it("are left out of the batch, which lists past them to fill its room", async () => {
+    registerBackupUpload("bk_1", "w1", "a");
+    registerBackupUpload("bk_2", "w2", "b"); // the same photo, for another workspace
+    useUploadStore.setState({ items: [{ id: "bk_1", status: "uploading" }, { id: "bk_2", status: "queued" }] } as never);
+    ledger.listPlannable.mockResolvedValueOnce([row("a", "a.jpg", 1), row("b", "b.jpg", 2)]);
+    const out = await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY, maxFiles: 5 });
+    expect(ledger.listPlannable.mock.calls[0][1]).toBe(6);
+    expect(native.stage.mock.calls[0][0]).toEqual([{ localId: "b", kind: "original" }]);
+    expect(out.exhausted).toBe(true);
   });
 });
 
@@ -1872,5 +1958,133 @@ describe("clearBackgroundUploads", () => {
     expect(native.cancel).not.toHaveBeenCalled();
     expect(ledger.getByJobIds).not.toHaveBeenCalled();
     expect(native.removeStaged).not.toHaveBeenCalled();
+  });
+});
+
+describe("a session the server finished by itself", () => {
+  const expired = () => queuedRow("a", "j1", "/s/a", { expires_at: Math.floor(Date.now() / 1000) - 10 });
+  beforeEach(() => {
+    ledger.listByStatus.mockResolvedValueOnce([expired()]);
+    native.pending.mockResolvedValue([{ jobId: "j1", state: "queued" }]);
+  });
+  afterEach(() => { native.pending.mockResolvedValue([]); });
+
+  it("is confirmed with what only the phone knows, before the row is uploaded", async () => {
+    (resignDirect as jest.Mock).mockResolvedValueOnce({ uploads: [], refused: [{ session_id: "j1", code: "completed", file_id: "file_1" }] });
+    api.completeDirect.mockResolvedValueOnce({ completed: [{ session_id: "j1", file_id: "file_1", version: 1, size_bytes: 1, already_completed: true }], refused: [] });
+    api.completeDirect.mockClear();
+    expect(await reconcileQueuedRows()).toBe(0);
+    const row = expired();
+    expect(api.completeDirect).toHaveBeenCalledTimes(1);
+    expect(api.completeDirect).toHaveBeenCalledWith([{ session_id: "j1", fingerprint: row.fingerprint ?? null, source_created_at: row.created_at, source_modified_at: row.created_at }]);
+    expect(ledger.setStatus).toHaveBeenCalledWith("w1", "a", "uploaded", { remoteFileId: "file_1" });
+  });
+
+  it("is uploaded all the same when the confirmation gets no answer", async () => {
+    (resignDirect as jest.Mock).mockResolvedValueOnce({ uploads: [], refused: [{ session_id: "j1", code: "completed", file_id: "file_1" }] });
+    api.completeDirect.mockRejectedValueOnce(new Error("Network request failed"));
+    expect(await reconcileQueuedRows()).toBe(0);
+    expect(ledger.setStatus).toHaveBeenCalledWith("w1", "a", "uploaded", { remoteFileId: "file_1" });
+    expect(ledger.requeueToPending).not.toHaveBeenCalled();
+  });
+
+  it("is uploaded, with its file, and nothing is sent again", async () => {
+    (resignDirect as jest.Mock).mockResolvedValueOnce({ uploads: [], refused: [{ session_id: "j1", code: "completed", error: "Upload session is already completed", file_id: "file_1" }] });
+    expect(await reconcileQueuedRows()).toBe(0);
+    expect(ledger.setStatus).toHaveBeenCalledWith("w1", "a", "uploaded", { remoteFileId: "file_1" });
+    expect(queueDeleteAfterBackup).toHaveBeenCalledWith("a");
+    expect(native.cancel).toHaveBeenCalledWith(["j1"]);
+    expect(native.removeStaged).toHaveBeenCalledWith(["/s/a"]);
+    expect(ledger.requeueToPending).not.toHaveBeenCalled();
+    expect(native.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("without the file's id, the next settle asks for it", async () => {
+    (resignDirect as jest.Mock).mockResolvedValueOnce({ uploads: [], refused: [{ session_id: "j1", code: "completed" }] });
+    expect(await reconcileQueuedRows()).toBe(0);
+    expect(ledger.setStatus).not.toHaveBeenCalled();
+    expect(ledger.requeueToPending).not.toHaveBeenCalled();
+    native.pending.mockResolvedValue([]);
+    ledger.getByJobIds.mockResolvedValueOnce([expired()]);
+    api.completeDirect.mockResolvedValueOnce({ completed: [{ session_id: "j1", file_id: "file_1", version: 1, size_bytes: 1, already_completed: true }], refused: [] });
+    expect(await settleFinishedJobs()).toEqual({ uploaded: 1, requeued: 0 });
+    expect(ledger.setStatus).toHaveBeenCalledWith("w1", "a", "uploaded", { remoteFileId: "file_1" });
+  });
+});
+
+describe("a window taken back in the middle of a batch", () => {
+  it.each([["a bounded window", () => Date.now() + 60_000], ["a session without a deadline", () => Number.POSITIVE_INFINITY]] as const)(
+    "%s: the call in flight is dropped and the exports stay on their rows", async (_n, deadline) => {
+      const abort = new AbortController();
+      ledger.listPlannable.mockResolvedValueOnce([row("a", "a.jpg", 1)]);
+      native.stage.mockResolvedValueOnce({ staged: [{ localId: "a", kind: "original", path: "/s/a", size: 10, filename: "a.jpg", mime: "image/jpeg" }], failed: [] });
+      api.initBatch.mockImplementationOnce(() => { abort.abort(); return new Promise(() => {}); });
+      const out = await queueNextBatch("w1", { deadlineMs: deadline(), signal: abort.signal });
+      expect(out.queued).toBe(0);
+      expect(ledger.setStagedPath).toHaveBeenCalledWith("w1", "a", "/s/a");
+      expect(native.enqueue).not.toHaveBeenCalled();
+      expect(native.removeStaged).not.toHaveBeenCalled();
+      expect(ledger.bumpAttempts).not.toHaveBeenCalled();
+    });
+
+  it("stages no further files once it is gone", async () => {
+    const abort = new AbortController();
+    ledger.listPlannable.mockResolvedValueOnce(Array.from({ length: 30 }, (_, i) => row(`p${i}`, `p${i}.jpg`, i)));
+    native.stage.mockImplementationOnce(async () => { abort.abort(); return { staged: [], failed: [] }; });
+    await queueNextBatch("w1", { deadlineMs: Date.now() + 600_000, signal: abort.signal });
+    expect(native.stage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a ledger shared with the photo library's extension", () => {
+  const photo = (id: string, size = 10) => ({ localId: id, kind: "original", path: `/s/${id}`, size, filename: `${id}.jpg`, mime: "image/jpeg" });
+  const session = (id: string) => ({ client_ref: id, session_id: `j_${id}`, url: `https://r2/${id}`, headers: {}, expires_at: 1 });
+  beforeEach(() => { ledger.isLedgerShared.mockResolvedValue(true); ledger.leaseRows.mockReset().mockImplementation(async (_ws: string, ids: string[]) => ids); });
+  afterEach(() => { ledger.isLedgerShared.mockResolvedValue(false); });
+
+  it("exports only the rows it got, for the window and ten minutes, and lets go of them after", async () => {
+    const now = Date.now();
+    ledger.listPlannable.mockResolvedValueOnce([row("a", "a.jpg", 1), row("ext", "ext.jpg", 2)]);
+    ledger.leaseRows.mockResolvedValueOnce(["a"]);
+    ledger.getAssetsBulk.mockResolvedValueOnce(new Map([["ext", { ...row("ext", "ext.jpg", 2), status: "pending", lease_owner: "ext", lease_until: now + 60_000 }]]));
+    native.stage.mockResolvedValueOnce({ staged: [photo("a")], failed: [] });
+    api.initBatch.mockResolvedValueOnce({ uploads: [session("a")], refused: [] });
+    const budget = bounded(now);
+    expect(await queueNextBatch("w1", budget)).toMatchObject({ queued: 1, planned: 1, exhausted: false });
+    expect(ledger.leaseRows).toHaveBeenCalledWith("w1", ["a", "ext"], "app", budget.hardEndMs + 10 * 60_000);
+    expect(native.stage.mock.calls[0][0]).toEqual([{ localId: "a", kind: "original" }]);
+    expect(ledger.releaseLeases).toHaveBeenLastCalledWith("app", { workspaceId: "w1", localIds: ["a"] });
+  });
+
+  it("lets go when the batch throws, and keeps a large file it handed to the caller", async () => {
+    await batchWithFailingInit(new Error("down"));
+    expect(ledger.releaseLeases).toHaveBeenLastCalledWith("app", { workspaceId: "w1", localIds: ["a"] });
+    ledger.releaseLeases.mockClear();
+    ledger.listPlannable.mockResolvedValueOnce([row("big", "big.jpg", 1)]);
+    native.stage.mockResolvedValueOnce({ staged: [photo("big", 5 * 1024 ** 3)], failed: [] });
+    const out = await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
+    expect(out.large).toHaveLength(1);
+    expect(ledger.releaseLeases).not.toHaveBeenCalledWith("app", expect.objectContaining({ localIds: expect.arrayContaining(["big"]) }));
+    releaseStagedLarge(["/s/big"]);
+  });
+
+  it("drops the motion half the extension took while it was being exported", async () => {
+    ledger.listPlannable.mockResolvedValueOnce([row("a", "a.jpg", 1)]);
+    native.stage.mockResolvedValueOnce({ staged: [photo("a")], failed: [] })
+      .mockResolvedValueOnce({ staged: [{ ...photo("a"), kind: "pairedVideo", path: "/s/a.MOV", filename: "a.MOV", mime: "video/quicktime" }], failed: [] });
+    ledger.leaseRows.mockImplementation(async (_ws: string, ids: string[]) => ids.filter((id) => id !== "a#video"));
+    ledger.getAssetsBulk.mockResolvedValueOnce(new Map()).mockResolvedValueOnce(new Map([["a#video", { status: "uploaded" }]]));
+    api.initBatch.mockResolvedValueOnce({ uploads: [session("a")], refused: [] });
+    expect((await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY })).queued).toBe(1);
+    expect(api.initBatch).toHaveBeenCalledTimes(1);
+    expect(native.removeStaged).toHaveBeenCalledWith(["/s/a.MOV"]);
+  });
+
+  it("a late result for a row the extension has finished changes nothing", async () => {
+    native.drain.mockResolvedValueOnce([{ jobId: "j1", ok: false, httpStatus: 403 }]);
+    ledger.getByJobIds.mockResolvedValueOnce([queuedRow("a", "j1", "/s/a", { status: "uploaded", ext_job_id: "J" })]);
+    expect(await settleFinishedJobs()).toEqual({ uploaded: 0, requeued: 0 });
+    expect(ledger.requeueToPending).not.toHaveBeenCalled();
+    expect(ledger.setStatus).not.toHaveBeenCalled();
   });
 });

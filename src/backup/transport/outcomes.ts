@@ -1,6 +1,6 @@
 import { ApiError } from "@/api";
 import { NoAnswerError, UploadHttpError } from "@/upload/uploadError";
-import { WRITES_PAUSED_CODE, WRITES_PAUSED_DEFAULT_RETRY_S, WRITES_PAUSED_MARKER, WritesPausedError } from "../directApi";
+import { SESSION_COMPLETED_CODE, WRITES_PAUSED_CODE, WRITES_PAUSED_DEFAULT_RETRY_S, WRITES_PAUSED_MARKER, WritesPausedError } from "../directApi";
 
 /**
  * One reading of every failed outcome the backup engine sees.
@@ -53,6 +53,17 @@ export const COMPLETE_REOPEN_CODES = ["not_found", "not_pending"] as const;
 /** Resign refusals: the session is gone (open it again) or ours to retry. */
 export const RESIGN_REOPEN_CODES = ["not_found", "not_pending", "expired"] as const;
 export const RESIGN_RETRY_CODES = ["not_started", "busy"] as const;
+/**
+ * The server finished this session itself, so the file is stored and the row
+ * is uploaded. Ask this BEFORE `classifyOutcome`: it is not a failure, and the
+ * verdict below is only a fallback for a caller that did not.
+ *
+ * The other half of the same situation never gets here at all: complete-direct
+ * lists such a session under `completed`, with `already_completed: true`.
+ */
+export function isCompletedElsewhere(code: string | null | undefined): boolean {
+  return lower(code) === SESSION_COMPLETED_CODE;
+}
 /** Init-batch refusal codes that say "not now" rather than "no". */
 export const INIT_WAIT_CODES = ["not_started", "race", "busy"] as const;
 /** Staging outcomes that are about the window or the device, not the file. */
@@ -177,6 +188,10 @@ export function classifyOutcome(input: OutcomeInput): Outcome {
 
   // The server holds writes for a while and said for how long. Never a strike.
   if (writesPaused) return { verdict: "wait", reason: "writes_paused", holdMs: holdFromRetryAfter(retryAfterS, DEFAULT_BUSY_HOLD_MS) };
+
+  // Not a failure: see isCompletedElsewhere. Charged so that a caller which
+  // never asks cannot come back to the same finished session for good.
+  if (isCompletedElsewhere(code)) return { verdict: "charge", reason: "completed_elsewhere" };
 
   // A presigned URL that ran out answers the PUT with 403 ("Forbidden",
   // "AccessDenied"): the link expired, the file is fine. Read before the fatal

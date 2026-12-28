@@ -53,6 +53,22 @@ describe("reportWake", () => {
     for (const w of ["skipped-locked", "Deadline", "ran!", "-x-"]) expect(telemetryWord(w)).toMatch(/^[a-z][a-z0-9_]{0,31}$/);
   });
 
+  it("tells of a day of the photo library's own uploads, at the time given, and keeps a day without a run out of the history", async () => {
+    await reportWake({ windowKind: "extension", settled: 12, queued: 40, outcome: "ran", at: 1_699_999_000 });
+    expect(mockRecordRun).toHaveBeenCalledWith(expect.objectContaining({ window_kind: "extension", settled: 12, queued: 40, at: 1_699_999_000 }));
+    expect((mockApiRequest.mock.calls[0][1] as { body: Record<string, unknown> }).body).toMatchObject({ window_kind: "extension", at: 1_699_999_000 });
+    await reportWake({ windowKind: "extension", outcome: "idle", history: false });
+    expect(mockRecordRun).toHaveBeenCalledTimes(1);
+    expect(mockApiRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("names what started an Android worker in the word it sends, not in the history", async () => {
+    await reportWake({ windowKind: "worker", outcome: "ran", source: "media" });
+    expect((mockApiRequest.mock.calls[0][1] as { body: Record<string, unknown> }).body).toMatchObject({ window_kind: "worker", outcome: "ran_media" });
+    expect(mockRecordRun).toHaveBeenCalledWith(expect.objectContaining({ outcome: "ran" }));
+    expect(telemetryWord("skipped-no-workspace_periodic")).toMatch(/periodic$/);
+  });
+
   it("sends nothing when usage data is off or not yet read", async () => {
     for (const consent of ["denied", "unknown"] as const) {
       useAnalyticsConsent.setState({ consent, hydrated: true });

@@ -6,6 +6,8 @@ import { Screen } from "@/ui/Screen";
 import { HIDDEN_SWITCH, SettingsRow, ToggleArea } from "@/ui/SettingsRow";
 import { ActionSheet, type SheetAction } from "@/ui/ActionSheet";
 import { useBackupSettings } from "@/backup/settings";
+import { RemindersRow } from "@/backup/ui/RemindersRow";
+import { SystemUploadsRow } from "@/backup/ui/SystemUploadsRow";
 import { useWorkspaces } from "@/files/hooks";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { formatBytes } from "@/lib/format";
@@ -178,6 +180,8 @@ export default function BackupSettingsScreen() {
           <Text accessibilityRole="header" className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">{t("backup.heading.whenToBackUp")}</Text>
           <View className="rounded-lg border border-border bg-card">
             <Row label={t("backup.label.automaticBackup")} value={settings.autoBackup} onChange={onAutoBackup} testID="backup-auto" border />
+            <SystemUploadsRow border />
+            <RemindersRow border />
             <Row label={t("backup.label.wiFiOnly")} value={settings.wifiOnly} onChange={(v) => update({ wifiOnly: v })} testID="backup-wifi-only" border />
             <Row
               label={t("backup.label.onlyWhileCharging")}

@@ -19,7 +19,9 @@ import { personasHeadlessTask } from "./src/personas/device/background";
 // process that never mounts the React tree (app/_layout.tsx, which also
 // imports this module, is not evaluated there). The task has to be defined
 // before TaskManager hands the event over, so the module runs at startup here
-// as well. Importing it twice is harmless: defineBackupTask() is idempotent.
+// as well. It also subscribes to the windows our own scheduler opens (the
+// Android worker's, iOS's charge and refresh windows), which are buffered
+// natively until something listens. Importing it twice is harmless: defineBackupTask() is idempotent.
 import "./src/backup/background";
 
 // Must be registered at module scope, before any UI mounts - RNTP spawns this
@@ -33,6 +35,12 @@ TrackPlayer.registerPlaybackService(() => playbackService);
 // a cold background start on either platform listens before native flushes
 // the window it buffered.
 AppRegistry.registerHeadlessTask("DosyaPersonasRead", () => personasHeadlessTask);
+
+// Android: held by the backup worker for as long as its window is open. It does
+// nothing itself. React Native fires no timers in the background without an
+// active headless task, and every deadline in the window is a timer. The native
+// side finishes it when the window ends.
+AppRegistry.registerHeadlessTask("DosyaBackupWindow", () => () => new Promise(() => {}));
 
 // No-op on Android (isCarPlaySupported() gates it internally). On iOS this
 // registers the CarPlay connect/disconnect handlers before any UI mounts, so

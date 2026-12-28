@@ -15,6 +15,7 @@ import { toast } from "@/ui/toast";
 
 jest.mock("@/backup/ledger", () => ({
   countByStatus: jest.fn(async () => ({ pending: 2, queued: 0, uploaded: 5, skipped_large: 0, error: 1 })),
+  getExtensionProgress: jest.fn(async () => ({ lastRunAt: 1, jobLimit: 50, queued: 4, completed24h: 30, stoppedReason: null })),
 }));
 jest.mock("@/backup/transport/backgroundTransport", () => ({
   queuedJobCount: jest.fn(async () => 0),
@@ -26,6 +27,9 @@ jest.mock("@/backup/transport/backgroundTransport", () => ({
 // captured listener so a test can assert it was actually torn down.
 const mockNativeListeners: Record<string, (p: never) => void> = {};
 const mockNativePresent = { value: false };
+// The extension iOS 26.1 runs for us: absent unless a test says otherwise.
+const mockSystemUploads = { available: false, enabled: false, staysOnWifi: false };
+const mockScheduleCharge = jest.fn(async () => false);
 const mockNative = {
   addListener: jest.fn((event: string, fn: (p: never) => void) => {
     mockNativeListeners[event] = fn;
@@ -34,7 +38,12 @@ const mockNative = {
 };
 jest.mock("../../modules/dosya-background-upload", () => ({
   backgroundUploadNative: () => (mockNativePresent.value ? mockNative : null),
+  scheduleChargeWindowSafe: () => mockScheduleCharge(),
+  photosUploadExtensionAvailableSafe: () => mockSystemUploads.available,
+  photosUploadExtensionStaysOnWifiSafe: () => mockSystemUploads.staysOnWifi,
+  photosUploadExtensionStateSafe: async () => ({ enabled: mockSystemUploads.enabled }),
 }));
+jest.mock("@/backup/reminders", () => ({ startBackupReminders: jest.fn(), syncBackupReminders: jest.fn(async () => {}) }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
 // The phone's own settings that stop background work. Healthy by default
 // (charger on, Low Power Mode off, no blocks, not a Samsung) so every
@@ -151,6 +160,8 @@ beforeEach(() => {
   usePacing.setState({ thermal: "nominal", charging: true, connected: true, onWifi: true, policyOverride: { wifi: false, charging: false } });
   transport.queuedJobCount.mockResolvedValue(0);
   mockNativePresent.value = false;
+  Object.assign(mockSystemUploads, { available: false, enabled: false, staysOnWifi: false });
+  (isPhotoAccessLimited as jest.Mock).mockResolvedValue(false);
   for (const k of Object.keys(mockNativeListeners)) delete mockNativeListeners[k];
 });
 
@@ -1020,5 +1031,84 @@ describe("BackupScreen - background upload progress (native present)", () => {
     await screen.findByTestId("backup-background-hint");
 
     expect(screen.queryByTestId("stat-speed")).toBeNull();
+  });
+});
+
+describe("BackupScreen - tonight", () => {
+  it("offers the overnight screen while files are left and the engine is idle", async () => {
+    render(<BackupScreen />);
+    fireEvent.press(await screen.findByTestId("backup-tonight"));
+    expect(mockRouterPush).toHaveBeenCalledWith("/backup-overnight");
+  });
+
+  it("hides it while a backup is running", async () => {
+    useBackupRun.setState({ phase: "uploading", workspaceName: "Personal", startedAt: 1 });
+    render(<BackupScreen />);
+    await screen.findByTestId("backup-stop");
+    await screen.findByTestId("count-uploaded");
+    expect(screen.queryByTestId("backup-tonight")).toBeNull();
+  });
+
+  it("hides it until photo access is granted", async () => {
+    (hasPhotoAccess as jest.Mock).mockResolvedValue(false);
+    render(<BackupScreen />);
+    await screen.findByTestId("attention-photo-access");
+    expect(screen.queryByTestId("backup-tonight")).toBeNull();
+  });
+
+  it("says the charge window is set only after iOS accepted the request", async () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true } });
+    mockScheduleCharge.mockResolvedValueOnce(true);
+    const view = render(<BackupScreen />);
+    expect(await screen.findByTestId("attention-charge-window")).toBeTruthy();
+    view.unmount();
+
+    mockScheduleCharge.mockClear();
+    render(<BackupScreen />);
+    await screen.findByTestId("backup-tonight");
+    await waitFor(() => expect(mockScheduleCharge).toHaveBeenCalled());
+    expect(screen.queryByTestId("attention-charge-window")).toBeNull();
+  });
+
+  it("starts the reminders when the tab opens", async () => {
+    render(<BackupScreen />);
+    await screen.findByTestId("backup-tonight");
+    const { startBackupReminders, syncBackupReminders } = jest.requireMock("@/backup/reminders");
+    expect(startBackupReminders).toHaveBeenCalled();
+    expect(syncBackupReminders).toHaveBeenCalled();
+  });
+});
+
+describe("BackupScreen - uploads iOS makes on its own", () => {
+  const offered = { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true, hostUpload: { enabled: true, checkedAt: 1 } };
+
+  it("shows the row with its count while iOS has them", async () => {
+    Object.assign(mockSystemUploads, { available: true, staysOnWifi: true, enabled: true });
+    useBackupSettings.setState({ settings: offered });
+    render(<BackupScreen />);
+    expect(await screen.findByTestId("system-uploads")).toBeTruthy();
+    expect(screen.getByTestId("system-uploads-count")).toHaveTextContent("Uploaded in the last 24 hours: 30 · Handed to iOS: 4");
+  });
+
+  it("stays away where the server does not offer them", async () => {
+    Object.assign(mockSystemUploads, { available: true, staysOnWifi: true, enabled: true });
+    useBackupSettings.setState({ settings: { ...offered, hostUpload: { enabled: false, checkedAt: 1 } } });
+    render(<BackupScreen />);
+    await screen.findByTestId("backup-now");
+    await act(async () => {});
+    expect(screen.queryByTestId("system-uploads")).toBeNull();
+  });
+
+  it("asks for the whole library in the one access row, and opens the phone's settings", async () => {
+    Object.assign(mockSystemUploads, { available: true, staysOnWifi: true, enabled: false });
+    (isPhotoAccessLimited as jest.Mock).mockResolvedValue(true);
+    useBackupSettings.setState({ settings: offered });
+    const open = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
+    render(<BackupScreen />);
+    expect(await screen.findByText(/Background uploads need access to your whole library/)).toBeTruthy();
+    expect(screen.queryByTestId("system-uploads")).toBeNull();
+    fireEvent.press(screen.getByTestId("attention-limited-access"));
+    expect(open).toHaveBeenCalled();
+    open.mockRestore();
   });
 });

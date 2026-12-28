@@ -8,6 +8,7 @@ import { useColorTheme } from "@/theme/useColorTheme";
 import { useBackupSettings } from "@/backup/settings";
 import { DEFAULT_BACKUP_FILTERS, type BackupMediaType } from "@/backup/filters";
 import { ensureAlbumDefaults } from "@/backup/albumDefaults";
+import { BatteryGuidance } from "@/backup/ui/BatteryGuidance";
 import { useWorkspaceStorage } from "@/files/hooks";
 import { formatBytes } from "@/lib/format";
 import { formatNumber } from "@/lib/format-locale";
@@ -252,6 +253,8 @@ export function ChooseStep({
           <View className={`h-6 w-6 rounded-full bg-card ${mobileData ? "self-end" : "self-start"}`} />
         </Pressable>
       </View>
+
+      <BatteryGuidance />
 
       <Text className="mb-2 mt-6 text-base text-foreground" style={{ fontFamily: fonts.medium }}>{t("onboarding.label.howFarBack")}</Text>
       <View className="flex-row gap-1 rounded-xl bg-secondary p-1">

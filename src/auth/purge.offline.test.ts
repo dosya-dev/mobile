@@ -38,6 +38,8 @@ jest.mock("@/backup/orchestrator", () => ({
   whenRunIdle: jest.fn(async () => {}), stopBackup: jest.fn() }));
 jest.mock("@/backup/ledger", () => ({ clearLedger: jest.fn(async () => {}) }));
 jest.mock("@/backup/transport/backgroundTransport", () => ({ clearBackgroundUploads: jest.fn(async () => {}) }));
+jest.mock("@/backup/reminders", () => ({ syncBackupReminders: jest.fn(async () => {}) }));
+jest.mock("@/backup/hostUpload", () => ({ forgetHostUpload: jest.fn(async () => {}) }));
 jest.mock("@/backup/history", () => ({ clearHistory: jest.fn(async () => {}) }));
 jest.mock("@/backup/settings", () => ({ resetBackupSettings: jest.fn(async () => {}) }));
 jest.mock("@/contacts/backupContacts", () => ({ clearContactsBackupState: jest.fn(async () => {}) }));

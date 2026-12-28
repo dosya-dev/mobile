@@ -7,8 +7,10 @@ import { stopAndClear } from "@/player/controller";
 import { stopBackup } from "@/backup/orchestrator";
 import { clearLedger } from "@/backup/ledger";
 import { clearBackgroundUploads } from "@/backup/transport/backgroundTransport";
+import { forgetHostUpload } from "@/backup/hostUpload";
 import { clearHistory } from "@/backup/history";
 import { resetBackupSettings } from "@/backup/settings";
+import { syncBackupReminders } from "@/backup/reminders";
 import { clearContactsBackupState } from "@/contacts/backupContacts";
 import { resetBackupCompletionState } from "@/backup/completion";
 import { clearBackupAlertReport } from "@/backup/alertReport";
@@ -150,6 +152,10 @@ export async function purgeAccountData(accountId: string | null): Promise<void> 
     // staged paths), the settings and the active workspace (which ledgers to
     // ask) - all of which later steps below wipe.
     () => clearBackgroundUploads(),
+    // The photo library's extension uploads without the app: off, and its
+    // credentials gone. Its token was revoked before the session was dropped
+    // (startAutoBackupTriggers), which is too late to do here.
+    () => forgetHostUpload(),
     // Not implied by stopBackup: this is account state, and a "back up over
     // mobile data this time" grant must never be inherited by the next
     // account signing in on this device.
@@ -178,6 +184,7 @@ export async function purgeAccountData(accountId: string | null): Promise<void> 
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     () => (require("@/vault/store") as typeof import("@/vault/store")).lockVaultForPurge(accountId ?? ""),
     () => resetBackupSettings(),
+    () => syncBackupReminders(), // reminders are off now: takes the scheduled notifications away
     () => clearContactsBackupState(),
     () => clearLedger(),
     () => clearHistory(),

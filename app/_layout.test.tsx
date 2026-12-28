@@ -64,6 +64,7 @@ jest.mock("@/lib/queryPersist", () => ({
 // Launch-time sweep of the transient (locked / view-only) download area.
 jest.mock("@/files/cacheControl", () => ({ sweepSessionCaches: jest.fn(async () => {}) }));
 jest.mock("@/backup/alerts", () => ({ startBackupAlerts: jest.fn() }));
+jest.mock("@/backup/reminders", () => ({ startBackupReminders: jest.fn() }));
 jest.mock("@/auth/purge", () => ({ purgeAccountData: jest.fn(async () => {}), pendingOfflinePurge: jest.fn(() => null) }));
 jest.mock("@/filesProvider/link", () => ({ linkFilesProvider: jest.fn(async () => {}) }));
 // The RULE (which drop reasons justify destroying account data) is covered in

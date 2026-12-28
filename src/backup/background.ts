@@ -16,15 +16,28 @@ import { whenCompletionsRecorded } from "./completion";
 import { useBackupRun } from "./runState";
 import { flushPendingBackupService, stopBackupService } from "./foregroundService";
 import type { ScannedAsset } from "./scanner";
-import { backgroundUploadNative, STAGING_MAX_FILES, type BackgroundUploadNative } from "../../modules/dosya-background-upload";
+import {
+  backgroundUploadNative, chargeWindowDoneSafe, onChargeWindow, onChargeWindowExpiring, scheduleChargeWindowSafe, scheduleRefreshSafe,
+  STAGING_MAX_FILES, type BackgroundUploadNative, type ChargeWindowEvent,
+} from "../../modules/dosya-background-upload";
+import {
+  armMediaTriggerSafe, cancelWorkerSafe, isBackupWorkerAvailable, onWorkerWindow, scheduleWorkerSafe, workerWindowDoneSafe,
+  workerWindowRemainingMsSafe, type WorkerWindowEvent,
+} from "../../modules/dosya-backup-service";
+import { deleteItem, getItem, setItem } from "@/lib/keychain";
+import { countUploads, isOvernightSessionActive } from "./overnight";
+import { signOutHostUpload, syncHostUpload, syncHostUploadDaily, watchHostUpload } from "./hostUpload";
 import { ensureI18n } from "@/lib/i18n";
 import { useWorkspaceStore } from "@/files/workspaceStore";
-import { getAccessToken, useAuthStore } from "@/auth/authStore";
+import { getAccessToken, onBeforeSignOut, useAuthStore } from "@/auth/authStore";
 import { useUploadStore } from "@/upload/store";
-import { drainPump, setBackupPumpDeadline } from "@/upload/controller";
+import { closeBackupPumpWindow, drainPump, setBackupPumpDeadline } from "@/upload/controller";
 import { useUploadBlock, hydrateUploadBlock } from "@/upload/uploadBlock";
 import { usePacing } from "@/upload/pacing";
-import { reportWake, type WindowKind } from "./telemetry";
+import { reportWake, type WakeReport, type WindowKind } from "./telemetry";
+import { syncBackupReminders } from "./reminders";
+
+export { runOvernightSession } from "./overnight";
 
 export const BACKUP_TASK = "dosya-backup-scan";
 
@@ -32,8 +45,9 @@ export const BACKUP_TASK = "dosya-backup-scan";
  * `skipped-locked`: the keychain could not be read (the phone has not been
  * unlocked since it booted), so nothing is known about the session or the
  * settings. Nothing is charged and nothing is stamped; the next wake looks
- * again. `skipped-busy`: a run was already in flight, so this pass did not
- * look at the library.
+ * again. `skipped-busy`: a run was already in flight (or the overnight session
+ * is open, which does this work itself), so this pass did not look at the
+ * library.
  */
 export type RunOutcome =
   | "ran" | "skipped-no-auth" | "skipped-locked" | "skipped-blocked" | "skipped-user-stopped"
@@ -48,6 +62,8 @@ export interface RunIfAllowedOptions {
   window?: RunWindow;
   /** The caller already settled the finished jobs in this window. */
   settled?: boolean;
+  /** Upload from this process, not through the system's transport. */
+  engine?: "in-process";
   /** Filled in with what the pass did, for the caller's wake report. */
   totals?: PassTotals;
 }
@@ -102,7 +118,7 @@ export async function runBackupIfAllowed(
   if (destinations.length === 0) return "skipped-no-workspace";
   // A window is the OS's few seconds with the native transport behind it;
   // the in-process engine has no such thing, so its holds end the pass.
-  const inWindow = opts.window != null && !!backgroundUploadNative();
+  const inWindow = opts.window != null && opts.engine !== "in-process" && !!backgroundUploadNative();
   let hold: PolicyHold | undefined;
   if (isAutoWorkHeld()) {
     if (!inWindow) return "skipped-policy"; // the next trigger picks it up
@@ -129,6 +145,9 @@ export async function runBackupIfAllowed(
     // Re-check the gates between destinations: a quota block or a manual Stop
     // during workspace A must not roll into workspace B.
     if (useUploadBlock.getState().reason || isManuallyStopped()) break;
+    // Between two passes of the overnight session no run is in flight, while
+    // its uploads are: a run of ours would hand the same files to the system.
+    if (isOvernightSessionActive()) break;
     const summary = await runBackup(workspaceId, undefined, {
       auto: true,
       // The caller's wall clock, not this run's: a wake-up window is shared by
@@ -138,6 +157,7 @@ export async function runBackupIfAllowed(
       ...(opts.window ? { window: opts.window } : {}),
       ...(opts.settled ? { settled: true } : {}),
       ...(hold ? { hold } : {}),
+      ...(opts.engine ? { engine: opts.engine } : {}),
       ...(targeted && targeted.length > 0 ? { targetedAssets: targeted } : {}),
     });
     if (!summary.skipped) {
@@ -274,13 +294,17 @@ async function holdingRelaunch<T>(fn: () => Promise<T>): Promise<T> {
     relaunchHolds -= 1;
     // And not while ANY run is in flight, whoever started it (see whenRunIdle).
     if (relaunchHolds === 0) {
+      // The next window is asked for while this one is still open.
+      const armed = armBackgroundWindows();
       void whenRunIdle().then(async () => {
+        await armed;
         if (relaunchHolds > 0) return;
         // Written before the window is given back: iOS may suspend the app
         // the moment it is.
         await flushWakeReport(relaunchWindow);
         if (relaunchHolds === 0) releaseRelaunchWindow();
       });
+      await armed;
     }
   }
 }
@@ -337,15 +361,22 @@ let relaunchWindow: RelaunchWindowState | null = null;
 /** Job events whose turn in the settle chain has not come yet. */
 let relaunchEventsWaiting = 0;
 
+/** Writes a background window down, then brings the reminders in line with what
+ * it left to do: both read the run history and the ledger. Never rejects. */
+async function recordWindow(report: WakeReport): Promise<void> {
+  await reportWake(report).catch(() => {});
+  await syncBackupReminders();
+}
+
 /** Reports a window once, however many events it had. Never rejects. */
 async function flushWakeReport(w: RelaunchWindowState | null): Promise<void> {
   const r = w?.report;
   if (!w || !r) return;
   w.report = null;
-  await reportWake({
+  await recordWindow({
     windowKind: r.kind, windowMs: w.remainingAtOpenMs, settled: r.settled,
     planned: r.planned, queued: r.queued, stagingMs: r.stagingMs, outcome: r.outcome,
-  }).catch(() => {});
+  });
 }
 
 /** The app is on the screen, or a tap away behind Face ID, Control Center or a call. */
@@ -470,7 +501,11 @@ async function relaunchWindowPass(kind: Extract<WindowKind, "relaunch" | "launch
 export function startBackgroundUploadEvents(): () => void {
   const native = backgroundUploadNative();
   if (!native) return () => {}; // Android / Expo Go: no background transport at all
+  listenForWindows();
   const sub = native.addListener("onJobFinished", () => {
+    // A charge window open now settles and plans by itself, with downloads
+    // allowed; a short top-up beside it would only get in its way.
+    if (chargeRun && !chargeRun.closed()) { chargeRun.nudge(); return; }
     // Held from the moment the event arrives, not when its turn in the settle
     // chain comes, so a queued link keeps the window open too.
     relaunchEventsWaiting += 1;
@@ -510,24 +545,422 @@ async function endsBefore(work: Promise<unknown>, deadlineMs: number): Promise<b
   }
 }
 
-/** Counts the backup files that finish uploading in this process from now on.
- * By id: a finished item is folded out of the store soon after, and one whose
- * stored size turned out wrong goes from done to error. */
-function countFinishedUploads(): { count: () => number; stop: () => void } {
-  const before = new Set(useUploadStore.getState().items.filter((i) => i.status === "done").map((i) => i.id));
-  const done = new Set<string>();
-  const stop = useUploadStore.subscribe((s) => {
-    for (const i of s.items) {
-      if (!i.id.startsWith("bk_") || before.has(i.id)) continue;
-      if (i.status === "done" && i.fileId) done.add(i.id);
-      else done.delete(i.id);
-    }
-  });
-  return { count: () => done.size, stop };
-}
-
 /** How long the handler waits for the last ledger writes before it returns. */
 const RECORD_GRACE_MS = 5_000;
+
+/** What a slot has done so far, for its report: readable at any moment, since
+ * the slot can be taken away in the middle of the work. */
+interface SlotStats { settled: number | null; totals: PassTotals; outcome: string }
+const newSlotStats = (): SlotStats => ({ settled: null, totals: noTotals(), outcome: "failed" });
+
+interface Slot {
+  window: RunWindow;
+  /** Epoch ms: no export and no upload starts past this. */
+  deadlineMs: number;
+  /** The same, read live, for a slot that can close early. */
+  deadline?: DeadlineRef;
+  /** Epoch ms until which uploads already on their way may finish. */
+  drainUntilMs?: number;
+  /** Resolves when the slot is taken back before its time. */
+  taken?: Promise<void>;
+  engine?: "in-process";
+}
+
+/** The work of a slot the OS gave: settle, wait for a launch pass, run, and
+ * let the in-process uploads finish inside it. */
+async function slotPass(slot: Slot, stats: SlotStats): Promise<void> {
+  const deadlineMs = (): number => slot.deadline?.deadlineMs ?? slot.deadlineMs;
+  const taken = slot.taken ?? new Promise<void>(() => {});
+  // First: the results of the jobs the LAST slot queued. Planning before
+  // settling would read a ledger still full of rows whose uploads have
+  // already finished, and would stage against a full staging directory.
+  const settled = await serializeSettle(settleWithSession);
+  if (settled !== null) stats.settled = (stats.settled ?? 0) + settled;
+  // A cold start for this slot also runs the launch pass. Only one run
+  // can be in flight, so without this wait the slot's own run could find
+  // the launch pass running, return at once, and leave the rest of the
+  // slot unused. A launch pass in the background has its own deadline;
+  // one in the foreground is the user's, takes precedence, and may go on
+  // past this slot: then the slot is over, and its queue is left alone.
+  if (!(await endsBefore(launchPass, deadlineMs()))) {
+    stats.outcome = "skipped-busy";
+    return;
+  }
+  stats.outcome = await runBackupIfAllowed(undefined, {
+    deadlineMs: slot.deadlineMs,
+    ...(slot.deadline ? { deadline: slot.deadline } : {}),
+    window: slot.window,
+    totals: stats.totals,
+    ...(slot.engine ? { engine: slot.engine } : {}),
+    ...(settled !== null ? { settled: true } : {}),
+  });
+  if (stats.outcome !== "ran") return;
+  // The in-process uploads finish inside the slot, not after it: the
+  // host is torn down moments after this handler returns. Whatever the
+  // pump has not started by the deadline goes back to the ledger,
+  // uncharged, for the next wake.
+  await Promise.race([drainPump(deadlineMs()), taken]);
+  const dropped = dropUnstartedBackupItems();
+  // Those already on their way may have a little longer.
+  if (slot.drainUntilMs) await Promise.race([drainPump(slot.drainUntilMs), taken]);
+  await endsBefore(whenCompletionsRecorded(), Date.now() + RECORD_GRACE_MS);
+  if (dropped > 0 || Date.now() >= deadlineMs()) stats.outcome = "deadline";
+  if (!hasLiveBackupUploads() && (await queuedJobCount().catch(() => 0)) === 0) {
+    useBackupRun.getState().idle();
+    stopBackupService();
+  }
+}
+
+/** A window natively opened and natively closed: the charge and refresh
+ * windows on iOS, the backup worker's on Android. */
+interface NativeWindow {
+  /** What the planner reads, live. */
+  deadline: DeadlineRef;
+  taken: Promise<void>;
+  closed(): boolean;
+  /** Ends it now: nothing new starts and the calls in flight are dropped. */
+  close(): void;
+  /** iOS finished a job while the window was open. */
+  nudge(): void;
+  /** Resolves at the next nudge, when the window closes, or after `ms`. */
+  nextJob(ms: number): Promise<void>;
+}
+
+function nativeWindow(stagingEndMs: number, hardEndMs: number): NativeWindow {
+  const abort = new AbortController();
+  const deadline = { deadlineMs: stagingEndMs, hardEndMs, signal: abort.signal };
+  let onTaken: () => void = () => {};
+  const taken = new Promise<void>((resolve) => { onTaken = resolve; });
+  // Kept when nobody is waiting: a job can finish while the pass is busy.
+  let nudged = false;
+  let onNudge: () => void = () => {};
+  return {
+    deadline,
+    taken,
+    closed: () => abort.signal.aborted,
+    close: () => {
+      if (abort.signal.aborted) return;
+      deadline.deadlineMs = Math.min(deadline.deadlineMs, Date.now());
+      deadline.hardEndMs = Math.min(deadline.hardEndMs, Date.now());
+      abort.abort();
+      closeBackupPumpWindow();
+      onTaken();
+    },
+    nudge: () => { nudged = true; onNudge(); },
+    nextJob: async (ms) => {
+      if (!nudged) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          taken,
+          new Promise<void>((resolve) => { onNudge = resolve; timer = setTimeout(resolve, ms); }),
+        ]);
+        clearTimeout(timer);
+      }
+      nudged = false;
+    },
+  };
+}
+
+/** Once a window is taken back, how long the work gets to stop and then the
+ * report to be written: together inside the two seconds iOS allows. */
+const WINDOW_DRAIN_MS = 1_200;
+const WINDOW_REPORT_MS = 400;
+/** A window ends itself this long before the native side would end it. */
+const WINDOW_CLOSE_MARGIN_MS = 2_000;
+
+/**
+ * Runs `work` inside a native window and gives the window back exactly once:
+ * when the work is over, or at the latest `WINDOW_DRAIN_MS` after the window
+ * closed, whatever the work is still waiting for.
+ */
+async function holdNativeWindow(w: NativeWindow, hardEndMs: number, work: () => Promise<void>, report: (cut: boolean) => Promise<void>, done: () => void): Promise<void> {
+  // setTimeout takes 32 bits; no window is that long.
+  const timer = setTimeout(() => w.close(), Math.min(2_147_000_000, Math.max(0, hardEndMs - WINDOW_CLOSE_MARGIN_MS - Date.now())));
+  try {
+    const running = work().catch(() => {});
+    const cut = await Promise.race([
+      running.then(() => false),
+      w.taken.then(async () => !(await endsBefore(running, Date.now() + WINDOW_DRAIN_MS))),
+    ]);
+    // A window that is still open has time to write everything down; one that
+    // is taken back, before or during that, only the short grace.
+    const reported = report(cut).catch(() => {});
+    if (!w.closed()) await Promise.race([endsBefore(reported, Date.now() + RECORD_GRACE_MS), w.taken]);
+    if (w.closed()) await endsBefore(reported, Date.now() + WINDOW_REPORT_MS);
+  } finally {
+    clearTimeout(timer);
+    done();
+  }
+}
+
+/** The charge or refresh window that is open, for the expiring event. */
+let iosWindow: NativeWindow | null = null;
+/** The open window while it is a charge window's run. */
+let chargeRun: NativeWindow | null = null;
+
+/** While iOS holds jobs, how often a charge window looks by itself (a finished
+ * job wakes it at once), and how long nothing may finish before the window is
+ * given back: the jobs carry on without it. */
+let CHARGE_POLL_MS = 15_000;
+let CHARGE_IDLE_MS = 3 * 60_000;
+/** One round of each engine in a charge window. The short one fills the
+ * system's queue, which is what relaunches the app once the window is over;
+ * the long one is this process uploading by itself. Rounds, not one long pass,
+ * so what iOS finished is registered and its queue filled again in between. */
+const CHARGE_TOP_UP_MS = 60_000;
+const CHARGE_PUMP_MS = 5 * 60_000;
+
+/** Test hook. */
+export function __setChargePauses(pollMs: number, idleMs: number): void {
+  CHARGE_POLL_MS = pollMs;
+  CHARGE_IDLE_MS = idleMs;
+}
+
+/**
+ * The work of a charge window: minutes on a charger, with this process
+ * running. iOS is given a batch first, then the app uploads by itself for as
+ * long as the window lasts, topping the system's queue up as it runs low.
+ * Until nothing is left, nothing moves, or the window closes.
+ *
+ * `uploaded`: files this process has finished since the window opened.
+ */
+async function chargePass(w: NativeWindow, slot: Slot, stats: SlotStats, uploaded: () => number): Promise<void> {
+  // A run already going (or one a closed window left behind) has to end first.
+  await Promise.race([whenRunIdle(), w.taken]);
+  const open = (): boolean => !w.closed() && Date.now() < w.deadline.deadlineMs;
+  const moved = (): number => uploaded() + (stats.settled ?? 0);
+  /** Returns how many files it found to send. */
+  const round = async (ms: number, engine?: "in-process"): Promise<number> => {
+    const before = stats.totals.queued;
+    const end = Date.now() + ms;
+    // Read live: the window can close in the middle of a round.
+    const deadline: DeadlineRef = {
+      get deadlineMs() { return Math.min(end, w.deadline.deadlineMs); },
+      get hardEndMs() { return Math.min(end + POST_STAGING_MARGIN_MS, w.deadline.hardEndMs ?? Number.POSITIVE_INFINITY); },
+      signal: w.deadline.signal,
+    };
+    await slotPass({ ...slot, deadlineMs: deadline.deadlineMs, deadline, ...(engine ? { engine } : {}) }, stats);
+    // Its own time was up, not the window's.
+    if (stats.outcome === "deadline" && open()) stats.outcome = "ran";
+    return stats.totals.queued - before;
+  };
+
+  await round(CHARGE_TOP_UP_MS);
+  if (stats.outcome !== "ran") return;
+  let seen = moved();
+  let movedAt = Date.now();
+  while (open()) {
+    let found = await round(CHARGE_PUMP_MS, "in-process");
+    if (stats.outcome === "ran" && open() && (found > 0 || moved() > seen) && (await queuedJobCount()) < STAGING_MAX_FILES / 2) {
+      found += await round(CHARGE_TOP_UP_MS);
+    }
+    // The window did run; why it stopped going round (the network went, a
+    // workspace is full) must not read as a window that did nothing.
+    if (stats.outcome.startsWith("skipped")) { stats.outcome = "ran"; return; }
+    if (stats.outcome !== "ran") return;
+    const progress = moved() > seen;
+    if (progress) { seen = moved(); movedAt = Date.now(); }
+    if (progress && found > 0) continue;
+    // What is left is with iOS, or would not go just now.
+    do {
+      if (await hasUnsettledResults().catch(() => false)) break;
+      if (found === 0 && (await queuedJobCount()) === 0) return;
+      if (Date.now() - movedAt >= CHARGE_IDLE_MS) return;
+      await w.nextJob(CHARGE_POLL_MS);
+    } while (found === 0 && open());
+  }
+}
+
+async function onIosWindow(e: ChargeWindowEvent): Promise<void> {
+  const openedAt = Date.now();
+  const w = nativeWindow(e.deadlineMs - POST_STAGING_MARGIN_MS, e.deadlineMs);
+  iosWindow = w;
+  if (e.kind === "charge") chargeRun = w;
+  const stats = newSlotStats();
+  const finished = countUploads();
+  await holdNativeWindow(
+    w,
+    e.deadlineMs,
+    () => holdingRelaunch(async () => {
+      // First, so a window that is cut short still has one coming after it.
+      await armBackgroundWindows();
+      await ensureI18n();
+      if (e.kind === "refresh") {
+        // Seconds: what finished is registered and lost rows are healed.
+        stats.settled = await serializeSettle(settleWithSession);
+        stats.outcome = stats.settled === null ? "skipped" : stats.settled > 0 ? "settled" : "skipped-idle";
+        return;
+      }
+      await chargePass(w, {
+        window: "charge", deadlineMs: w.deadline.deadlineMs, deadline: w.deadline, taken: w.taken,
+        // Uploads on their way get what is left of the window after staging.
+        drainUntilMs: e.deadlineMs - WINDOW_CLOSE_MARGIN_MS,
+      }, stats, finished.count);
+      // Minutes with a network: the one window a look at the photo library's
+      // own uploads fits into for a user who does not open the app.
+      if (!w.closed() && getAccessToken()) await Promise.race([syncHostUploadDaily(), w.taken]);
+      useBackupRun.getState().setBackgroundJobs(await queuedJobCount().catch(() => 0));
+    }),
+    async (cut) => {
+      finished.stop();
+      await recordWindow({
+        windowKind: e.kind, windowMs: Math.max(0, e.deadlineMs - openedAt), settled: (stats.settled ?? 0) + finished.count(),
+        planned: stats.totals.planned, queued: stats.totals.queued, stagingMs: stats.totals.stagingMs,
+        outcome: cut ? "deadline" : stats.outcome,
+      });
+    },
+    () => {
+      if (iosWindow === w) iosWindow = null;
+      if (chargeRun === w) chargeRun = null;
+      chargeWindowDoneSafe();
+    },
+  );
+}
+
+/** How often an open worker window looks whether it still is one: Android
+ * sends no event when it stops the worker, and the JS host goes three seconds
+ * later. */
+const WORKER_CHECK_MS = 500;
+
+/** Left of a worker window after the last upload starts: that upload, the
+ * ledger writes and the report. */
+const WORKER_WINDOW_MARGIN_MS = 30_000;
+
+async function onAndroidWindow(e: WorkerWindowEvent): Promise<void> {
+  const openedAt = Date.now();
+  const drainUntilMs = e.deadlineMs - WINDOW_CLOSE_MARGIN_MS - RECORD_GRACE_MS;
+  // Off the charger the worker takes less than it is given: battery time is
+  // noticed, and a second wake in the same quota period stays possible.
+  const end = e.charging ? Number.POSITIVE_INFINITY : openedAt + WORKER_BUDGET_BATTERY_MS;
+  const deadlineMs = Math.min(e.deadlineMs - WORKER_WINDOW_MARGIN_MS, end);
+  const w = nativeWindow(deadlineMs, e.deadlineMs);
+  const stats = newSlotStats();
+  const finished = countUploads();
+  let failed = false;
+  let backupOff = false;
+  // Unplugged, the Wi-Fi gone or the quota used up: the window reads -1.
+  const watch = setInterval(() => { if (workerWindowRemainingMsSafe() < 0) w.close(); }, WORKER_CHECK_MS);
+  await holdNativeWindow(
+    w,
+    e.deadlineMs,
+    async () => {
+      await ensureI18n();
+      try {
+        await endsBefore(whenRunIdle(), deadlineMs);
+        await slotPass({ window: "worker", deadlineMs, deadline: w.deadline, drainUntilMs: Math.min(drainUntilMs, end + WORKER_WINDOW_MARGIN_MS), taken: w.taken }, stats);
+      } catch {
+        failed = true;
+      }
+      // The worker enqueues itself again with the constraints saved here.
+      // With backup off that would go on for good.
+      backupOff = (await armBackgroundWindows()) === "off";
+    },
+    async (cut) => {
+      finished.stop();
+      await recordWindow({
+        windowKind: "worker", windowMs: Math.max(0, deadlineMs - openedAt), settled: (stats.settled ?? 0) + finished.count(),
+        planned: stats.totals.planned, queued: stats.totals.queued, stagingMs: stats.totals.stagingMs,
+        outcome: cut ? "deadline" : stats.outcome, source: e.source,
+      });
+    },
+    () => {
+      clearInterval(watch);
+      // Last: it ends the worker this window belongs to.
+      if (backupOff) void cancelWorkerSafe();
+      workerWindowDoneSafe(failed ? "retry" : "ok");
+      // The next run is enqueued with the new constraints anyway; the new-photo
+      // trigger that was armed before the change still has the old ones.
+      if (replaceWorker) setTimeout(() => { if (replaceWorker && workerWindowRemainingMsSafe() < 0) replaceWorkerNow(); }, WORKER_REPLACE_DELAY_MS);
+    },
+  );
+}
+
+/** The constraints changed while the worker was running in this process. */
+let replaceWorker = false;
+/** By then the native side has ended the run and enqueued the next one. */
+let WORKER_REPLACE_DELAY_MS = 3_000;
+
+/** Test hook. */
+export function __setWorkerReplaceDelay(ms: number): void {
+  WORKER_REPLACE_DELAY_MS = ms;
+}
+
+/** Replaces the work that is enqueued with work under the current constraints.
+ * With backup off, only takes it away. */
+function replaceWorkerNow(): void {
+  replaceWorker = false;
+  void cancelWorkerSafe().then(() => armBackgroundWindows());
+}
+
+let listeningForWindows = false;
+
+/**
+ * Subscribes to the windows the native side opens. At module scope and for the
+ * life of the process, signed in or not: a cold background start never mounts
+ * the React tree on Android, and a window nobody answers is held until the
+ * system takes it back.
+ */
+function listenForWindows(): void {
+  if (listeningForWindows) return;
+  listeningForWindows = true;
+  // Before the window itself: the two can be flushed one right after the other.
+  onChargeWindowExpiring(() => { if (iosWindow) iosWindow.close(); else chargeWindowDoneSafe(); });
+  onChargeWindow((e) => { void onIosWindow(e).catch(() => {}); });
+  onWorkerWindow((e) => { void onAndroidWindow(e).catch(() => {}); });
+  // Work already enqueued keeps the constraints it was enqueued with, so a
+  // change in Settings replaces it, and turning backup off (a sign-out does
+  // too) takes it away. Reading the settings at launch is not a change.
+  useBackupSettings.subscribe((s, prev) => {
+    if (!prev.hydrated || !isBackupWorkerAvailable()) return;
+    const [a, b] = [s.settings, prev.settings];
+    const same = a.autoBackup === b.autoBackup && JSON.stringify(a.androidWorkerConstraints) === JSON.stringify(b.androidWorkerConstraints);
+    if (same) return;
+    // Cancelling would end the worker this very process is running in, so it
+    // waits for the end of its window. With backup off there is nothing left
+    // for it to do.
+    if (a.autoBackup && workerWindowRemainingMsSafe() >= 0) { replaceWorker = true; return; }
+    replaceWorkerNow();
+  });
+}
+
+/** The first run of the worker after the app was used, no sooner than this. */
+const WORKER_INITIAL_DELAY_MIN = 15;
+
+/**
+ * Asks the system for the next windows: the charge and refresh windows on
+ * iOS, the worker and its new-photo trigger on Android. Safe to repeat; a
+ * request that is pending stays as it is. Nothing is asked for while automatic
+ * backup is off. Never rejects. Answers whether Android's own worker is
+ * scheduled ("off": nothing was asked for; "locked": the settings could not
+ * be read, so neither was anything there).
+ */
+async function armBackgroundWindows(): Promise<"scheduled" | "off" | "locked" | "unavailable"> {
+  try {
+    const ios = typeof backgroundUploadNative()?.scheduleChargeWindow === "function";
+    const android = isBackupWorkerAvailable();
+    if (!ios && !android) return "unavailable";
+    // Settings that cannot be read yet (before the first unlock) say nothing
+    // about the choice; on iOS asking keeps the next window coming.
+    const read = await useBackupSettings.getState().hydrate();
+    const { autoBackup, androidWorkerConstraints } = useBackupSettings.getState().settings;
+    if (ios) {
+      if (read !== "locked" && !autoBackup) return "off";
+      await Promise.all([scheduleChargeWindowSafe(), scheduleRefreshSafe()]);
+      return "unavailable";
+    }
+    if (read === "locked") return "locked";
+    if (!autoBackup) return "off";
+    const scheduled = await scheduleWorkerSafe({ ...androidWorkerConstraints, initialDelayMinutes: WORKER_INITIAL_DELAY_MIN });
+    if (scheduled) {
+      await armMediaTriggerSafe();
+      // Two schedulers would wake the app twice for the same work.
+      await retireExpoTask().catch(() => {});
+    }
+    return scheduled ? "scheduled" : "unavailable";
+  } catch {
+    return "unavailable";
+  }
+}
 
 let taskDefined = false;
 
@@ -542,62 +975,52 @@ export function defineBackupTask(): void {
     // local notification. Never rejects.
     await ensureI18n();
     const startedAt = Date.now();
-    const kind: WindowKind = Platform.OS === "android" ? "worker" : "processing";
+    const kind = Platform.OS === "android" ? "worker" : "processing";
     let budgetMs: number | null = null;
-    let settled: number | null = null;
-    const totals = noTotals();
-    const finished = countFinishedUploads();
-    let outcome = "failed";
+    const stats = newSlotStats();
+    const finished = countUploads();
     try {
       // The OS budget for this slot, counted from when the slot started.
       // Staging exports iCloud originals, so a run with no deadline would
       // still be exporting when the task is killed.
       budgetMs = Platform.OS === "android" ? await workerBudgetMs() : IOS_PROCESSING_BUDGET_MS;
-      const deadlineMs = startedAt + budgetMs;
-      // First: the results of the jobs the LAST slot queued. Planning before
-      // settling would read a ledger still full of rows whose uploads have
-      // already finished, and would stage against a full staging directory.
-      settled = await serializeSettle(settleWithSession);
-      // A cold start for this slot also runs the launch pass. Only one run
-      // can be in flight, so without this wait the slot's own run could find
-      // the launch pass running, return at once, and leave the rest of the
-      // slot unused. A launch pass in the background has its own deadline;
-      // one in the foreground is the user's, takes precedence, and may go on
-      // past this slot: then the slot is over, and its queue is left alone.
-      if (!(await endsBefore(launchPass, deadlineMs))) {
-        outcome = "skipped-busy";
-        return BackgroundTask.BackgroundTaskResult.Success;
-      }
-      outcome = await runBackupIfAllowed(undefined, { deadlineMs, window: kind, totals, ...(settled !== null ? { settled: true } : {}) });
-      if (outcome === "ran") {
-        // The in-process uploads finish inside the slot, not after it: the
-        // host is torn down moments after this handler returns. Whatever the
-        // pump has not started by the deadline goes back to the ledger,
-        // uncharged, for the next wake.
-        await drainPump(deadlineMs);
-        const dropped = dropUnstartedBackupItems();
-        await endsBefore(whenCompletionsRecorded(), Date.now() + RECORD_GRACE_MS);
-        if (dropped > 0 || Date.now() >= deadlineMs) outcome = "deadline";
-        if (!hasLiveBackupUploads() && (await queuedJobCount().catch(() => 0)) === 0) {
-          useBackupRun.getState().idle();
-          stopBackupService();
-        }
-      }
+      await slotPass({ window: kind, deadlineMs: startedAt + budgetMs }, stats);
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch {
       return BackgroundTask.BackgroundTaskResult.Failed;
     } finally {
       finished.stop();
       // Awaited: a headless process may be gone as soon as this returns.
-      await reportWake({
-        windowKind: kind, windowMs: budgetMs, settled: (settled ?? 0) + finished.count(),
-        planned: totals.planned, queued: totals.queued, stagingMs: totals.stagingMs, outcome,
-      }).catch(() => {});
+      await recordWindow({
+        windowKind: kind, windowMs: budgetMs, settled: (stats.settled ?? 0) + finished.count(),
+        planned: stats.totals.planned, queued: stats.totals.queued, stagingMs: stats.totals.stagingMs, outcome: stats.outcome,
+      });
     }
   }));
 }
 
+/** Set once the shared periodic task has been taken off Android's schedule. */
+const EXPO_TASK_RETIRED_KEY = "dosya.backup.expoTaskRetired";
+
+/**
+ * Takes the shared periodic task off the schedule, once per install. The
+ * handler stays defined: a run that was already due still works.
+ */
+async function retireExpoTask(): Promise<void> {
+  if (await getItem(EXPO_TASK_RETIRED_KEY)) return;
+  if (await TaskManager.isTaskRegisteredAsync(BACKUP_TASK)) await BackgroundTask.unregisterTaskAsync(BACKUP_TASK);
+  await setItem(EXPO_TASK_RETIRED_KEY, "1");
+}
+
 export async function registerBackupTask(): Promise<void> {
+  // Android with a worker of our own: that is the scheduler, under the user's
+  // constraints. Only when it would not take the work does the shared task
+  // stand in for it.
+  if (isBackupWorkerAvailable()) {
+    const armed = await armBackgroundWindows();
+    if (armed !== "unavailable") return;
+    await deleteItem(EXPO_TASK_RETIRED_KEY);
+  }
   // minimumInterval is in minutes for expo-background-task; the OS decides the
   // actual cadence (Android WorkManager / iOS BGTaskScheduler). 15 is
   // WorkManager's floor for a periodic job - asking for less is silently
@@ -678,6 +1101,7 @@ export function startMediaChangeListener(delayMs = 2000): () => void {
  */
 export async function runOptInBackup(): Promise<RunOutcome> {
   clearManualStop();
+  await armBackgroundWindows();
   // Plan against what is actually left: iOS may have finished jobs meanwhile.
   await settleBackgroundUploads();
   return runBackupIfAllowed();
@@ -717,6 +1141,7 @@ async function launchBackupPass(): Promise<void> {
       await serializeSettle(() => relaunchWindowPass("launch", 15_000));
       return;
     }
+    void syncHostUpload();
     await settleBackgroundUploads();
     await runBackupIfAllowed();
   } catch {
@@ -746,6 +1171,10 @@ async function launchBackupPass(): Promise<void> {
 export function startAutoBackupTriggers(): () => void {
   const disposeMedia = startMediaChangeListener();
   const disposeEvents = startBackgroundUploadEvents();
+  const disposeHost = watchHostUpload();
+  // The token the photo library's extension uploads with can only be revoked
+  // while the session is still there.
+  const offSignOut = onBeforeSignOut(signOutHostUpload);
   const sub = AppState.addEventListener("change", (state) => {
     // Leaving the foreground with a check still running: start its service
     // now, while Android still allows it, so the run survives a locked screen.
@@ -753,13 +1182,17 @@ export function startAutoBackupTriggers(): () => void {
     // Settle first: while the app was away iOS may have finished jobs, and the
     // catch-up must plan against what is actually left.
     void settleBackgroundUploads().then(() => runBackupIfAllowed()).catch(() => {});
+    void syncHostUploadDaily();
   });
   return () => {
     disposeMedia();
     disposeEvents();
+    disposeHost();
+    offSignOut();
     sub.remove();
   };
 }
 
 // Define at module scope (global) - do not wait for a component to mount.
 defineBackupTask();
+listenForWindows();

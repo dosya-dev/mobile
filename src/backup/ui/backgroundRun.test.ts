@@ -33,6 +33,10 @@ describe("lastBackgroundRun", () => {
     expect(lastBackgroundRun([run({ window_kind: "worker", settled: 0, outcome: "ran" }), worked], NOW)?.files).toBe(0);
   });
 
+  it.each(["charge", "refresh"])("counts a %s window as background work", (window_kind) => {
+    expect(lastBackgroundRun([run({ at: sec(NOW) - 60, window_kind, settled: 12 })], NOW)?.files).toBe(12);
+  });
+
   it("falls back to the uploaded count for rows without a settled figure", () => {
     expect(lastBackgroundRun([run({ at: sec(NOW) - 60, window_kind: "worker", uploaded: 7 })], NOW)?.files).toBe(7);
   });

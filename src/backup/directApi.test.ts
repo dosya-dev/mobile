@@ -149,6 +149,12 @@ describe("completeDirect", () => {
     expect(out.refused[0].session_id).toBe("s201");
   });
 
+  it("hands on a session the server had already finished as the success it is", async () => {
+    const entry = { session_id: "s1", file_id: "f1", version: 1, size_bytes: 1, already_completed: true };
+    mockApiRequest.mockResolvedValueOnce({ ok: true, completed: [entry], refused: [] });
+    await expect(completeDirect([{ session_id: "s1" }])).resolves.toEqual({ completed: [entry], refused: [] });
+  });
+
   it("sends exactly one request when at or under the cap", async () => {
     mockApiRequest.mockResolvedValueOnce({ ok: true, completed: [], refused: [] });
     const entries = Array.from({ length: 200 }, (_, i) => ({ session_id: `s${i + 1}` }));

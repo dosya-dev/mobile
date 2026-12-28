@@ -29,11 +29,20 @@ jest.mock("./orchestrator", () => ({
 const mockHydrateForBackground = jest.fn(async (): Promise<"ready" | "locked" | "none"> => "ready");
 jest.mock("@/auth/authStore", () => ({
   getAccessToken: jest.fn(() => "dosm_tok"),
+  onBeforeSignOut: (fn: () => Promise<void>) => { mockBeforeSignOut.add(fn); return () => { mockBeforeSignOut.delete(fn); }; },
   useAuthStore: { getState: () => ({ hydrateForBackground: () => mockHydrateForBackground() }) },
+}));
+const mockBeforeSignOut = new Set<() => Promise<void>>();
+const mockHostUpload = {
+  sync: jest.fn(async () => "enabled"), daily: jest.fn(async () => {}), signOut: jest.fn(async () => {}), stopWatching: jest.fn(),
+};
+jest.mock("./hostUpload", () => ({
+  syncHostUpload: () => mockHostUpload.sync(), syncHostUploadDaily: () => mockHostUpload.daily(),
+  signOutHostUpload: () => mockHostUpload.signOut(), watchHostUpload: () => () => { mockHostUpload.stopWatching(); },
 }));
 const mockDrainPump = jest.fn(async (_deadlineMs: number) => {});
 const mockSetPumpDeadline = jest.fn();
-jest.mock("@/upload/controller", () => ({ drainPump: (d: number) => mockDrainPump(d), setBackupPumpDeadline: (d: number | null) => mockSetPumpDeadline(d) }));
+jest.mock("@/upload/controller", () => ({ drainPump: (d: number) => mockDrainPump(d), setBackupPumpDeadline: (d: number | null) => mockSetPumpDeadline(d), closeBackupPumpWindow: jest.fn(), setBackupForegroundSession: jest.fn() }));
 const mockRecorded = jest.fn(async () => {});
 jest.mock("./completion", () => ({ whenCompletionsRecorded: () => mockRecorded() }));
 const mockReportWake = jest.fn(async (..._a: unknown[]) => {});
@@ -75,6 +84,8 @@ const mockNative: { addListener: jest.Mock; finishRelaunch?: jest.Mock; relaunch
 jest.mock("../../modules/dosya-background-upload", () => ({
   backgroundUploadNative: () => (mockNativePresent.value ? mockNative : null),
   STAGING_MAX_FILES: 200,
+  scheduleChargeWindowSafe: jest.fn(async () => false), scheduleRefreshSafe: jest.fn(async () => false), chargeWindowDoneSafe: jest.fn(),
+  onChargeWindow: jest.fn(() => () => {}), onChargeWindowExpiring: jest.fn(() => () => {}),
 }));
 jest.mock("./policy", () => ({
   readPolicyInputs: jest.fn(async () => ({ connected: true, onWifi: true, charging: true, batteryPercent: 90 })),
@@ -1239,5 +1250,37 @@ describe("headless language", () => {
     expect(runBackup).toHaveBeenCalled();
     expect(ensure.mock.invocationCallOrder[0]).toBeLessThan((runBackup as jest.Mock).mock.invocationCallOrder[0]);
     ensure.mockRestore();
+  });
+});
+describe("the photo library's own uploads", () => {
+  it("are looked at on a launch in front and once a day on return, not in a relaunch's few seconds", async () => {
+    const state = Object.getOwnPropertyDescriptor(AppState, "currentState");
+    try {
+      Object.defineProperty(AppState, "currentState", { value: "background", configurable: true });
+      await runLaunchBackup();
+      expect(mockHostUpload.sync).not.toHaveBeenCalled();
+      Object.defineProperty(AppState, "currentState", { value: "active", configurable: true });
+      await runLaunchBackup();
+      expect(mockHostUpload.sync).toHaveBeenCalledTimes(1);
+    } finally {
+      if (state) Object.defineProperty(AppState, "currentState", state);
+    }
+    const dispose = startAutoBackupTriggers();
+    const onChange = (AppState.addEventListener as jest.Mock).mock.calls.at(-1)![1] as (s: string) => void;
+    onChange("background");
+    expect(mockHostUpload.daily).not.toHaveBeenCalled();
+    onChange("active");
+    expect(mockHostUpload.daily).toHaveBeenCalledTimes(1);
+    dispose();
+    await __settleIdle();
+  });
+
+  it("end with the session: their token is revoked before it is dropped", async () => {
+    const dispose = startAutoBackupTriggers();
+    for (const hook of mockBeforeSignOut) await hook();
+    expect(mockHostUpload.signOut).toHaveBeenCalledTimes(1);
+    dispose();
+    expect(mockBeforeSignOut.size).toBe(0);
+    expect(mockHostUpload.stopWatching).toHaveBeenCalledTimes(1);
   });
 });

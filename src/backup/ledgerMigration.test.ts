@@ -25,7 +25,7 @@ jest.mock("@/api", () => ({
 
 import { DatabaseSync } from "node:sqlite";
 import { memoryDatabase } from "./testing/memorySqlite";
-import { openLedger, healPlatformErrors, listPlannable, countByStatus, requeueToPending, resetForRetry, markQueued, listOwed, oldestOwedCreatedAt, seedAssets, setStatus, setStagedPath, bumpAttempts, getAsset, WAIT_LIMIT, WAIT_LIMIT_AGE_MS } from "./ledger";
+import { openLedger, healPlatformErrors, listPlannable, countByStatus, requeueToPending, resetForRetry, markQueued, listOwed, oldestOwedCreatedAt, seedAssets, setStatus, setStagedPath, bumpAttempts, getAsset, setNeedsDownload, listUnclassified, setClassified, RECLASSIFY_AFTER_MS, getScanProgress, setScanProgress, clearScanProgress, clearLedger, WAIT_LIMIT, WAIT_LIMIT_AGE_MS } from "./ledger";
 import { PLATFORM_ERROR_PATTERNS, PLATFORM_ERROR_I18N } from "./transport/outcomes";
 import { t } from "@/lib/i18n";
 
@@ -47,7 +47,7 @@ const PREVIOUS_SCHEMA = `CREATE TABLE IF NOT EXISTS backup_assets (
   PRIMARY KEY (workspace_id, local_id)
 );`;
 
-const ADDED = ["error_code", "waiting_reason", "waiting_until", "expires_at", "needs_download", "content_type", "wait_count", "first_wait_at"];
+const ADDED = ["error_code", "waiting_reason", "waiting_until", "expires_at", "needs_download", "content_type", "wait_count", "first_wait_at", "classified_at", "lease_owner", "lease_until", "ext_job_id", "host_file_id", "uploaded_at"];
 const MAX_ATTEMPTS = 5;
 
 interface Row { local_id: string; status: string; attempts: number; last_error: string | null; remote_file_id?: string | null; fingerprint?: string | null }
@@ -101,8 +101,9 @@ describe("a ledger from the previous build, opened by this one", () => {
     expect(Object.keys(after)).toEqual(Object.keys(before));
     for (const [id, r] of Object.entries(after)) {
       expect(r).toMatchObject(before[id]);
-      expect(r).toMatchObject({ error_code: null, waiting_reason: null, waiting_until: null, expires_at: null, needs_download: 0, content_type: null, wait_count: 0, first_wait_at: null });
+      expect(r).toMatchObject({ error_code: null, waiting_reason: null, waiting_until: null, expires_at: null, needs_download: 0, content_type: null, wait_count: 0, first_wait_at: null, classified_at: null, lease_owner: null, lease_until: null, ext_job_id: null, host_file_id: null, uploaded_at: null });
     }
+    expect(await getScanProgress("w1")).toBeNull();
     // Opening again is a no-op: no duplicate column, no second index.
     await expect(openLedger()).resolves.toBeUndefined();
     expect(columns().filter((c) => c === "needs_download")).toHaveLength(1);
@@ -198,5 +199,61 @@ describe("what is still owed", () => {
     await seedAssets("slot", [{ local_id: "v1", filename: "v1.mov", created_at: 1 }, { local_id: "v2", filename: "v2.mov", created_at: 2 }, { local_id: "p", filename: "p.jpg", created_at: 3 }]);
     await setStagedPath("slot", "v2", "/s/v2");
     expect((await listPlannable("slot", 10, 5, { excludeVideos: true })).map((r) => r.local_id)).toEqual(["v2", "p"]);
+  });
+});
+
+describe("where the originals are", () => {
+  const NOW = 1_900_000_000_000;
+
+  it("asks about pending rows never classified, in the planner's order, and not about staged, paired, spent or finished ones", async () => {
+    await seedAssets("cls", ["b", "a", "a#video", "staged", "spent", "done", "tried"].map((id, i) => ({ local_id: id, filename: `${id}.jpg`, created_at: 10 - i })));
+    await setStagedPath("cls", "staged", "/s/x");
+    for (let i = 0; i < MAX_ATTEMPTS; i += 1) await bumpAttempts("cls", "spent", "x");
+    await bumpAttempts("cls", "tried", "x");
+    await setStatus("cls", "done", "uploaded", { remoteFileId: "f" });
+    expect(await listUnclassified("cls", 10, MAX_ATTEMPTS, NOW)).toEqual(["a", "b", "tried"]);
+    expect(await listUnclassified("cls", 1, MAX_ATTEMPTS, NOW)).toEqual(["a"]);
+  });
+
+  it("records the answer, keeps short windows off iCloud originals, and asks again after a week", async () => {
+    await setClassified("cls", [{ localId: "a", local: true }, { localId: "b", local: false }], NOW);
+    expect(await getAsset("cls", "a")).toMatchObject({ needs_download: 0, classified_at: NOW });
+    expect(await getAsset("cls", "b")).toMatchObject({ needs_download: 1, classified_at: NOW });
+    expect(await listUnclassified("cls", 10, MAX_ATTEMPTS, NOW)).toEqual(["tried"]);
+    const short = (await listPlannable("cls", 10, MAX_ATTEMPTS, { excludeNeedsDownload: true, now: NOW })).map((r) => r.local_id);
+    expect(short).toContain("a");
+    expect(short).not.toContain("b");
+    expect(await listUnclassified("cls", 10, MAX_ATTEMPTS, NOW + RECLASSIFY_AFTER_MS - 1)).toEqual(["tried"]);
+    expect(await listUnclassified("cls", 10, MAX_ATTEMPTS, NOW + RECLASSIFY_AFTER_MS)).toEqual(["a", "b", "tried"]);
+  });
+
+  it("asks again when staging found the original missing, and keeps the answer when the download came through", async () => {
+    await setNeedsDownload("cls", ["a"], true);
+    expect(await getAsset("cls", "a")).toMatchObject({ needs_download: 1, classified_at: null });
+    expect(await listUnclassified("cls", 10, MAX_ATTEMPTS, NOW)).toEqual(["a", "tried"]);
+    await setNeedsDownload("cls", ["b"], false);
+    expect(await getAsset("cls", "b")).toMatchObject({ needs_download: 0, classified_at: NOW });
+  });
+});
+
+describe("the position of a full reconcile", () => {
+  it("survives between runs, keeps its start and total, and is cleared per workspace", async () => {
+    await setScanProgress("w1", { cursor: "c1", total: 900 }, 1_000);
+    await setScanProgress("w2", { cursor: null }, 1_500);
+    await setScanProgress("w1", { cursor: "c2" }, 2_000);
+    expect(await getScanProgress("w1")).toEqual({ workspace_id: "w1", cursor: "c2", started_at: 1_000, updated_at: 2_000, total: 900 });
+    expect(await getScanProgress("w2")).toEqual({ workspace_id: "w2", cursor: null, started_at: 1_500, updated_at: 1_500, total: null });
+    await clearScanProgress("w1");
+    expect(await getScanProgress("w1")).toBeNull();
+    expect(await getScanProgress("w2")).not.toBeNull();
+    await clearScanProgress();
+    expect(await getScanProgress("w2")).toBeNull();
+  });
+
+  it("goes with the ledger on sign-out", async () => {
+    await setScanProgress("w1", { cursor: "c1" }, 1_000);
+    await clearLedger();
+    expect(await getScanProgress("w1")).toBeNull();
+    expect(Object.keys(rows(db))).toEqual([]);
   });
 });

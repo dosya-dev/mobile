@@ -22,6 +22,8 @@ interface PutOptions {
   onSent?: (sent: number, total: number) => void;
   /** Ends the transfer when it fires. */
   signal?: AbortSignal;
+  /** The kind of URLSession on iOS. Left out, the system's background session. */
+  sessionType?: FileSystem.FileSystemSessionType;
 }
 
 /**
@@ -55,7 +57,7 @@ export async function putFile(url: string, src: string, opts: PutOptions): Promi
   const task = FileSystem.createUploadTask(
     url,
     src,
-    { httpMethod: "PUT", uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT, headers: opts.headers },
+    { httpMethod: "PUT", uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT, headers: opts.headers, ...(opts.sessionType !== undefined ? { sessionType: opts.sessionType } : {}) },
     (p) => opts.onSent?.(p.totalBytesSent, p.totalBytesExpectedToSend),
   );
   const cancel = () => { void task.cancelAsync().catch(() => {}); };

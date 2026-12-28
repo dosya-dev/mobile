@@ -30,6 +30,8 @@ export interface ResignRefusal {
   session_id: string;
   code?: string;
   error?: string;
+  /** The stored file, when the code is `completed`. */
+  file_id?: string;
 }
 
 /**

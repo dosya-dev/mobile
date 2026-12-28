@@ -37,11 +37,16 @@ import { StorageBar } from "@/backup/ui/StorageBar";
 import { ActivityFeed } from "@/backup/ui/ActivityFeed";
 import { AttentionList } from "@/backup/ui/AttentionList";
 import { deriveAttention, type AttentionId } from "@/backup/ui/attention";
+import { NO_SCHEDULE, readAutomaticSchedule } from "@/backup/ui/automaticSchedule";
+import { openBatterySettings } from "@/backup/ui/batterySettings";
+import { startBackupReminders, syncBackupReminders } from "@/backup/reminders";
 import { backgroundRunLine, lastBackgroundRun } from "@/backup/ui/backgroundRun";
 import { useNetworkKind } from "@/backup/ui/network";
 import { useUnfinishedSetup } from "@/backup/ui/useUnfinishedSetup";
 import { usePacing, backupCoolingDown, beginManualRunOverride, endManualRunSequence } from "@/upload/pacing";
 import { usePlayerStore } from "@/player/playerStore";
+import { SystemUploadsCard } from "@/backup/ui/SystemUploadsCard";
+import { systemUploadsNeedFullAccess, systemUploadsRunning, useSystemUploads } from "@/backup/ui/systemUploads";
 import { MemoryDiag } from "@/backup/ui/MemoryDiag";
 import { useOnboardingRefresh } from "@/onboarding/onboardingRefresh";
 import { useAuthStore } from "@/auth/authStore";
@@ -57,20 +62,6 @@ const ZERO: Counts = { pending: 0, queued: 0, uploaded: 0, skipped_large: 0, err
 function needsDownloadCount(counts: Counts): number {
   const n = counts.needsDownload;
   return typeof n === "number" && n > 0 ? n : 0;
-}
-
-/**
- * Android's battery-optimisation list, when the module offers the deep link
- * (newer builds); the app's own settings page otherwise. A bundle on an
- * older binary must never call a function that is not there.
- */
-async function openBatterySettings(): Promise<void> {
-  const direct = (PersonasBackground as { openBatterySettings?: () => Promise<void> }).openBatterySettings;
-  if (typeof direct === "function") {
-    await direct();
-    return;
-  }
-  await PersonasBackground.openAppSettings("batteryOptimized");
 }
 
 export default function BackupScreen() {
@@ -119,6 +110,9 @@ export default function BackupScreen() {
   // the OS reports the condition.
   const [lowPowerMode, setLowPowerMode] = useState(false);
   const [blocks, setBlocks] = useState<ReadonlyArray<string>>([]);
+  const [schedule, setSchedule] = useState(NO_SCHEDULE);
+  const { uploads: systemUploads, reload: reloadSystemUploads } = useSystemUploads();
+  const hostUpload = useBackupSettings((s) => s.settings.hostUpload);
   // Jobs iOS is carrying in its own background session, past what the JS
   // upload store can see. Owned by the run state (the orchestrator seeds it as
   // it hands a run over, the background-upload events keep it current) and
@@ -173,7 +167,8 @@ export default function BackupScreen() {
     // A sensor that cannot be read says nothing rather than raising a row.
     setLowPowerMode(await Battery.isLowPowerModeEnabledAsync().catch(() => false));
     setBlocks(await PersonasBackground.backgroundBlocks().catch(() => []));
-  }, [readCounts, setQueuedJobs, filters]);
+    await reloadSystemUploads();
+  }, [readCounts, setQueuedJobs, filters, reloadSystemUploads]);
 
   // The native session (iOS only; null on Android and in Jest - see
   // backgroundUploadNative). Subscribed once and disposed on unmount: a
@@ -217,7 +212,24 @@ export default function BackupScreen() {
   // only triggered a backup while this one screen happened to be focused; it
   // now runs for the whole signed-in session from the root layout
   // (startAutoBackupTriggers). Starting it here as well would double-fire.
-  useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
+  useFocusEffect(useCallback(() => {
+    void refresh();
+    // The first call starts the reminders and syncs; later focuses only sync.
+    startBackupReminders();
+    void syncBackupReminders();
+  }, [refresh]));
+
+  // What the phone has scheduled for us, asked again when the answer can
+  // change: files left or none, the switch, or what the worker waits for.
+  const hasLeft = coverage.pending > 0;
+  const chargingOnly = useBackupSettings((s) => s.settings.chargingOnly);
+  const workerConstraints = useBackupSettings((s) => s.settings.androidWorkerConstraints);
+  useEffect(() => {
+    let alive = true;
+    void readAutomaticSchedule({ autoBackup, chargingOnly, androidWorkerConstraints: workerConstraints }, hasLeft ? 1 : 0)
+      .then((next) => { if (alive) setSchedule(next); });
+    return () => { alive = false; };
+  }, [autoBackup, chargingOnly, workerConstraints, hasLeft]);
 
   const bk = items.filter((i) => i.id.startsWith("bk_"));
   const active = bk.filter((i) => i.status === "queued" || i.status === "uploading");
@@ -309,7 +321,6 @@ export default function BackupScreen() {
   const overrideWifi = usePacing((s) => s.policyOverride.wifi);
   const overrideCharging = usePacing((s) => s.policyOverride.charging);
   const wifiOnly = useBackupSettings((s) => s.settings.wifiOnly);
-  const chargingOnly = useBackupSettings((s) => s.settings.chargingOnly);
   const holdReason = backupHoldReason(
     { wifiOnly: wifiOnly && !overrideWifi, chargingOnly: chargingOnly && !overrideCharging },
     { connected: netConnected, onWifi: netOnWifi, charging: netCharging },
@@ -373,6 +384,9 @@ export default function BackupScreen() {
     blocks,
     manufacturer: Device.manufacturer,
     icloudWaiting: needsDownloadCount(counts),
+    chargeWindowScheduled: schedule.chargeWindow,
+    worker: schedule.worker,
+    systemUploadsNeedFullAccess: systemUploadsNeedFullAccess(systemUploads, { autoBackup, chargingOnly, wifiOnly, hostUpload }),
   });
 
   // The rationale the OS dialog cannot carry, on the one other screen that can
@@ -550,6 +564,24 @@ export default function BackupScreen() {
         />
         {__DEV__ ? <MemoryDiag /> : null}
 
+        {activeId && photoAccess && !isActive && !running && coverage.pending > 0 ? (
+          <Pressable
+            testID="backup-tonight"
+            accessibilityRole="button"
+            onPress={() => router.push("/backup-overnight")}
+            className="mb-3 flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3 py-2.5"
+          >
+            <Icon name="time-outline" size={18} color={tokens.primary} />
+            <View className="flex-1">
+              <Text className="text-xs font-semibold text-foreground">{t("backup.action.backUpTonight")}</Text>
+              <Text className="mt-0.5 text-xs leading-4 text-muted-foreground">
+                {t("backup.description.leaveThePhonePluggedInWithTheScreenOnAndTheUploadCarriesOn")}
+              </Text>
+            </View>
+            <Icon name="chevron-forward" size={16} color={tokens.mutedForeground} />
+          </Pressable>
+        ) : null}
+
         <CoverageFigures
           uploaded={uploadedShown}
           pending={coverage.pending}
@@ -565,6 +597,10 @@ export default function BackupScreen() {
           <Text testID="backup-background-hint" className="mt-3 text-center text-xs text-muted-foreground">
             {backgroundRunLine(lastBackgroundRun(history))}
           </Text>
+        ) : null}
+
+        {systemUploadsRunning(systemUploads, { autoBackup, chargingOnly, wifiOnly, hostUpload }) ? (
+          <SystemUploadsCard progress={systemUploads.progress} />
         ) : null}
 
         <StorageBar used={storage.data?.used ?? 0} total={storage.data?.total ?? 0} />

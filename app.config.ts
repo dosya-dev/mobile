@@ -190,6 +190,11 @@ const config: ExpoConfig = {
       BGTaskSchedulerPermittedIdentifiers: [
         "com.expo.modules.backgroundtask.processing",
         "dev.dosya.personas.read",
+        // The backup's own time on the charger, and its short settle
+        // (modules/dosya-background-upload). iOS refuses to register a
+        // launch handler for an identifier that is not listed here.
+        "dev.dosya.backup.charge",
+        "dev.dosya.backup.refresh",
         "dev.dosya.app.personas.continue.*",
       ],
       // Purpose strings. App Review rejected 1.0.2 under 5.1.1(ii): each
@@ -314,6 +319,9 @@ const config: ExpoConfig = {
     // After apple-targets: makes targets/imessage a Messages extension so its
     // iMessage App Icon compiles (App Store Connect rejects the upload without).
     "./plugins/withMessagesExtensionType",
+    // After apple-targets too: corrects what its closest type gets wrong for
+    // targets/photos-upload (the photo library's own background uploads).
+    "./plugins/withPhotosUploadTarget",
     "expo-router",
     "expo-asset",
     "expo-font",
@@ -447,6 +455,16 @@ const config: ExpoConfig = {
                 // photos, videos and files with the same linked session.
                 targetName: "ShareExtension",
                 bundleIdentifier: "dev.dosya.app.share",
+                entitlements: {
+                  "com.apple.security.application-groups": ["group.dev.dosya.app"],
+                },
+              },
+              {
+                // Background photo uploads run by iOS itself (targets/
+                // photos-upload, iOS 26.1). Shares the backup ledger and its
+                // upload credentials with the app through the App Group.
+                targetName: "PhotosUpload",
+                bundleIdentifier: "dev.dosya.app.photos-upload",
                 entitlements: {
                   "com.apple.security.application-groups": ["group.dev.dosya.app"],
                 },

@@ -13,11 +13,13 @@ import {
   initBatch, completeDirect, DirectUnavailableError, WritesPausedError, isInitBatchOutage, isWritesPaused, writesPausedRetryAfterS,
   type InitBatchEntry,
 } from "../directApi";
-import { classifyOutcome, type Outcome } from "./outcomes";
+import { classifyOutcome, isCompletedElsewhere, type Outcome } from "./outcomes";
+import { appLeaseUntil, claimForApp, releaseForApp } from "../leases";
 import { computeFingerprint } from "../fingerprint";
 import { checkFingerprints, resignDirect } from "../api";
 import { resolveBackupFolder } from "../folders";
 import { livePhotoLedgerId, isLivePhotoLedgerId } from "../livePhoto";
+import { backupLocalIdsInStore } from "../completion";
 import { queueDeleteAfterBackup } from "../cleanup";
 import { hasPhotoAccess } from "../scanner";
 import { mimeForFilename } from "../mime";
@@ -130,6 +132,10 @@ export interface StageBudget {
   /** Whether the queued jobs may run over mobile data; the Wi-Fi setting
    * (and the one-run override) decide when not given. */
   allowsCellular?: boolean;
+  /** Fires when the window closes before its time (the system took it back,
+   * or the person ended the session): the calls in flight are abandoned at
+   * once and the exports already made stay on their rows. */
+  signal?: AbortSignal;
   /** At most this many rows in this batch, below the staging room. */
   maxFiles?: number;
 }
@@ -225,6 +231,13 @@ let stageTimingLoaded: Promise<void> | null = null;
 const awaitingObject = new Map<string, { asks: number; notBefore: number }>();
 
 /**
+ * Finished jobs whose upload failed as far as iOS knows, while the server
+ * could not be asked whether the file arrived after all. Their rows stay
+ * queued and their results unacknowledged; the next settle asks again.
+ */
+const unansweredFailures = new Set<string>();
+
+/**
  * One batch at a time PER WORKSPACE: a second caller for the same workspace
  * (the media-change listener firing while the background task runs) joins the
  * batch in flight instead of planning a second one over the same rows.
@@ -271,6 +284,7 @@ let settleChain: Promise<unknown> = Promise.resolve();
 export function __resetTransportState(): void {
   unavailableWorkspaces.clear();
   awaitingObject.clear();
+  unansweredFailures.clear();
   inFlight.clear();
   heldLargePaths.clear();
   initFailures.clear();
@@ -434,13 +448,14 @@ export function backgroundTransportAvailable(workspaceId?: string): boolean {
 
 /**
  * Whether iOS has finished jobs no settle has read yet. Results the API was
- * already asked about and could not register are left out: they stay with the
- * native side until they are, and must not make every job event settle again.
+ * already asked about and could not register (or could not be asked about) are
+ * left out: they stay with the native side until they are, and must not make
+ * every job event settle again.
  */
 export async function hasUnsettledResults(): Promise<boolean> {
   const native = backgroundUploadNative();
   if (!native) return false;
-  return (await native.pending()).some((j) => (j.state === "done" || j.state === "failed") && !awaitingObject.has(j.jobId));
+  return (await native.pending()).some((j) => (j.state === "done" || j.state === "failed") && !awaitingObject.has(j.jobId) && !unansweredFailures.has(j.jobId));
 }
 
 export async function queuedJobCount(): Promise<number> {
@@ -489,7 +504,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
   // killed mid-call. Outside a window there is no bound at all.
   const isBounded = Number.isFinite(budget.deadlineMs);
   const hardEndMs = isBounded ? (budget.hardEndMs ?? budget.deadlineMs + POST_STAGING_MARGIN_MS) : Number.POSITIVE_INFINITY;
-  const timeLeft = (): boolean => !isBounded || Date.now() <= budget.deadlineMs;
+  const timeLeft = (): boolean => Date.now() <= budget.deadlineMs;
   let abort: AbortController | null = null;
   let abortTimer: ReturnType<typeof setTimeout> | null = null;
   if (isBounded) {
@@ -497,6 +512,12 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     const inMs = hardEndMs - ABORT_MARGIN_MS - Date.now();
     if (inMs <= 0) abort.abort();
     else abortTimer = setTimeout(() => abort?.abort(), inMs);
+  }
+  const closeEarly = (): void => abort?.abort();
+  if (budget.signal) {
+    abort ??= new AbortController();
+    if (budget.signal.aborted) abort.abort();
+    else budget.signal.addEventListener("abort", closeEarly);
   }
   const signal = abort?.signal ?? null;
   // An iCloud original is downloaded only where there is time to wait for
@@ -524,6 +545,15 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     if (fresh.length === 0) return;
     for (const p of fresh) removedPaths.add(p);
     await native.removeStaged(fresh);
+  };
+
+  // The rows this batch works on, so the photo library's extension does not
+  // take them too. Queueing a row ends its lease; the rest are let go below.
+  const leased = new Set<string>();
+  const claim = async (ids: string[]): Promise<Set<string>> => {
+    const mine = await claimForApp(workspaceId, ids, appLeaseUntil(hardEndMs));
+    for (const id of mine) leased.add(id);
+    return mine;
   };
 
   try {
@@ -580,12 +610,19 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     if (retired > 0) out.retired = (out.retired ?? 0) + retired;
     // Older binaries report no video slot (undefined): never full, as before.
     const videoSlotFull = (usage.bigFiles ?? 0) >= VIDEO_SLOT_MAX_FILES || (usage.bigBytes ?? 0) >= VIDEO_SLOT_MAX_BYTES;
-    const listed = await listPlannable(workspaceId, requested, MAX_BACKUP_ATTEMPTS, {
+    // Rows the in-process engine is uploading right now are still `pending` in
+    // the ledger. Listing past them and leaving them out is what keeps one
+    // photo from going out on both paths at once.
+    const uploading = backupLocalIdsInStore(workspaceId);
+    const asked = requested + uploading.size;
+    const fetched = await listPlannable(workspaceId, asked, MAX_BACKUP_ATTEMPTS, {
       excludeVideos: videoSlotFull,
       // An original that is not on the device needs a download first, which
       // a short window cannot wait for.
       ...(allowNetwork ? {} : { excludeNeedsDownload: true }),
     });
+    const free = uploading.size > 0 ? fetched.filter((r) => !uploading.has(r.local_id)) : fetched;
+    const listed = uploading.size > 0 ? free.slice(0, requested) : free;
     // Videos cost more than the photo figure the count was sized with: in a
     // bounded window the list is cut where the expected exports overrun the
     // time left. Rows with a staged copy cost nothing and always fit.
@@ -601,6 +638,8 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
       }
       rows = listed.slice(0, cut);
     }
+    const mine = await claim(rows.map((r) => r.local_id));
+    if (mine.size < rows.length) rows = rows.filter((r) => mine.has(r.local_id));
     const rowByKey = new Map(rows.map((r) => [r.local_id, r]));
 
     const staged: StagedFile[] = [];
@@ -681,6 +720,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
           workspace_id: workspaceId, local_id: pairedId, filename: f.filename,
           size: f.size, created_at: still.created_at,
         });
+        if (!(await claim([pairedId])).has(pairedId)) { await remove([f.path]); continue; }
         rowFor.set(pairedId, still);
         into.push(f);
       }
@@ -735,6 +775,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
           workspace_id: workspaceId, local_id: pairedId, filename: f.filename,
           size: f.size, created_at: still.created_at,
         });
+        if (!(await claim([pairedId])).has(pairedId)) { await remove([f.path]); continue; }
         rowFor.set(pairedId, still);
         into.push(f);
       }
@@ -749,7 +790,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     /** Set when staging stopped because the directory or the device is full. */
     let halted = false;
     for (let i = 0; i < rows.length; i += STAGE_CHUNK) {
-      if (useUploadBlock.getState().reason) break;
+      if (useUploadBlock.getState().reason || budget.signal?.aborted) break;
       const chunk = rows.slice(i, i + STAGE_CHUNK);
       // The native side refuses an export that would overrun the deadline; a
       // later chunk whose first file already would is not worth the call. The
@@ -808,7 +849,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     }
     // "Nothing left to plan" only holds if every row that came back was
     // actually attempted: rows left behind by the deadline are plannable now.
-    out.exhausted = !carriedOnly && attempted === listed.length && listed.length < requested;
+    out.exhausted = !carriedOnly && attempted === listed.length && fetched.length < asked && free.length === listed.length;
     out.planned = attempted;
 
     /**
@@ -996,15 +1037,24 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
         // good. A row queued for a job that was never enqueued is the
         // recoverable direction - `cancelQueuedJobs` sweeps it back to
         // pending.
+        const lost: string[] = [];
         for (const u of opened.uploads) {
           const f = byRef.get(u.client_ref);
           if (!f) continue;
           const key = ledgerKey(f);
-          await markQueued(workspaceId, key, {
+          const ours = await markQueued(workspaceId, key, {
             sessionId: u.session_id, jobId: u.session_id, stagedPath: f.path,
             fingerprint: fps.get(key) ?? null, size: f.size, expiresAt: u.expires_at ?? null,
             contentType: u.headers?.["Content-Type"] ?? null,
           });
+          if (ours === false) {
+            // The app was suspended for longer than its lease, and somebody
+            // else has the row by now. The session is left to run out.
+            const at = jobs.findIndex((j) => j.jobId === u.session_id);
+            if (at >= 0) jobs.splice(at, 1);
+            lost.push(f.path);
+            continue;
+          }
           queuedPaths.add(f.path);
           keptPaths.delete(f.path);
           out.queued += 1;
@@ -1012,7 +1062,8 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
         // A run the user started with "use mobile data this time" carries
         // that into the jobs it queues, or a manual tap on cellular queued
         // videos that then sat waiting for Wi-Fi.
-        await native.enqueue(jobs, allowsCellular());
+        if (lost.length > 0) await remove(lost);
+        if (jobs.length > 0) await native.enqueue(jobs, allowsCellular());
       }
       return true;
     };
@@ -1036,6 +1087,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     // The outcome never reaches the caller, so nothing else will ever look at
     // the staged copies this call was holding - `large` included. Copies kept
     // on pending rows are the exception: their rows name them.
+    out.large = [];
     const orphans = [...stagedPaths].filter((p) => !queuedPaths.has(p) && !removedPaths.has(p) && !keptPaths.has(p));
     if (orphans.length > 0) {
       try { await native.removeStaged(orphans); } catch { /* best effort: the throw below is the real news */ }
@@ -1043,6 +1095,10 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     throw e;
   } finally {
     if (abortTimer) clearTimeout(abortTimer);
+    budget.signal?.removeEventListener("abort", closeEarly);
+    // Large files are the caller's from here, and so are their leases.
+    for (const l of out.large) leased.delete(l.localId);
+    await releaseForApp(workspaceId, [...leased]);
   }
 }
 
@@ -1091,6 +1147,8 @@ async function runSettle(): Promise<{ uploaded: number; requeued: number }> {
     // there is nothing this result may still change.
     if (!row || row.status !== "queued") continue;
     if (!r.ok) {
+      // Stored after all, and waiting to be registered: asked about below.
+      if (row.session_id && awaitingObject.has(row.session_id)) continue;
       // An `invalid job:` error arrives here too - a bad URL or header set is
       // a failure like any other, and the retry re-opens a fresh session.
       failed.push({ row, error: r.error ?? t("backup.label.httpHttpStatus", { httpStatus: String(r.httpStatus ?? 0) }), httpStatus: r.httpStatus ?? null });
@@ -1141,10 +1199,7 @@ async function runSettle(): Promise<{ uploaded: number; requeued: number }> {
     const bySession = new Map(slice.map((row) => [row.session_id as string, row]));
     let answer: Awaited<ReturnType<typeof completeDirect>>;
     try {
-      answer = await completeDirect(slice.map((row) => ({
-        session_id: row.session_id as string, fingerprint: row.fingerprint ?? null,
-        source_created_at: row.created_at, source_modified_at: row.created_at,
-      })));
+      answer = await completeDirect(slice.map(completionOf));
     } catch {
       // The results are already in hand, so remember these sessions rather
       // than stranding finished uploads. One failing chunk must not cost the
@@ -1160,9 +1215,7 @@ async function runSettle(): Promise<{ uploaded: number; requeued: number }> {
       if (!row) continue;
       answered.add(c.session_id);
       awaitingObject.delete(c.session_id);
-      await setStatus(row.workspace_id, row.local_id, "uploaded", { remoteFileId: c.file_id });
-      queueDeleteAfterBackup(row.local_id);
-      if (row.staged_path) toRemove.push(row.staged_path);
+      await markStored(row, c.file_id, toRemove);
       out.uploaded += 1;
     }
     for (const r of answer.refused) {
@@ -1199,7 +1252,26 @@ async function runSettle(): Promise<{ uploaded: number; requeued: number }> {
     }
   }
 
+  // A failed upload may have arrived all the same: the answer was lost on the
+  // way back, or a later try met a link that had run out by then. The server
+  // finishes such a file by itself, so it is asked before anything is sent
+  // again - or the photo would be stored twice.
+  const verdicts = await askWhetherStored(failed.map((f) => f.row));
   for (const { row, error, httpStatus } of failed) {
+    const jobId = row.job_id as string;
+    const stored = verdicts.get(jobId) ?? NOT_STORED;
+    if (stored.is === "unknown") { unansweredFailures.add(jobId); continue; }
+    unansweredFailures.delete(jobId);
+    if (stored.is === "stored") {
+      awaitingObject.delete(row.session_id as string);
+      await markStored(row, stored.fileId, toRemove);
+      out.uploaded += 1;
+      continue;
+    }
+    if (stored.is === "later") {
+      awaitingObject.set(row.session_id as string, { asks: awaitingObject.get(row.session_id as string)?.asks ?? 0, notBefore: stored.notBefore });
+      continue;
+    }
     if (row.session_id) awaitingObject.delete(row.session_id);
     // What the PUT answered decides whether the row pays for it: an expired
     // link, a timeout, a lost task or a storage 5xx are the transport's, and
@@ -1216,7 +1288,7 @@ async function runSettle(): Promise<{ uploaded: number; requeued: number }> {
   // An upload the API has not registered yet is NOT recorded anywhere but in
   // this process: it stays with the native side, which hands it out again, so
   // a process that dies here does not send bytes that are already stored.
-  if (!removed) await ackFinishedJobs(native, results.map((r) => r.jobId).filter((id) => !awaitingObject.has(id)));
+  if (!removed) await ackFinishedJobs(native, results.map((r) => r.jobId).filter((id) => !awaitingObject.has(id) && !unansweredFailures.has(id)));
   return out;
 }
 
@@ -1236,6 +1308,74 @@ async function ledgerWorkspaces(): Promise<string[]> {
   return Array.from(new Set(activeId ? [...known, activeId] : known));
 }
 
+/** What a stored upload tells the server about its photo. */
+const completionOf = (row: LedgerRow): Parameters<typeof completeDirect>[0][number] => ({
+  session_id: row.session_id as string, fingerprint: row.fingerprint ?? null,
+  source_created_at: row.created_at, source_modified_at: row.created_at,
+});
+
+/** Confirms sessions the server says it has finished. Session -> file id, for
+ * those it answered; a call that failed leaves its sessions out. */
+async function confirmFinished(rows: LedgerRow[]): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  for (let i = 0; i < rows.length; i += BATCH_MAX) {
+    try {
+      const answer = await completeDirect(rows.slice(i, i + BATCH_MAX).map(completionOf));
+      for (const c of answer.completed) files.set(c.session_id, c.file_id);
+    } catch {
+      // The refusal names the file as well, and that is enough to end the row.
+    }
+  }
+  return files;
+}
+
+/**
+ * What the server says about an upload the phone lost track of. `stored`: the
+ * file is there. `later`: the object is, and registering it has to wait.
+ * `absent`: nothing arrived, so sending it again is safe. `unknown`: the server
+ * could not be asked.
+ */
+type StoredVerdict = { is: "stored"; fileId: string } | { is: "later"; notBefore: number } | { is: "absent" } | { is: "unknown" };
+const NOT_STORED: StoredVerdict = { is: "absent" };
+
+/** Asks the server about the sessions behind these rows, by job id. Asking also
+ * finishes an upload whose object did arrive. Never rejects. */
+async function askWhetherStored(rows: LedgerRow[]): Promise<Map<string, StoredVerdict>> {
+  const verdicts = new Map<string, StoredVerdict>();
+  const withSession = rows.filter((r) => r.session_id);
+  const jobOf = new Map(withSession.map((r) => [r.session_id as string, r.job_id as string]));
+  for (let i = 0; i < withSession.length; i += BATCH_MAX) {
+    const slice = withSession.slice(i, i + BATCH_MAX);
+    try {
+      const answer = await completeDirect(slice.map(completionOf));
+      const now = Date.now();
+      for (const c of answer.completed) {
+        const jobId = jobOf.get(c.session_id);
+        if (jobId) verdicts.set(jobId, { is: "stored", fileId: c.file_id });
+      }
+      for (const r of answer.refused) {
+        const jobId = jobOf.get(r.session_id);
+        if (!jobId || (r.code !== "busy" && !isCompletedElsewhere(r.code))) continue;
+        const o = classifyOutcome({ source: "complete", code: r.code, message: r.error, retryAfterS: r.retry_after_s ?? null });
+        verdicts.set(jobId, { is: "later", notBefore: o.holdMs ? now + o.holdMs : 0 });
+      }
+    } catch (e) {
+      // A refusal of the call itself will be the same next time; waiting on it
+      // would leave the rows queued for good.
+      const refused = e instanceof ApiError && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
+      if (!refused) for (const r of slice) verdicts.set(r.job_id as string, { is: "unknown" });
+    }
+  }
+  return verdicts;
+}
+
+/** Ends a row whose file the server has. */
+async function markStored(row: LedgerRow, fileId: string, toRemove: string[]): Promise<void> {
+  await setStatus(row.workspace_id, row.local_id, "uploaded", { remoteFileId: fileId });
+  queueDeleteAfterBackup(row.local_id);
+  if (row.staged_path) toRemove.push(row.staged_path);
+}
+
 /** A queued row whose upload link runs out before iOS is likely to get to it. */
 function linkExpired(row: LedgerRow, now: number): boolean {
   return typeof row.expires_at === "number" && row.expires_at > 0 && row.expires_at * 1000 <= now + EXPIRY_MARGIN_MS;
@@ -1250,6 +1390,10 @@ function linkExpired(row: LedgerRow, now: number): boolean {
  * read as the new job's answer. Where it gives none (or has no such route),
  * the row goes back to pending uncharged, to be opened again.
  *
+ * A session the server has finished by itself is refused as `completed`: the
+ * file is stored and its row is uploaded, after one complete-direct that gives
+ * the server what only the phone knows (the fingerprint and the photo's dates).
+ *
  * Returns how many rows went back to pending.
  */
 async function refreshExpiredLinks(native: NonNullable<ReturnType<typeof backgroundUploadNative>>, rows: LedgerRow[], toRemove: string[]): Promise<number> {
@@ -1258,7 +1402,7 @@ async function refreshExpiredLinks(native: NonNullable<ReturnType<typeof backgro
   const bySession = new Map(rows.filter((r) => r.session_id).map((r) => [r.session_id as string, r]));
   let fresh = new Map<string, { url: string; headers: Record<string, string>; expires_at: number }>();
   /** Session -> the server's refusal, which says whether to open it again or ask later. */
-  const refusedBy = new Map<string, { code?: string; error?: string }>();
+  const refusedBy = new Map<string, { code?: string; error?: string; file_id?: string }>();
   if (resignDisabledUntil <= now && bySession.size > 0) {
     try {
       const res = await resignDirect([...bySession.keys()]);
@@ -1273,17 +1417,22 @@ async function refreshExpiredLinks(native: NonNullable<ReturnType<typeof backgro
   }
   const settings = useBackupSettings.getState().settings;
   const allowsCellular = !settings.wifiOnly || usePacing.getState().policyOverride.wifi;
+  const confirmed = await confirmFinished(rows.filter((r) => r.session_id && isCompletedElsewhere(refusedBy.get(r.session_id)?.code)));
   let requeued = 0;
   for (const row of rows) {
     const jobId = row.job_id as string;
     await native.cancel([jobId]);
     const link = row.session_id ? fresh.get(row.session_id) : undefined;
     if (link && row.staged_path) {
-      await markQueued(row.workspace_id, row.local_id, {
+      const ours = await markQueued(row.workspace_id, row.local_id, {
         sessionId: row.session_id as string, jobId, stagedPath: row.staged_path,
         fingerprint: row.fingerprint ?? null, size: row.size, expiresAt: link.expires_at,
         contentType: row.content_type ?? null,
       });
+      if (ours === false) {
+        toRemove.push(row.staged_path);
+        continue;
+      }
       // The type is not part of the signature, so the new link comes without
       // it; left out, the object would be stored without a type.
       const headers = { ...(row.content_type ? { "Content-Type": row.content_type } : {}), ...link.headers };
@@ -1293,6 +1442,17 @@ async function refreshExpiredLinks(native: NonNullable<ReturnType<typeof backgro
     // A refusal names the next step (open the session again, or ask later);
     // without one, the link simply ran out.
     const refusal = row.session_id ? refusedBy.get(row.session_id) : undefined;
+    if (refusal && isCompletedElsewhere(refusal.code)) {
+      const fileId = confirmed.get(row.session_id as string) ?? refusal.file_id;
+      if (fileId) {
+        await markStored(row, fileId, toRemove);
+      } else {
+        // Without the file's id the row is left for the next settle, whose
+        // complete-direct answers a finished session with it.
+        awaitingObject.set(row.session_id as string, { asks: 0, notBefore: 0 });
+      }
+      continue;
+    }
     const o = refusal
       ? classifyOutcome({ source: "resign", code: refusal.code ?? null, message: refusal.error ?? null, error: refusal })
       : classifyOutcome({ source: "put", httpStatus: 403, message: t("backup.label.httpHttpStatus", { httpStatus: "403" }) });
@@ -1310,6 +1470,9 @@ async function refreshExpiredLinks(native: NonNullable<ReturnType<typeof backgro
  * existed. Nothing will ever finish them and nothing will ever drain them, so
  * without this they sit queued until the app is deleted - invisible to the
  * planner, which only ever looks at `pending`.
+ *
+ * The server is asked first whether the file arrived: a result can be lost
+ * along with its job, and sending the photo again would store it twice.
  *
  * Also the place where a queued job whose link has expired is re-signed or
  * re-opened (see `refreshExpiredLinks`).
@@ -1354,12 +1517,22 @@ export async function reconcileQueuedRows(): Promise<number> {
     // Finished, only not acknowledged: there is no upload left to re-sign.
     const finished = new Set(after.filter((j) => j.state === "done" || j.state === "failed").map((j) => j.jobId));
     const expired: LedgerRow[] = [];
+    const lost: LedgerRow[] = [];
     for (const r of rows) {
       if (r.job_id && live.has(r.job_id)) {
         if (!finished.has(r.job_id) && linkExpired(r, now)) expired.push(r);
         continue; // iOS still holds it
       }
       if (r.session_id && awaitingObject.has(r.session_id)) continue; // finished, waiting on the API
+      lost.push(r);
+    }
+    // The job is gone, and its result with it: the file may be stored already.
+    const verdicts = await askWhetherStored(lost);
+    for (const r of lost) {
+      const stored = (r.job_id ? verdicts.get(r.job_id) : undefined) ?? NOT_STORED;
+      if (stored.is === "unknown") continue; // asked again by the next reconcile
+      if (stored.is === "stored") { await markStored(r, stored.fileId, toRemove); continue; }
+      if (stored.is === "later") { awaitingObject.set(r.session_id as string, { asks: 0, notBefore: stored.notBefore }); continue; }
       await requeueToPending(r.workspace_id, r.local_id, t("backup.error.jobMissingAfterRelaunch"), { charge: false, reason: "job_missing", code: "job_missing" });
       if (r.staged_path) toRemove.push(r.staged_path);
       requeued += 1;
@@ -1420,6 +1593,7 @@ export async function clearBackgroundUploads(): Promise<void> {
   // Sessions this process was still asking the API about belong to the
   // account that just left.
   awaitingObject.clear();
+  unansweredFailures.clear();
   const paths = new Set<string>();
   const jobIds = (await native.pending()).map((j) => j.jobId);
   if (jobIds.length > 0) {
@@ -1438,11 +1612,12 @@ export async function clearBackgroundUploads(): Promise<void> {
 }
 
 /**
- * Stop this workspace's in-flight jobs (the user pressed stop, or signed out):
- * cancel them on iOS, return their assets to pending and drop the staged
+ * Stop this workspace's in-flight jobs (the user pressed stop): cancel them on
+ * iOS, return their assets to pending and drop the staged
  * copies - the ones queued jobs hold and the ones pending rows were carrying.
  * A result that arrives for one of them anyway is ignored by
- * `settleFinishedJobs`, since the row is no longer queued.
+ * `settleFinishedJobs`, since the row is no longer queued. A job that had
+ * already ended is settled instead.
  *
  * Driven from the LEDGER, not from `pending()`: a row whose job has already
  * been drained (or was never enqueued) is queued just as much as one iOS still
@@ -1454,17 +1629,24 @@ export async function cancelQueuedJobs(workspaceId: string): Promise<void> {
   const mine = await listByStatus(workspaceId, ["queued"], STAGING_MAX_FILES * 2);
   const carried = await listPendingStagedPaths(workspaceId);
   if (mine.length === 0 && carried.length === 0) return;
+  const over: LedgerRow[] = [];
   if (mine.length > 0) {
-    const live = new Set((await native.pending()).map((j) => j.jobId));
+    const jobs = await native.pending();
+    const live = new Set(jobs.filter((j) => j.state === "queued" || j.state === "running").map((j) => j.jobId));
+    const finished = new Set(jobs.filter((j) => j.state === "done" || j.state === "failed").map((j) => j.jobId));
     const cancelIds = mine.map((r) => r.job_id).filter((id): id is string => !!id && live.has(id));
     if (cancelIds.length > 0) await native.cancel(cancelIds);
     for (const r of mine) {
-      if (r.session_id) awaitingObject.delete(r.session_id);
+      // Over already: Stop has nothing to stop, and its bytes may be with us.
+      // The settle below finds out; sending it again unasked would store it twice.
+      if ((r.job_id && finished.has(r.job_id)) || (r.session_id && awaitingObject.has(r.session_id))) { over.push(r); continue; }
       await requeueToPending(r.workspace_id, r.local_id, t("backup.label.stopped"), { charge: false });
     }
   }
   // A carried row keeps its path; the native side re-exports when the copy
   // is gone, so a stale path costs one export, never a wrong upload.
-  const paths = [...new Set([...mine.map((r) => r.staged_path).filter((p): p is string => !!p), ...carried])];
+  const kept = new Set(over.map((r) => r.staged_path));
+  const paths = [...new Set([...mine.map((r) => r.staged_path).filter((p): p is string => !!p && !kept.has(p)), ...carried])];
   if (paths.length > 0) await native.removeStaged(paths);
+  if (over.length > 0) await settleFinishedJobs();
 }

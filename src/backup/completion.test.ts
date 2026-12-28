@@ -5,6 +5,10 @@ jest.mock("./ledger", () => ({
   getAsset: jest.fn(async (_ws: string, id: string) => ({ local_id: id, fingerprint: "fp_" + id })),
   setStatus: jest.fn(async () => {}),
   requeueToPending: jest.fn(async () => {}),
+  isLedgerShared: jest.fn(async () => true),
+  releaseLeases: jest.fn(async () => 0),
+  leaseRows: jest.fn(async (_ws: string, ids: string[]) => ids),
+  getAssetsBulk: jest.fn(async () => new Map()),
 }));
 jest.mock("./api", () => ({ recordFingerprint: jest.fn(async () => {}) }));
 jest.mock("@/api", () => ({
@@ -36,8 +40,9 @@ jest.mock("./livePhoto", () => ({
   discardLivePhotoTemp: jest.fn(async () => {}),
 }));
 
-import { registerBackupUpload, ensureBackupCompletionSubscribed, __resetBackupCompletion, backupLocalIdsInStore, settleRunIfDrained } from "./completion";
-import { setStatus, requeueToPending } from "./ledger";
+import { registerBackupUpload, ensureBackupCompletionSubscribed, __resetBackupCompletion, backupLocalIdsInStore, purgeBackupUploadRegistry, releaseBackupUploads, settleRunIfDrained } from "./completion";
+import { setStatus, requeueToPending, releaseLeases, leaseRows, getAssetsBulk } from "./ledger";
+import { startOfBackupUpload } from "@/upload/backupStart";
 import { recordFingerprint } from "./api";
 import { queueDeleteAfterBackup } from "./cleanup";
 import { discardLivePhotoTemp } from "./livePhoto";
@@ -55,6 +60,59 @@ beforeEach(() => {
   mockPhase = "uploading";
   mockBackgroundJobs = 0;
   jest.clearAllMocks();
+});
+
+describe("an upload that waited in the queue", () => {
+  const MIN = 60_000;
+  const queued = (localId: string): string => {
+    const id = `bk_${localId}_1`;
+    ensureBackupCompletionSubscribed();
+    registerBackupUpload(id, "w1", localId);
+    useUploadStore.getState().enqueue([item(id, { uri: `file://${localId}` })]);
+    return id;
+  };
+  const elsewhere = (localId: string, row: object): void => {
+    jest.mocked(leaseRows).mockResolvedValueOnce([]);
+    jest.mocked(getAssetsBulk).mockResolvedValueOnce(new Map([[localId, row]]) as never);
+  };
+
+  it("takes its row again as it starts, and keeps it for as long as bytes move", async () => {
+    let now = 1_800_000_000_000;
+    const clock = jest.spyOn(Date, "now").mockImplementation(() => now);
+    const onItsWay = await startOfBackupUpload(queued("a"));
+    expect(leaseRows).toHaveBeenCalledWith("w1", ["a"], "app", now + 60 * MIN);
+    onItsWay!();
+    now += 10 * MIN;
+    onItsWay!();
+    onItsWay!();
+    await flush();
+    expect(leaseRows).toHaveBeenCalledTimes(2);
+    expect(leaseRows).toHaveBeenLastCalledWith("w1", ["a"], "app", now + 60 * MIN);
+    clock.mockRestore();
+  });
+
+  it.each([
+    ["finished", { status: "uploaded" }],
+    ["holds", { status: "pending", lease_owner: "ext", lease_until: 9e15 }],
+  ])("is dropped when the extension %s the file by now", async (_what, row) => {
+    const id = queued("a#video");
+    elsewhere("a#video", row);
+    expect(await startOfBackupUpload(id)).toBeNull();
+    expect(useUploadStore.getState().items).toEqual([]);
+    expect(discardLivePhotoTemp).toHaveBeenCalledWith("file://a#video");
+    expect(mockIdle).toHaveBeenCalled(); // it was the last of the run
+    expect(setStatus).not.toHaveBeenCalled();
+    expect(requeueToPending).not.toHaveBeenCalled();
+  });
+
+  it("goes out when nobody registered it, or the ledger does not answer", async () => {
+    ensureBackupCompletionSubscribed();
+    expect(await startOfBackupUpload("bk_large_1")).toEqual(expect.any(Function));
+    const id = queued("a");
+    jest.mocked(leaseRows).mockRejectedValueOnce(new Error("database is locked"));
+    expect(await startOfBackupUpload(id)).toEqual(expect.any(Function));
+    expect(useUploadStore.getState().items).toHaveLength(1);
+  });
 });
 
 describe("backup completion subscription", () => {
@@ -383,5 +441,30 @@ describe("a failing ledger write still settles the run", () => {
     useUploadStore.getState().patch("bk_f_2", { status: "done", progress: 1, fileId: "file_f2" });
     await flush();
     expect(maybeWithdrawPolicyOverride).toHaveBeenCalled();
+  });
+});
+
+describe("the rows an upload was holding", () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+  beforeEach(() => { __resetBackupCompletion(); useUploadStore.getState().clear(); (releaseLeases as jest.Mock).mockClear(); });
+
+  it("are let go when the upload has to wait, and when it leaves the queue unsent", async () => {
+    ensureBackupCompletionSubscribed();
+    registerBackupUpload("bk_a_1", "w1", "a");
+    useUploadStore.getState().enqueue([{ id: "bk_a_1", name: "a.jpg", uri: "file://a", size: 1, mime: "image/jpeg", folderId: null, workspaceId: "w1", status: "uploading", progress: 0 } as UploadItem]);
+    useUploadStore.getState().patch("bk_a_1", { status: "error", error: "x", failure: { verdict: "wait", reason: "transport" } as never });
+    await flush();
+    expect(requeueToPending).toHaveBeenCalledWith("w1", "a", "x", expect.objectContaining({ charge: false }));
+    expect(releaseLeases).toHaveBeenCalledWith("app", { workspaceId: "w1", localIds: ["a"] });
+
+    (releaseLeases as jest.Mock).mockClear();
+    registerBackupUpload("bk_b_1", "w1", "b");
+    registerBackupUpload("bk_c_1", "w2", "c");
+    releaseBackupUploads(["bk_b_1", "never registered"]);
+    purgeBackupUploadRegistry(["bk_c_1"]);
+    await flush();
+    expect(releaseLeases).toHaveBeenCalledWith("app", { workspaceId: "w1", localIds: ["b"] });
+    expect(releaseLeases).toHaveBeenCalledWith("app", { workspaceId: "w2", localIds: ["c"] });
+    expect(releaseLeases).toHaveBeenCalledTimes(2);
   });
 });

@@ -10,7 +10,10 @@ import { recordBackupRun } from "./history";
  * usage data, sent to dosya's servers so the closed-app behaviour of each
  * platform can be measured across installs. Never a file name, never an id.
  */
-export type WindowKind = "relaunch" | "processing" | "worker" | "launch" | "foreground";
+export type WindowKind = "relaunch" | "processing" | "worker" | "launch" | "foreground" | "charge" | "refresh"
+  /** Not a wake of ours: a day of the photo library's upload extension, which
+   * iOS runs without the app. */
+  | "extension";
 
 export interface WakeReport {
   /** How the process was woken. */
@@ -27,8 +30,15 @@ export interface WakeReport {
   stagingMs?: number | null;
   /** How the wake ended, one short word: ran, skipped-locked, deadline, failed... */
   outcome: string;
+  /** What started an Android worker: periodic, media or boot. Sent as part of
+   * the outcome word; the run history keeps the outcome as it is. */
+  source?: string;
   /** The workspace the dashboard line is about; counts only otherwise. */
   workspaceName?: string | null;
+  /** When it happened, in Unix seconds; now when not given. */
+  at?: number;
+  /** False leaves it out of the run history: there was no run to show. */
+  history?: boolean;
 }
 
 /** Remote reporting is behind the person's usage-data choice (Settings). */
@@ -42,9 +52,9 @@ let now: () => number = () => Date.now();
 
 /** Records a wake locally and, when allowed, reports it. Never rejects. */
 export async function reportWake(report: WakeReport): Promise<void> {
-  const at = Math.floor(now() / 1000);
+  const at = report.at ?? Math.floor(now() / 1000);
   try {
-    await recordBackupRun({
+    if (report.history !== false) await recordBackupRun({
       workspace_name: report.workspaceName ?? null,
       uploaded: 0,
       deduped: 0,
@@ -103,7 +113,7 @@ function sendRemote(report: WakeReport, at: number): void {
       planned: count(report.planned),
       queued: count(report.queued),
       staging_ms: count(report.stagingMs),
-      outcome: telemetryWord(report.outcome),
+      outcome: telemetryWord(report.source ? `${report.outcome}_${report.source}` : report.outcome),
       app_build: appBuild(),
       at,
     },

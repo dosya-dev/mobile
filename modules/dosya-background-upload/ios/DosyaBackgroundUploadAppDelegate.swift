@@ -9,6 +9,13 @@ public class DosyaBackgroundUploadAppDelegate: ExpoAppDelegateSubscriber {
   private static let foreignHandlerHolders = ["FileSystemBackgroundSessionHandler"]
   private static let releaseSelectorName = "invokeCompletionHandlerForSessionIdentifier:"
 
+  /// iOS accepts background task handlers only until the app has finished
+  /// launching, which on a background launch is before JS exists.
+  public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    ChargeWindows.shared.registerHandlers()
+    return true
+  }
+
   public func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
     // Installed here rather than at init because this call is the only moment
     // a foreign subscriber can have taken a handler for our identifier.

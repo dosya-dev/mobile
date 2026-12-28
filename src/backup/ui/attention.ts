@@ -18,7 +18,9 @@ export type AttentionId =
   | "offline"
   | "waiting-for-wifi"
   | "cellular-data"
-  | "plug-in-tonight";
+  | "plug-in-tonight"
+  | "charge-window"
+  | "worker-schedule";
 
 export interface AttentionItem {
   id: AttentionId;
@@ -68,6 +70,12 @@ export interface AttentionInput {
   manufacturer?: string | null;
   /** Pending rows whose original is in iCloud and has to come down first. */
   icloudWaiting?: number;
+  /** iOS accepted our request for time on the charger (see automaticSchedule.ts). */
+  chargeWindowScheduled?: boolean;
+  /** iOS could upload on its own if the app saw the whole library. */
+  systemUploadsNeedFullAccess?: boolean;
+  /** Android: what the backup worker waits for; null when there is none. */
+  worker?: { charging: boolean; wifi: boolean } | null;
 }
 
 /**
@@ -104,9 +112,14 @@ export function deriveAttention(i: AttentionInput): AttentionItem[] {
     out.push({
       id: "limited-access",
       title: t("backup.heading.limitedPhotoAccess"),
-      detail: t("backup.description.onlySelectedPhotosBackUpTapToAllowFullAccessInSettings"),
+      // One row for the one switch: where full access also lets iOS upload on
+      // its own, the reason says so and the button names where the tap goes.
+      detail: i.systemUploadsNeedFullAccess
+        ? t("backup.description.backgroundUploadsNeedAccessToYourWholeLibraryRightNowWeOnlySeeThe")
+        : t("backup.description.onlySelectedPhotosBackUpTapToAllowFullAccessInSettings"),
       tone: "warn",
       actionable: true,
+      ...(i.systemUploadsNeedFullAccess ? { actionLabel: t("personas.action.openSettings") } : {}),
     });
   }
   if (i.nothingSelected) {
@@ -241,6 +254,28 @@ export function deriveAttention(i: AttentionInput): AttentionItem[] {
               total: byteCount(total),
             })
           : t("backup.description.plugInTonightOnWiFiAndWeCarryOnWhileYouSleep"),
+      tone: "info",
+      actionable: false,
+    });
+  }
+  // What is scheduled, never when it will run: both systems pick the time.
+  if (ios && i.chargeWindowScheduled && (i.pending ?? 0) > 0) {
+    out.push({
+      id: "charge-window",
+      title: t("backup.heading.setToContinueWhileCharging"),
+      detail: t("backup.description.weAskedIosForTimeToBackUpWhileYourIPhoneIsCharging"),
+      tone: "info",
+      actionable: false,
+    });
+  }
+  if (android && i.worker && (i.pending ?? 0) > 0) {
+    out.push({
+      id: "worker-schedule",
+      title: t("backup.label.automaticBackup"),
+      detail: t("backup.description.runsWhileChargingOnWiFiWhenAndroidAllowsIt", {
+        charging: String(i.worker.charging),
+        wifi: String(i.worker.wifi),
+      }),
       tone: "info",
       actionable: false,
     });

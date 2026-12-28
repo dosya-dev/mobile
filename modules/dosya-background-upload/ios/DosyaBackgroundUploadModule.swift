@@ -11,6 +11,10 @@ import ExpoModulesCore
 /// seconds long, and staging demoted below it would not finish inside one.
 private let stageQueue = DispatchQueue(label: "dev.dosya.background-upload.stage", qos: .userInitiated)
 
+/// The classifier blocks per asset as well. Its own queue, so it holds up
+/// neither the calls above nor a staging batch.
+private let classifyQueue = DispatchQueue(label: "dev.dosya.background-upload.classify", qos: .userInitiated)
+
 /// The optional second argument of `stage`. Both fields absent is the call
 /// older bundles make with one argument: no deadline, downloads allowed.
 struct StageOptionsRecord: Record {
@@ -25,7 +29,7 @@ struct StageOptionsRecord: Record {
 public class DosyaBackgroundUploadModule: Module {
   public func definition() -> ModuleDefinition {
     Name("DosyaBackgroundUpload")
-    Events("onJobFinished", "onProgress")
+    Events("onJobFinished", "onProgress", ChargeWindowState.windowEvent, ChargeWindowState.expiringEvent)
 
     OnCreate {
       BackgroundUploadSession.shared.onJobFinished = { [weak self] payload in self?.sendEvent("onJobFinished", payload) }
@@ -36,7 +40,41 @@ public class DosyaBackgroundUploadModule: Module {
       // holding the budget. Not before first unlock: the job file cannot be
       // read then, and the task listing may not be complete either.
       BackgroundUploadSession.shared.reconcileWhenUnlocked()
+      ChargeWindows.shared.state.attach { [weak self] name, body in self?.sendEvent(name, body) }
     }
+
+    OnDestroy {
+      ChargeWindows.shared.state.detach()
+    }
+
+    // Per event, so listening for an upload result does not flush a window
+    // event before anything listens for windows.
+    OnStartObserving(ChargeWindowState.windowEvent) {
+      ChargeWindows.shared.state.startListening(ChargeWindowState.windowEvent)
+    }
+    OnStopObserving(ChargeWindowState.windowEvent) {
+      ChargeWindows.shared.state.stopListening(ChargeWindowState.windowEvent)
+    }
+    OnStartObserving(ChargeWindowState.expiringEvent) {
+      ChargeWindows.shared.state.startListening(ChargeWindowState.expiringEvent)
+    }
+    OnStopObserving(ChargeWindowState.expiringEvent) {
+      ChargeWindows.shared.state.stopListening(ChargeWindowState.expiringEvent)
+    }
+
+    AsyncFunction("scheduleChargeWindow") { (promise: Promise) in
+      ChargeWindows.shared.schedule(.charge) { promise.resolve($0) }
+    }
+    AsyncFunction("scheduleRefresh") { (promise: Promise) in
+      ChargeWindows.shared.schedule(.refresh) { promise.resolve($0) }
+    }
+    Function("chargeWindowRemainingMs") { () -> Double in ChargeWindows.shared.state.remainingMs() }
+    Function("chargeWindowDone") { () in ChargeWindows.shared.state.done() }
+
+    // An id left out of the answer is unknown, not absent from the device.
+    AsyncFunction("classify") { (localIds: [String]) -> [[String: Any]] in
+      AssetClassifier.classify(localIds).map { ["localId": $0.localId, "local": $0.local] }
+    }.runOnQueue(classifyQueue)
 
     // The raw entries go through untouched: the session records a failed row
     // for a malformed one, which a compactMap here would silently swallow.
@@ -103,5 +141,23 @@ public class DosyaBackgroundUploadModule: Module {
         "failed": outcome.failed.map { ["localId": $0.localId, "kind": $0.kind, "reason": $0.reason] },
       ]
     }.runOnQueue(stageQueue)
+
+    // The photo library's upload extension (targets/photos-upload), which
+    // sends files from a process of its own.
+    Function("appGroupContainerPath") { () -> String? in PhotosUploadBridge.containerPath() }
+    // Synchronous, on the JS thread: asked before every statement on the
+    // shared ledger, and answered without a trip through a queue.
+    Function("beginLedgerWork") { () -> Bool in PhotosUploadBridge.ledgerActivity.start() }
+    Function("endLedgerWork") { () in PhotosUploadBridge.ledgerActivity.finish() }
+    Function("photosUploadExtensionAvailable") { () -> Bool in PhotosUploadBridge.isAvailable() }
+    Function("photosUploadExtensionStaysOnWifi") { () -> Bool in PhotosUploadBridge.canStayOnWifi() }
+    AsyncFunction("setPhotosUploadExtensionEnabled") { (enabled: Bool, options: PhotosUploadOptionsRecord?) -> Bool in
+      try PhotosUploadBridge.setEnabled(enabled, preventsExpensiveNetworkAccess: options?.preventsExpensiveNetworkAccess ?? false)
+    }
+    AsyncFunction("writeHostCredentials") { (credentials: HostCredentialsRecord) in
+      try PhotosUploadBridge.writeCredentials(credentials.contents())
+    }
+    AsyncFunction("clearHostCredentials") { () in try PhotosUploadBridge.clearCredentials() }
+    AsyncFunction("photosUploadExtensionState") { () -> [String: Any] in PhotosUploadBridge.state() }
   }
 }
