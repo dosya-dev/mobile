@@ -1,5 +1,6 @@
 package dev.dosya.backupservice
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -41,14 +42,32 @@ class DosyaBackupServiceModule : Module() {
       // task's work continues fine without the notification.
       if (appContext.currentActivity == null) {
         Log.i(BackupForegroundService.TAG, "module.start skipped: app not in foreground")
-      } else {
-        val intent = Intent(context, BackupForegroundService::class.java).apply {
-          putExtra(BackupForegroundService.EXTRA_TEXT, text)
-          putExtra(BackupForegroundService.EXTRA_PERCENT, -1)
-        }
-        started = true
+        return@Function false
+      }
+      val intent = Intent(context, BackupForegroundService::class.java).apply {
+        putExtra(BackupForegroundService.EXTRA_TEXT, text)
+        putExtra(BackupForegroundService.EXTRA_PERCENT, -1)
+      }
+      // started flips only once the system accepted the start: a refused
+      // start must not leave a later stop() poking a service that never ran,
+      // nor let update() post a notification nothing will take down.
+      try {
         startCompat(intent)
+        started = true
         Log.i(BackupForegroundService.TAG, "module.start dispatched at=${SystemClock.elapsedRealtime()}")
+        true
+      } catch (e: IllegalStateException) {
+        // Android 12+ throws ForegroundServiceStartNotAllowedException (an
+        // IllegalStateException) when the app slipped into the background
+        // between the activity check and the start; older releases throw a
+        // plain IllegalStateException for a background start.
+        val notAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+          e is ForegroundServiceStartNotAllowedException
+        Log.w(BackupForegroundService.TAG, "module.start refused (notAllowed=$notAllowed)", e)
+        false
+      } catch (e: RuntimeException) {
+        Log.w(BackupForegroundService.TAG, "module.start failed", e)
+        false
       }
     }
 
@@ -57,6 +76,13 @@ class DosyaBackupServiceModule : Module() {
       // re-issuing startForegroundService for every progress tick is wasteful
       // and can trip Android's start-rate limits on long runs.
       Log.i(BackupForegroundService.TAG, "module.update called at=${SystemClock.elapsedRealtime()} pct=$percent")
+      // Only while the service runs. Without it the notification would belong
+      // to nobody: no service to remove it when the run ends, so it would
+      // sit in the shade for good (a headless run reaches this call too).
+      if (!started) {
+        Log.i(BackupForegroundService.TAG, "module.update skipped: service not started")
+        return@Function
+      }
       BackupForegroundService.ensureChannel(context)
       val manager = context.getSystemService(NotificationManager::class.java)
       manager?.notify(
@@ -90,6 +116,15 @@ class DosyaBackupServiceModule : Module() {
           Log.w(BackupForegroundService.TAG, "startService for stop refused; stopping directly", t)
           context.stopService(Intent(context, BackupForegroundService::class.java))
         }
+      }
+      // The service removes its own notification when it stops; this clears
+      // one that outlived it (posted by update() from an earlier process).
+      // Cancelling an active foreground notification is a harmless no-op.
+      try {
+        context.getSystemService(NotificationManager::class.java)
+          ?.cancel(BackupForegroundService.NOTIFICATION_ID)
+      } catch (t: Throwable) {
+        Log.w(BackupForegroundService.TAG, "notification cancel failed", t)
       }
     }
   }

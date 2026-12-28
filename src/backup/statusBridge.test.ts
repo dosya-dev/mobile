@@ -194,6 +194,28 @@ describe("startStatusBridge - background transport jobs", () => {
     expect(last[2]).toBeGreaterThan(0);
   });
 
+  // iOS hands an event to every module that declares its name. The photo
+  // transfer once shared "onProgress": its payload has no bytesSent, the speed
+  // became NaN, and Swift ends the app when NaN is passed for an Int.
+  it("ignores a progress payload that is not the transport's, and never hands native a NaN", async () => {
+    const native = fakeNative();
+    const t = fakeTransport([job("a", "running")]);
+    startStatusBridge(native, now, t.native);
+    await flush();
+    t.progress(1_000_000, 5_000_000);
+    for (let i = 0; i < 4; i++) {
+      clock += 1_500;
+      (t.listeners.onProgress as (p: unknown) => void)({ planning: false, files: 9, bytes: 90, filesDone: 1, bytesDone: 10, seconds: 1 });
+      await flush();
+    }
+    clock += 4_000;
+    t.progress(9_000_000, 9_000_000);
+    await flush();
+    expect(native.updateActivity).toHaveBeenCalled();
+    for (const call of native.updateActivity.mock.calls) expect(call.every(Number.isFinite)).toBe(true);
+    expect(native.updateActivity.mock.calls.at(-1)![2]).toBeGreaterThan(0);
+  });
+
   it("does not double-count a job the in-process store also knows about", async () => {
     // The large-file fallback uploads in-process; those items are bk_ rows in
     // the store and never background jobs, so the two totals simply add.

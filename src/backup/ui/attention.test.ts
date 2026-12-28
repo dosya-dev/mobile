@@ -119,6 +119,87 @@ describe("deriveAttention", () => {
   });
 });
 
+describe("deriveAttention - the phone's own settings", () => {
+  const ios = { platform: "ios" } as const;
+  const android = { platform: "android" } as const;
+
+  it("raises nothing from a healthy phone, on either platform", () => {
+    expect(ids({ ...ios, charging: true, pending: 0, lowPowerMode: false, blocks: [] })).toEqual([]);
+    expect(ids({ ...android, charging: true, pending: 0, blocks: [], manufacturer: "Google" })).toEqual([]);
+  });
+
+  it("names Background App Refresh off only when the OS reports it, iOS only", () => {
+    const [row] = deriveAttention({ ...quiet, ...ios, blocks: ["refreshOff"] });
+    expect(row.id).toBe("background-refresh-off");
+    expect(row.tone).toBe("warn");
+    expect(row.actionable).toBe(true);
+    expect(row.detail).toMatch(/only upload while the app is open/);
+    expect(row.detail).toMatch(/Settings, General, Background App Refresh/);
+    expect(ids({ ...ios, blocks: [] })).toEqual([]);
+    expect(ids({ ...android, blocks: ["refreshOff"] })).toEqual([]);
+  });
+
+  it("offers the battery settings on Android when battery optimisation is on", () => {
+    const [row] = deriveAttention({ ...quiet, ...android, blocks: ["batteryOptimized"] });
+    expect(row.id).toBe("battery-optimised");
+    expect(row.actionable).toBe(true);
+    expect(row.actionLabel).toBe("Open battery settings");
+    expect(row.detail).toMatch(/Allow background activity for dosya/);
+    expect(ids({ ...ios, blocks: ["batteryOptimized"] })).toEqual([]);
+  });
+
+  it("adds the sleeping-apps guidance on Samsung phones only", () => {
+    const [row] = deriveAttention({ ...quiet, ...android, manufacturer: "samsung" });
+    expect(row.id).toBe("samsung-sleep");
+    expect(row.tone).toBe("info");
+    expect(row.detail).toMatch(/Never sleeping apps/);
+    expect(ids({ ...android, manufacturer: "Google" })).toEqual([]);
+    expect(ids({ ...android, manufacturer: null })).toEqual([]);
+    expect(ids({ ...ios, manufacturer: "samsung" })).toEqual([]);
+  });
+
+  it("explains Low Power Mode without pretending a tap could switch it off", () => {
+    const [row] = deriveAttention({ ...quiet, ...ios, lowPowerMode: true });
+    expect(row.id).toBe("low-power-mode");
+    expect(row.actionable).toBe(false);
+    expect(row.detail).toMatch(/We continue when it is off or the iPhone is charging/);
+    expect(ids({ ...android, lowPowerMode: true })).toEqual([]);
+  });
+
+  it("counts the photos still in iCloud", () => {
+    const [row] = deriveAttention({ ...quiet, ...ios, icloudWaiting: 1900 });
+    expect(row.id).toBe("icloud-waiting");
+    expect(row.detail).toMatch(/1900 photos are stored in iCloud/);
+    expect(ids({ ...ios, icloudWaiting: 0 })).toEqual([]);
+  });
+
+  describe("plug in tonight", () => {
+    it("is raised with files left and no charger, with the honest count", () => {
+      const [row] = deriveAttention({ ...quiet, ...ios, pending: 1100, uploaded: 2900, total: 4000, charging: false });
+      expect(row.id).toBe("plug-in-tonight");
+      expect(row.tone).toBe("info");
+      expect(row.actionable).toBe(false);
+      expect(row.detail).toBe("2900 of 4000 uploaded. Plug in tonight on Wi-Fi and we carry on while you sleep.");
+    });
+    it("drops the count when the library could not be counted", () => {
+      const [row] = deriveAttention({ ...quiet, pending: 7, uploaded: 3, total: null, charging: false });
+      expect(row.detail).toBe("Plug in tonight on Wi-Fi and we carry on while you sleep.");
+    });
+    it("stays off while charging, with nothing left, or before the first reading", () => {
+      expect(ids({ pending: 5, charging: true })).toEqual([]);
+      expect(ids({ pending: 0, charging: false })).toEqual([]);
+      expect(ids({ pending: 5, charging: null })).toEqual([]);
+    });
+    it("comes last, after the faults", () => {
+      expect(ids({ ...ios, blocks: ["refreshOff"], network: "offline", pending: 5, charging: false })).toEqual([
+        "background-refresh-off",
+        "offline",
+        "plug-in-tonight",
+      ]);
+    });
+  });
+});
+
 describe("attentionHeading", () => {
   it("is silent for a single item - the row speaks for itself", () => {
     expect(attentionHeading(0, true)).toBeNull();

@@ -138,6 +138,7 @@ export function CoverageRing({
   startedAt,
   lastRun,
   holdReason,
+  waitingReason = null,
   bytesPerSec,
   etaSec,
   scope = null,
@@ -159,6 +160,8 @@ export function CoverageRing({
   lastRun: number | null;
   /** Shown in the status while `status` is "holding" (e.g. "waiting for Wi-Fi"). */
   holdReason?: string | null;
+  /** Why idle rows are held while `status` is "waiting" (see waitingReasonLabel). */
+  waitingReason?: string | null;
   bytesPerSec: number;
   etaSec: number | null;
   /** What the denominator leaves out (see coverageScope); null when nothing. */
@@ -229,7 +232,7 @@ export function CoverageRing({
   // A hold or a cooldown is a run standing still: the arc goes graphite so
   // the ring reads "not moving" before the words do. A block is a fault.
   const arcColor =
-    status === "holding" || status === "cooling" || status === "stopped"
+    status === "holding" || status === "cooling" || status === "stopped" || status === "waiting"
       ? tokens.mutedForeground
       : paused
         ? tokens.destructive
@@ -244,7 +247,7 @@ export function CoverageRing({
       : paused
         ? tokens.destructive
         : tokens.primary;
-  const label = engineLabel(status, holdReason);
+  const label = engineLabel(status, holdReason, waitingReason);
 
   const caption = (() => {
     switch (buttonState) {

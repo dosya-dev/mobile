@@ -21,8 +21,16 @@ jest.mock("./ledger", () => {
     seedAssets: jest.fn(async (_ws: string, assets: any[]) => {
       for (const a of assets) if (!rows.has(a.local_id)) rows.set(a.local_id, { ...a, size: 0, status: "pending", fingerprint: null, mp_session: null });
     }),
+    healPlatformErrors: jest.fn(async () => 0),
+    retireExhausted: jest.fn(async () => 0),
+    listOwed: jest.fn(async () => []),
+    oldestOwedCreatedAt: jest.fn(async () => null),
+    requeueToPending: jest.fn(async (_ws: string, id: string) => { const r = rows.get(id); if (r) r.status = "pending"; }),
+    bumpAttempts: jest.fn(async () => {}),
   };
 });
+// The installed binary's version, which the once-per-version heal is keyed on.
+jest.mock("expo-application", () => ({ nativeApplicationVersion: "1.2.4", nativeBuildVersion: "90" }));
 // The background transport (iOS). Every pre-existing spec in this file runs
 // with `backgroundTransportAvailable` false, i.e. the in-process engine.
 jest.mock("./transport/backgroundTransport", () => ({
@@ -93,6 +101,7 @@ jest.mock("./completion", () => ({
   backupLocalIdsInStore: jest.fn(() => new Set()),
   purgeBackupUploadRegistry: jest.fn(),
   settleRunIfDrained: jest.fn(),
+  whenCompletionsRecorded: jest.fn(async () => {}),
 }));
 // Named with a `mock` prefix: babel-plugin-jest-hoist only allows a
 // jest.mock() factory to reference out-of-scope variables that are either
@@ -166,14 +175,29 @@ jest.mock("@/upload/pacing", () => ({
   getBackupHold: () => mockHold.reason,
   resetManualRunOverride: () => mockResetManualRunOverride(),
 }));
+// The pump's drain, as the in-process watermark advance waits on it. Resolved
+// at once unless a spec holds it.
+const mockDrainPump = jest.fn(async (_deadlineMs: number) => {});
+const mockSetBackupPumpDeadline = jest.fn();
+const mockPastDeadline = { on: true };
 jest.mock("@/upload/controller", () => ({
   startUploads: jest.fn(),
   // Mirrors the real FATAL_MARKERS classification, minus the module's heavier imports.
   isFatalUploadError: (msg: string) => /storage limit|not a member|upload permission|not available in this workspace/i.test(msg),
+  drainPump: (deadlineMs: number) => mockDrainPump(deadlineMs),
+  setBackupPumpDeadline: (ms: number | null) => mockSetBackupPumpDeadline(ms),
+  isBackupPumpPastDeadline: () => mockPastDeadline.on,
 }));
 
 import { AppState, Platform } from "react-native";
-import { runBackup, stopBackup, __setLivePhotoBackfillLimit, __setHoldDeadline } from "./orchestrator";
+import {
+  runBackup, stopBackup, dropUnstartedBackupItems, __setLivePhotoBackfillLimit, __setHoldDeadline, __resetHealedVersion,
+  BATTERY_HOLD_LOCAL_FILES,
+} from "./orchestrator";
+import { healPlatformErrors, bumpAttempts, listOwed, oldestOwedCreatedAt, requeueToPending } from "./ledger";
+import { stopBackupService } from "./foregroundService";
+import { purgeBackupUploadRegistry, whenCompletionsRecorded } from "./completion";
+import { NoAnswerError } from "@/upload/uploadError";
 import { resolveAsset } from "./scanner";
 import { useBackupSettings, DEFAULT_BACKUP_SETTINGS } from "./settings";
 import { DEFAULT_BACKUP_FILTERS } from "./filters";
@@ -189,7 +213,7 @@ import { checkFingerprints, recordFingerprint } from "./api";
 import { computeFingerprint } from "./fingerprint";
 import { resolveBackupFolder } from "./folders";
 import { uploadResumable } from "@/upload/resumable";
-import { UploadCancelledError } from "@/upload/cancel";
+import { UploadCancelledError, UploadWindowClosedError } from "@/upload/cancel";
 import { backupLocalIdsInStore } from "./completion";
 import { getWatermark, advanceWatermark } from "./watermark";
 import { ApiError } from "@/api";
@@ -296,7 +320,7 @@ describe("runBackup - a second run must not start on top of a live one", () => {
   // service. On a real device that cycled the service (and its notification)
   // every few seconds, repeatedly dropping the protection that keeps the
   // upload alive once the screen locks.
-  it("returns an empty summary and leaves the running backup alone", async () => {
+  it("returns an empty summary marked skipped, and leaves the running backup alone", async () => {
     let releaseFirst: (() => void) | null = null;
     (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => {
       await new Promise<void>((resolve) => { releaseFirst = resolve; });
@@ -312,10 +336,14 @@ describe("runBackup - a second run must not start on top of a live one", () => {
 
     expect(second.scanned).toBe(0);
     expect(second.enqueued).toBe(0);
+    // A real run that finds nothing also reports zeros; the flag is how a
+    // caller knows this pass never looked (and must not stamp "last run").
+    expect(second.skipped).toBe(true);
     expect(scanAssets).not.toHaveBeenCalled(); // it never started a scan of its own
 
     releaseFirst!();
-    await first;
+    const summary = await first;
+    expect(summary.skipped).toBeUndefined();
   });
 
   it("allows the next run once the previous one has finished", async () => {
@@ -337,7 +365,7 @@ describe("runBackup - large upload failure", () => {
       ]);
       return true;
     });
-    (uploadResumable as jest.Mock).mockRejectedValueOnce(new Error("network dropped"));
+    (uploadResumable as jest.Mock).mockRejectedValueOnce(new Error("part 2 rejected"));
 
     const res = await runBackup("w1");
 
@@ -347,7 +375,7 @@ describe("runBackup - large upload failure", () => {
       "w1",
       "big_fail",
       "error",
-      expect.objectContaining({ lastError: "network dropped", incAttempts: true }),
+      expect.objectContaining({ lastError: "part 2 rejected", incAttempts: true }),
     );
     const row = await getAsset("w1", "big_fail");
     expect(row?.status).toBe("error");
@@ -355,6 +383,34 @@ describe("runBackup - large upload failure", () => {
     // reuses the SAME server-side session (via status_url) next runBackup,
     // instead of restarting from part 1 and leaking the old session.
     expect(setMpSession).not.toHaveBeenCalledWith("big_fail", null);
+  });
+
+  it("charges nothing for a connection that dropped part-way, and keeps the session", async () => {
+    (setStatus as jest.Mock).mockClear();
+    (setMpSession as jest.Mock).mockClear();
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => {
+      await onBatch([{ id: "big_wait", filename: "v3.mp4", uri: "file://v3", size: 60 * 1024 * 1024, createdAt: 1710000000, mediaType: "video" }]);
+      return true;
+    });
+    // Our wording of a lost connection is translated; the kind of error is not.
+    (uploadResumable as jest.Mock).mockRejectedValueOnce(new NoAnswerError("Baglanti koptu", false));
+
+    await runBackup("w1");
+
+    expect(requeueToPending).toHaveBeenCalledWith("w1", "big_wait", "Baglanti koptu", { charge: false, reason: "no_answer", until: null, code: "no_answer" });
+    expect(setStatus).not.toHaveBeenCalledWith("w1", "big_wait", "error", expect.anything());
+    expect(setMpSession).not.toHaveBeenCalledWith("w1", "big_wait", null);
+  });
+
+  it("a refusal of the file itself does not block the workspace", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => {
+      await onBatch([{ id: "big_type", filename: "v4.mp4", uri: "file://v4", size: 60 * 1024 * 1024, createdAt: 1710000000, mediaType: "video" }]);
+      return true;
+    });
+    (uploadResumable as jest.Mock).mockRejectedValueOnce(new Error("File type .mp4 is not allowed"));
+    await runBackup("w1");
+    expect(useUploadBlock.getState().reason).toBeNull();
+    expect(setStatus).toHaveBeenCalledWith("w1", "big_type", "error", expect.objectContaining({ incAttempts: true }));
   });
 });
 
@@ -1101,6 +1157,270 @@ describe("runBackup - a hold that never lifts", () => {
     expect(advanceWatermark).not.toHaveBeenCalled();
     expect(mockIdle).toHaveBeenCalled();
   });
+
+  /**
+   * A bounded window (the Android worker's budget) closing under a held run:
+   * the run ends AT the deadline, not after the five-minute hold timeout.
+   * The rows stay pending and nothing is charged to them.
+   */
+  it("ends at the caller's deadline with the rows pending and no attempts charged", async () => {
+    ((jest.requireMock("./ledger") as any).__rows as Map<string, any>).clear();
+    (mockEnqueue as jest.Mock).mockClear();
+    (resolveAsset as jest.Mock).mockClear();
+    (advanceWatermark as jest.Mock).mockClear();
+    (setStatus as jest.Mock).mockClear();
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => {
+      await onBatch([{ id: "late", filename: "l.jpg", uri: "file://l", size: 100, createdAt: 1710000000, mediaType: "photo" }]);
+      return true;
+    });
+    mockHold.reason = "waiting for charger";
+    __setHoldDeadline(60_000); // the hold alone would park the run for a minute
+
+    const started = Date.now();
+    const res = await runBackup("w1", undefined, { auto: true, deadlineMs: started + 150 });
+
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(res.enqueued).toBe(0);
+    expect(resolveAsset).not.toHaveBeenCalled();
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    // Nothing was tried, so nothing is charged: no error status, no attempt.
+    expect((setStatus as jest.Mock).mock.calls.some((c) => c[2] === "error")).toBe(false);
+    expect(advanceWatermark).not.toHaveBeenCalled();
+    expect(mockIdle).toHaveBeenCalled();
+    // The pump was told the window too, so it starts no backup item past it.
+    expect(mockSetBackupPumpDeadline).toHaveBeenCalledWith(started + 150);
+  });
+});
+
+describe("runBackup - a thrown scan still ends the run cleanly", () => {
+  it("idles the run state and stops the service, then rethrows", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async () => { throw new Error("library unavailable"); });
+    mockIdle.mockClear();
+    (stopBackupService as jest.Mock).mockClear();
+
+    await expect(runBackup("w1")).rejects.toThrow("library unavailable");
+
+    // "Backing up" used to stay on the screen, and the Android notification up,
+    // until the next run took them down.
+    expect(mockIdle).toHaveBeenCalled();
+    expect(stopBackupService).toHaveBeenCalled();
+  });
+});
+
+describe("runBackup - the in-process watermark waits for the pump", () => {
+  beforeEach(() => {
+    (advanceWatermark as jest.Mock).mockClear();
+    mockDrainPump.mockReset();
+    mockDrainPump.mockResolvedValue(undefined);
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => {
+      await onBatch([{ id: "wm", filename: "w.jpg", uri: "file://w", size: 100, createdAt: 1710009999, mediaType: "photo" }]);
+      return true;
+    });
+  });
+
+  it("does not advance while the pump still holds this run's items, and advances once they drain", async () => {
+    // The item the scan enqueues is still queued when the scan ends (the mock
+    // enqueue does not add to the store, so put one there by hand).
+    mockItems = [{ id: "bk_wm_1", status: "queued" }];
+    let release!: () => void;
+    mockDrainPump.mockImplementationOnce(() => new Promise<void>((r) => { release = r; }));
+
+    await runBackup("w1", "Personal");
+    expect(advanceWatermark).not.toHaveBeenCalled();
+
+    // The pump drains: now every row the scan planned has been handled.
+    mockItems = [];
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(advanceWatermark).toHaveBeenCalledWith("w1", 1710009999, expect.objectContaining({ fullScan: true }));
+  });
+
+  it("does not advance when the window closed and the queue was emptied by hand", async () => {
+    mockItems = [{ id: "bk_wm_1", status: "queued" }];
+    let release!: () => void;
+    mockDrainPump.mockImplementationOnce(() => new Promise<void>((r) => { release = r; }));
+
+    await runBackup("w1", "Personal");
+    // The deadline: the unstarted item goes back to the ledger, uncharged.
+    expect(dropUnstartedBackupItems()).toBe(1);
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(advanceWatermark).not.toHaveBeenCalled();
+  });
+});
+
+describe("runBackup - the watermark never passes a row that is still owed", () => {
+  it("stops just before the oldest failed or pending row, once the last completions are written", async () => {
+    (advanceWatermark as jest.Mock).mockClear();
+    const order: string[] = [];
+    (whenCompletionsRecorded as jest.Mock).mockImplementationOnce(async () => { order.push("recorded"); });
+    (oldestOwedCreatedAt as jest.Mock).mockImplementationOnce(async () => { order.push("read"); return 1710000500; });
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => {
+      await onBatch([{ id: "owed", filename: "w.jpg", uri: "file://w", size: 100, createdAt: 1710009999, mediaType: "photo" }]);
+      return true;
+    });
+    await runBackup("w1", "Personal");
+    expect(order).toEqual(["recorded", "read"]);
+    expect(oldestOwedCreatedAt).toHaveBeenLastCalledWith("w1", 1710009999, 5);
+    expect(advanceWatermark).toHaveBeenCalledWith("w1", 1710000499, expect.anything());
+  });
+});
+
+describe("runBackup - an incremental in-process run starts from the ledger", () => {
+  const wm = { newestCreatedAt: 1710000000, lastFullScanAt: Math.floor(Date.now() / 1000) };
+  const owedRow = (local_id: string, filename: string, extra: object = {}) => ({ workspace_id: "w1", local_id, filename, created_at: 1500000000, attempts: 1, status: "pending", ...extra });
+  const rows = (jest.requireMock("./ledger") as { __rows: Map<string, unknown> }).__rows;
+  beforeEach(() => {
+    rows.clear();
+    mockEnqueue.mockClear();
+    (bumpAttempts as jest.Mock).mockClear();
+    (resolveAsset as jest.Mock).mockClear();
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    (getWatermark as jest.Mock).mockResolvedValueOnce(wm);
+  });
+  const enqueued = () => mockEnqueue.mock.calls.flatMap((c) => c[0] as { name: string }[]).map((i) => i.name);
+
+  it("sends what an earlier window left, however old its capture date, and reads it once", async () => {
+    const r = owedRow("old", "old.jpg");
+    rows.set("old", r);
+    (listOwed as jest.Mock).mockResolvedValueOnce([r]);
+    (scanAssets as jest.Mock).mockReset();
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => {
+      await onBatch([{ id: "old", filename: "old.jpg", createdAt: 1500000000, modifiedAt: 0, mediaType: "photo" }]);
+      return true;
+    });
+    (resolveAsset as jest.Mock).mockImplementationOnce(async (a: object) => ({ asset: { ...a, uri: "file://old", size: 10 } }));
+    const out = await runBackup("w1", undefined, { auto: true });
+    expect(enqueued()).toEqual(["old.jpg"]);
+    expect(resolveAsset).toHaveBeenCalledTimes(1);
+    expect(out.planned).toBe(1);
+    expect(out.stagingMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("applies the current selection, and leaves a manual run to its full scan", async () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, filters: { ...DEFAULT_BACKUP_FILTERS, mediaTypes: ["photo"] } } });
+    (listOwed as jest.Mock).mockResolvedValueOnce([owedRow("clip", "clip.mp4")]);
+    await runBackup("w1", undefined, { auto: true });
+    expect(resolveAsset).not.toHaveBeenCalled();
+
+    (listOwed as jest.Mock).mockClear();
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    await runBackup("w1");
+    expect(listOwed).not.toHaveBeenCalled();
+  });
+
+  it("on Android charges a row whose file is gone, so it stops being read on every wake", async () => {
+    const os = Platform.OS;
+    Object.defineProperty(Platform, "OS", { value: "android", configurable: true });
+    try {
+      (listOwed as jest.Mock).mockResolvedValueOnce([owedRow("gone", "gone.jpg")]);
+      (resolveAsset as jest.Mock).mockResolvedValueOnce({ asset: null, reason: "unreadable" });
+      await runBackup("w1", undefined, { auto: true });
+    } finally {
+      Object.defineProperty(Platform, "OS", { value: os, configurable: true });
+    }
+    expect(bumpAttempts).toHaveBeenCalledWith("w1", "gone", expect.any(String), "unreadable");
+  });
+
+  it("reaches a Live Photo's unfinished motion half through its still", async () => {
+    rows.set("still", owedRow("still", "s.heic", { status: "uploaded", pair_checked: 1 }));
+    rows.set("still#video", owedRow("still#video", "s.MOV"));
+    (listOwed as jest.Mock).mockResolvedValueOnce([rows.get("still#video")]);
+    (resolvePairedVideo as jest.Mock).mockResolvedValueOnce({ uri: "file://s.mov", name: "s.MOV", size: 5 });
+    await runBackup("w1", undefined, { auto: true });
+    expect(enqueued()).toEqual(["s.MOV"]);
+  });
+});
+
+describe("dropUnstartedBackupItems", () => {
+  it("takes nothing while no deadline has passed: the queue belongs to a run the user started", () => {
+    mockItems = [{ id: "bk_a_1", status: "queued" }];
+    mockPastDeadline.on = false;
+    try { expect(dropUnstartedBackupItems()).toBe(0); } finally { mockPastDeadline.on = true; }
+    expect(mockItems).toHaveLength(1);
+  });
+
+  it("removes queued backup items only, leaving uploads in flight and the user's own picks, and charges nothing", () => {
+    (setStatus as jest.Mock).mockClear();
+    (purgeBackupUploadRegistry as jest.Mock).mockClear();
+    mockItems = [
+      { id: "bk_a_1", status: "queued" },
+      { id: "bk_b_2", status: "uploading" },
+      { id: "bk_c_3", status: "done" },
+      { id: "user_1", status: "queued" },
+    ];
+
+    expect(dropUnstartedBackupItems()).toBe(1);
+
+    expect(mockItems.map((i) => (i as { id: string }).id)).toEqual(["bk_b_2", "bk_c_3", "user_1"]);
+    expect(purgeBackupUploadRegistry).toHaveBeenCalledWith(["bk_a_1"]);
+    // The row stays pending: the upload was never tried.
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it("is a no-op with nothing queued", () => {
+    (purgeBackupUploadRegistry as jest.Mock).mockClear();
+    mockItems = [{ id: "bk_b_2", status: "uploading" }];
+    expect(dropUnstartedBackupItems()).toBe(0);
+    expect(purgeBackupUploadRegistry).not.toHaveBeenCalled();
+  });
+});
+
+describe("runBackup - bounded windows scan from the watermark", () => {
+  it("skips the daily full reconcile when the caller has a deadline", async () => {
+    // A stale last full scan would normally mean a full reconcile.
+    (getWatermark as jest.Mock).mockResolvedValueOnce({ newestCreatedAt: 1710000000, lastFullScanAt: 0 });
+    (scanAssets as jest.Mock).mockClear();
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+
+    await runBackup("w1", undefined, { auto: true, deadlineMs: Date.now() + 60_000 });
+
+    // Incremental: from the watermark (minus the overlap), never the whole library.
+    expect(scanAssets).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ createdAfter: 1710000000 - 3600 }));
+  });
+
+  it("still full-reconciles on an unbounded auto run with a stale watermark", async () => {
+    (getWatermark as jest.Mock).mockResolvedValueOnce({ newestCreatedAt: 1710000000, lastFullScanAt: 0 });
+    (scanAssets as jest.Mock).mockClear();
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+
+    await runBackup("w1", undefined, { auto: true });
+
+    expect((scanAssets as jest.Mock).mock.calls[0][1]).not.toHaveProperty("createdAfter");
+  });
+});
+
+describe("runBackup - heals platform-retired rows once per app version", () => {
+  beforeEach(() => {
+    __resetHealedVersion();
+    (healPlatformErrors as jest.Mock).mockClear();
+    (scanAssets as jest.Mock).mockImplementation(async (onBatch: any) => { await onBatch([]); return true; });
+  });
+  afterAll(() => {
+    (scanAssets as jest.Mock).mockImplementation(async (onBatch: any) => {
+      await onBatch([
+        { id: "small_new", filename: "a.jpg", uri: "file://a", size: 100, createdAt: 1710000000, mediaType: "photo" },
+        { id: "dup", filename: "b.jpg", uri: "file://b", size: 200, createdAt: 1710000000, mediaType: "photo" },
+        { id: "big", filename: "v.mp4", uri: "file://v", size: 60 * 1024 * 1024, createdAt: 1710000000, mediaType: "video" },
+      ]);
+      return true;
+    });
+  });
+
+  it("runs the heal on the first unbounded run only, with the native, server and translated wordings", async () => {
+    await runBackup("w1");
+    await runBackup("w1");
+    expect(healPlatformErrors).toHaveBeenCalledTimes(1);
+    const patterns = (healPlatformErrors as jest.Mock).mock.calls[0][0] as string[];
+    expect(patterns).toEqual(expect.arrayContaining([
+      "task missing after relaunch", "http 403", "job missing after relaunch", "object never registered", "HTTP 403", "HTTP 0",
+    ]));
+  });
+
+  it("does not spend a bounded window on it", async () => {
+    await runBackup("w1", undefined, { auto: true, deadlineMs: Date.now() + 20_000 });
+    expect(healPlatformErrors).not.toHaveBeenCalled();
+  });
 });
 
 describe("runBackup - a 0-byte asset is recorded, not re-stat'd every run", () => {
@@ -1191,6 +1511,25 @@ describe("a large file and Stop", () => {
     expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
+  it("ends at the deadline without charging the file, and starts no other one", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch(["late_1", "late_2"].map(video)); return true; });
+    const deadlineMs = Date.now() + 60_000;
+    upload.mockImplementationOnce(async (_i, _w, _p, opts) => {
+      expect(opts.deadlineAt()).toBe(deadlineMs);
+      await opts.onSession({ sessionId: "upl_late", fileSize: SIZE });
+      throw new UploadWindowClosedError();
+    });
+    const res = await runBackup("w1", undefined, { deadlineMs });
+
+    expect(res).toMatchObject({ largeUploaded: 0, largeFailed: 0 });
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect((setStatus as jest.Mock).mock.calls.filter((c) => c[2] === "error")).toEqual([]);
+    expect((mockItems as { id: string }[]).some((i) => i.id.startsWith("bk_late_1"))).toBe(false);
+
+    await run("late_1");
+    expect(upload.mock.calls[1][3].savedSession).toEqual({ sessionId: "upl_late", fileSize: SIZE });
+  });
+
   it("does not mix the parts of two versions of a video that was edited in between", async () => {
     upload.mockImplementationOnce(async (_i, _w, _p, opts) => {
       await opts.onSession({ sessionId: "upl_before", fileSize: SIZE - 1 });
@@ -1237,7 +1576,7 @@ const transport = jest.requireMock("./transport/backgroundTransport") as Record<
 const native = (jest.requireMock("../../modules/dosya-background-upload") as { __native: Record<string, jest.Mock> }).__native;
 
 describe("runBackup with the background transport", () => {
-  const batch = (over: Partial<{ queued: number; deduped: number; unreadable: number; skippedLarge: number; large: unknown[]; exhausted: boolean }> = {}) => ({
+  const batch = (over: Partial<{ queued: number; deduped: number; unreadable: number; skippedLarge: number; large: unknown[]; planned: number; stagingMs: number; exhausted: boolean }> = {}) => ({
     queued: 0, deduped: 0, unreadable: 0, skippedLarge: 0, large: [], exhausted: true, ...over,
   });
   /** A `large` entry as the transport hands it back: over the single-shot cap,
@@ -1414,9 +1753,9 @@ describe("runBackup with the background transport", () => {
     expect(native.removeStaged.mock.calls.flatMap((c) => c[0])).toEqual(["file:///staged/again.mov"]);
   });
 
-  it("does not stage anything while a policy hold is in force - no iCloud exports over cellular", async () => {
+  it("outside a window, a policy hold ends the run before planning - no iCloud exports over cellular", async () => {
     (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
-    mockHold.reason = "wifi";
+    mockHold.reason = "waiting for Wi-Fi";
     try {
       await runBackup("w1");
     } finally {
@@ -1424,6 +1763,97 @@ describe("runBackup with the background transport", () => {
     }
 
     expect(transport.queueNextBatch).not.toHaveBeenCalled();
+  });
+
+  it("inside a window, a Wi-Fi hold still plans, for later over Wi-Fi and without downloads", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    transport.queueNextBatch.mockResolvedValueOnce(batch({ queued: 3, exhausted: true }));
+    mockHold.reason = "waiting for Wi-Fi";
+    try {
+      await runBackup("w1", undefined, { auto: true, window: "relaunch", deadlineMs: Date.now() + 10_000 });
+    } finally {
+      mockHold.reason = null;
+    }
+
+    expect(transport.queueNextBatch).toHaveBeenCalledTimes(1);
+    const budget = transport.queueNextBatch.mock.calls[0][1] as { deadlineMs: number; allowNetwork: boolean; allowsCellular?: boolean; maxFiles?: number };
+    expect(budget.allowsCellular).toBe(false);
+    expect(budget.allowNetwork).toBe(false);
+    expect(budget.maxFiles).toBeUndefined();
+  });
+
+  it("inside a window, a charger or heat hold plans one bounded batch of local files", async () => {
+    for (const reason of ["waiting for charger", "keeping cool"]) {
+      transport.queueNextBatch.mockClear();
+      (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+      // Not exhausted: an ordinary window would top up again.
+      transport.queueNextBatch.mockResolvedValue(batch({ queued: 5, exhausted: false }));
+      mockHold.reason = reason;
+      try {
+        await runBackup("w1", undefined, { auto: true, window: "relaunch", deadlineMs: Date.now() + 10_000 });
+      } finally {
+        mockHold.reason = null;
+      }
+      expect(transport.queueNextBatch).toHaveBeenCalledTimes(1);
+      const budget = transport.queueNextBatch.mock.calls[0][1] as { allowNetwork: boolean; maxFiles?: number };
+      expect(budget.maxFiles).toBe(BATTERY_HOLD_LOCAL_FILES);
+      expect(BATTERY_HOLD_LOCAL_FILES).toBe(5);
+      expect(budget.allowNetwork).toBe(false);
+    }
+  });
+
+  it("inside a window, the caller's own hold reading plans the same way", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    transport.queueNextBatch.mockResolvedValueOnce(batch({ queued: 2, exhausted: true }));
+    await runBackup("w1", undefined, { auto: true, window: "relaunch", hold: "power", deadlineMs: Date.now() + 10_000 });
+    const budget = transport.queueNextBatch.mock.calls[0][1] as { allowNetwork: boolean; maxFiles?: number };
+    expect(budget.maxFiles).toBe(BATTERY_HOLD_LOCAL_FILES);
+  });
+
+  it("inside a window, offline plans nothing - planning needs the API", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    mockHold.reason = "offline";
+    try {
+      await runBackup("w1", undefined, { auto: true, window: "relaunch", deadlineMs: Date.now() + 10_000 });
+    } finally {
+      mockHold.reason = null;
+    }
+    expect(transport.queueNextBatch).not.toHaveBeenCalled();
+  });
+
+  it("the planner reads the deadline live, so a window that moves on is seen by the plan in flight", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    const deadline = { deadlineMs: Date.now() + 10_000 };
+    transport.queueNextBatch.mockImplementationOnce(async (_ws: string, budget: { deadlineMs: number }) => {
+      deadline.deadlineMs += 5_000;
+      expect(budget.deadlineMs).toBe(deadline.deadlineMs);
+      return batch({ queued: 1, exhausted: true });
+    });
+    await runBackup("w1", undefined, { auto: true, window: "relaunch", deadline });
+    expect(transport.queueNextBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("still asks the planner past the staging deadline while the window is open, for copies already exported", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    transport.queueNextBatch.mockResolvedValueOnce(batch({ queued: 2, planned: 2, stagingMs: 0, exhausted: true }));
+    const out = await runBackup("w1", undefined, { auto: true, window: "relaunch", deadline: { deadlineMs: Date.now() - 1, hardEndMs: Date.now() + 8_000 } });
+    expect(transport.queueNextBatch).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ enqueued: 2, planned: 2 });
+  });
+
+  it("a relaunch window stages only what is on the phone; other runs may download", async () => {
+    (scanAssets as jest.Mock).mockImplementation(async (onBatch: any) => { await onBatch([]); return true; });
+    transport.queueNextBatch.mockResolvedValue(batch({ queued: 1, exhausted: true }));
+    await runBackup("w1", undefined, { auto: true, window: "relaunch", deadlineMs: Date.now() + 10_000 });
+    await runBackup("w1", undefined, { auto: true });
+    const budgets = transport.queueNextBatch.mock.calls.map((c) => c[1] as { allowNetwork: boolean });
+    expect(budgets.map((b) => b.allowNetwork)).toEqual([false, true]);
+  });
+
+  it("skips its own settle when the wake already settled this window", async () => {
+    (scanAssets as jest.Mock).mockImplementationOnce(async (onBatch: any) => { await onBatch([]); return true; });
+    await runBackup("w1", undefined, { auto: true, settled: true });
+    expect(transport.settleFinishedJobs).not.toHaveBeenCalled();
   });
 
   it("removes the staged copy of a large file whose upload failed, and of one the run never reached", async () => {

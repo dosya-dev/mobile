@@ -46,6 +46,34 @@ describe("apiRequest", () => {
     await expect(apiRequest("/api/thing")).rejects.toMatchObject({ status: 429, message: "rate_limited", retryAfterS: 4 });
   });
 
+  // While writes to the main database are paused the server answers 503 with
+  // Retry-After and a generic body; the header is the only signal an older
+  // deployment gives, so it has to reach the caller.
+  it("carries a 503's Retry-After seconds on the ApiError", async () => {
+    (globalThis as any).fetch = jest.fn(async () => ({
+      status: 503, ok: false, headers: new Headers({ "Retry-After": "60" }), json: async () => ({ ok: false, error: "Service temporarily unavailable" }),
+    }));
+    await expect(apiRequest("/api/thing")).rejects.toMatchObject({ status: 503, retryAfterS: 60 });
+  });
+
+  it("reads the seconds from the body when a 503 arrives without the header", async () => {
+    mockFetchOnce(503, { ok: false, error: "Service temporarily unavailable", code: "writes_paused", retry_after_s: 30 });
+    await expect(apiRequest("/api/thing")).rejects.toMatchObject({ status: 503, code: "writes_paused", retryAfterS: 30 });
+  });
+
+  it("leaves retryAfterS unset on a 503 without the header and on other statuses that carry one", async () => {
+    mockFetchOnce(503, { ok: false, error: "Service temporarily unavailable" });
+    type Caught = { status: number; retryAfterS?: number };
+    const e503 = await apiRequest<Caught>("/api/thing").catch((e: unknown) => e as Caught);
+    expect(e503).toMatchObject({ status: 503 });
+    expect(e503.retryAfterS).toBeUndefined();
+    (globalThis as any).fetch = jest.fn(async () => ({
+      status: 500, ok: false, headers: new Headers({ "Retry-After": "9" }), json: async () => ({ ok: false, error: "boom" }),
+    }));
+    const e500 = await apiRequest<Caught>("/api/thing").catch((e: unknown) => e as Caught);
+    expect(e500.retryAfterS).toBeUndefined();
+  });
+
   it("attaches the bearer token from the registered provider", async () => {
     const spy = jest.fn(
       async (_url: string, _init: { headers: Record<string, string> }) => ({

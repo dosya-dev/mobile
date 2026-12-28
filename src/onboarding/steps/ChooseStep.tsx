@@ -58,6 +58,10 @@ export function ChooseStep({
   const storage = useWorkspaceStorage(workspaceId);
   const [media, setMedia] = useState<BackupMediaType[]>(["photo", "video"]);
   const [range, setRange] = useState<"all" | "12mo" | "today">("12mo");
+  // Off by default: Wi-Fi only is the shipped setting. Asked here rather
+  // than written silently, because the answer decides what the first night
+  // costs on a metered plan.
+  const [mobileData, setMobileData] = useState(false);
   const [estStatus, setEstStatus] = useState<EstimateStatus>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   // `busy` (state) drives the button's visible loading/disabled look, but a state
@@ -116,7 +120,7 @@ export function ChooseStep({
       // screenshots, Telegram caches, Downloads.
       await useBackupSettings.getState().update({
         filtersMigrated: true,
-        wifiOnly: true,
+        wifiOnly: !mobileData,
         chargingOnly: false,
       });
       // Android needs the camera-bucket ids resolved before the first run, or it
@@ -224,6 +228,29 @@ export function ChooseStep({
             </View>
           );
         })}
+      </View>
+
+      <View className="mt-5 flex-row items-center gap-3 rounded-2xl border border-border bg-card p-4">
+        <Icon name="cellular" size={19} color={tokens.foreground} />
+        <View className="flex-1">
+          <Text className="text-base text-foreground" style={{ fontFamily: fonts.medium }}>
+            {t("onboarding.label.backUpOverMobileDataToo")}
+          </Text>
+          <Text className="mt-0.5 text-xs leading-5 text-muted-foreground" style={{ fontFamily: fonts.regular }}>
+            {t("onboarding.description.thisCanUseALotOfDataWiFiOnlyIsTheDefault")}
+          </Text>
+        </View>
+        <Pressable
+          testID="toggle-mobile-data"
+          accessibilityRole="switch"
+          accessibilityLabel={t("onboarding.label.backUpOverMobileDataToo")}
+          accessibilityState={{ checked: mobileData }}
+          onPress={() => setMobileData((v) => !v)}
+          hitSlop={8}
+          className={`h-7 w-12 justify-center rounded-full px-0.5 ${mobileData ? "bg-primary" : "bg-input"}`}
+        >
+          <View className={`h-6 w-6 rounded-full bg-card ${mobileData ? "self-end" : "self-start"}`} />
+        </Pressable>
       </View>
 
       <Text className="mb-2 mt-6 text-base text-foreground" style={{ fontFamily: fonts.medium }}>{t("onboarding.label.howFarBack")}</Text>

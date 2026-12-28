@@ -15,6 +15,12 @@ import { installVoiceSearch } from "./src/incar/voice";
 import { installAppLockForExtensions } from "./src/filesProvider/appLock";
 import { logIntlProbe } from "./src/i18n/intl-probe";
 import { personasHeadlessTask } from "./src/personas/device/background";
+// Android: the backup WorkManager worker delivers its event to a headless
+// process that never mounts the React tree (app/_layout.tsx, which also
+// imports this module, is not evaluated there). The task has to be defined
+// before TaskManager hands the event over, so the module runs at startup here
+// as well. Importing it twice is harmless: defineBackupTask() is idempotent.
+import "./src/backup/background";
 
 // Must be registered at module scope, before any UI mounts - RNTP spawns this
 // as a headless task that keeps handling lock-screen events in the background.

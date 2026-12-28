@@ -28,7 +28,42 @@ export interface LedgerRow {
   session_id?: string | null;
   job_id?: string | null;
   staged_path?: string | null;
+  /** The short code of the last failure (`classifyOutcome`'s reason), beside
+   * the translated `last_error` sentence. Optional like the columns above. */
+  error_code?: string | null;
+  /** Why a pending row is held and until when (epoch ms). A row with a reason
+   * is shown as "waiting"; one with `waiting_until` in the future is left out
+   * of planning until then. Both are cleared when the row is next queued. */
+  waiting_reason?: string | null;
+  waiting_until?: number | null;
+  /** When the queued job's upload link runs out (epoch seconds, as the server
+   * sends it). A job deferred past this is re-signed or re-opened, never
+   * charged. */
+  expires_at?: number | null;
+  /** 1 when the original is not on the device and has to be downloaded first:
+   * left out of short background windows, picked up by an unbounded run. */
+  needs_download?: number;
+  /** The Content-Type the queued job's session was opened with. A re-signed
+   * link comes without it, and the upload has to send the same one again. */
+  content_type?: string | null;
+  /** How often this row went back to pending uncharged, and when the first
+   * time was (epoch ms). See WAIT_LIMIT. */
+  wait_count?: number;
+  first_wait_at?: number | null;
 }
+
+/** A pending row with a reason is "waiting" until `waiting_until` passes (or
+ * for good, until it is queued again, when there is no time). Derived, never
+ * stored as a status: every reader of `status` keeps seeing `pending`. */
+export type DerivedStatus = AssetStatus | "waiting";
+export type StatusCounts = Record<AssetStatus, number> & {
+  /** Pending rows held for a reason (see DerivedStatus); counted inside `pending` too. */
+  waiting: number;
+  /** The reason most of the waiting rows share, null when none waits. */
+  waitingReason: string | null;
+  /** Pending rows whose original has to be downloaded first (needs_download). */
+  needsDownload: number;
+};
 
 let dbP: Promise<SQLite.SQLiteDatabase> | null = null;
 function db() {
@@ -50,8 +85,46 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS backup_assets (
   mp_session TEXT,
   pair_checked INTEGER NOT NULL DEFAULT 0,
   session_id TEXT, job_id TEXT, staged_path TEXT,
+  error_code TEXT, waiting_reason TEXT, waiting_until INTEGER, expires_at INTEGER,
+  needs_download INTEGER NOT NULL DEFAULT 0,
+  content_type TEXT, wait_count INTEGER NOT NULL DEFAULT 0, first_wait_at INTEGER,
   PRIMARY KEY (workspace_id, local_id)
 );`;
+
+/**
+ * Columns added after the table shape first shipped, in the order they were
+ * added. `CREATE TABLE IF NOT EXISTS` leaves an EXISTING table as it was, so
+ * each has to be added by hand there (see openLedger).
+ */
+const ADDED_COLUMNS: ReadonlyArray<readonly [name: string, ddl: string]> = [
+  ["pair_checked", "INTEGER NOT NULL DEFAULT 0"],
+  ["session_id", "TEXT"],
+  ["job_id", "TEXT"],
+  ["staged_path", "TEXT"],
+  ["error_code", "TEXT"],
+  ["waiting_reason", "TEXT"],
+  ["waiting_until", "INTEGER"],
+  ["expires_at", "INTEGER"],
+  ["needs_download", "INTEGER NOT NULL DEFAULT 0"],
+  ["content_type", "TEXT"],
+  ["wait_count", "INTEGER NOT NULL DEFAULT 0"],
+  ["first_wait_at", "INTEGER"],
+];
+
+/**
+ * A wait costs a row no attempt, so a file that only ever fails with an error
+ * that looks like the network's would be tried for good with nothing shown.
+ * More than this many waits, the first of them at least this long ago, and the
+ * row becomes a visible failure. Both have to hold: one bad night can bring
+ * fifty timeouts, and a phone left in a drawer for a week brings three.
+ */
+export const WAIT_LIMIT = 50;
+export const WAIT_LIMIT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The planner's query shape: this workspace's pending rows under the attempt
+ * cap, oldest first. Without it every plan walked the whole table. */
+const PLAN_INDEX = `CREATE INDEX IF NOT EXISTS backup_assets_plan
+  ON backup_assets (workspace_id, status, attempts, created_at);`;
 
 export async function openLedger(): Promise<void> {
   const d = await db();
@@ -65,50 +138,33 @@ export async function openLedger(): Promise<void> {
     await d.execAsync(`DROP TABLE backup_assets;`);
   }
   await d.execAsync(SCHEMA);
-  // Additive column for installs that created the table before Live Photo
-  // pairing was tracked. CREATE TABLE IF NOT EXISTS leaves an EXISTING table as
-  // it was, so the column has to be added by hand there.
+  // Additive columns for installs that created the table before they existed.
+  // CREATE TABLE IF NOT EXISTS leaves an EXISTING table as it was, so each has
+  // to be added by hand there.
   //
   // Only for a table that survived: a fresh install and the legacy path above
-  // both just ran CREATE TABLE, which already carries the column - and `cols`
-  // was read BEFORE the drop, so trusting it there asked SQLite to add a column
-  // it had just created ("duplicate column name"). That rejection came out of
-  // openLedger, which every runBackup awaits first, so it broke backup outright.
-  const needsPairChecked = !legacy && cols.length > 0 && !cols.some((c) => c.name === "pair_checked");
-  if (needsPairChecked) {
-    try {
-      await d.execAsync(`ALTER TABLE backup_assets ADD COLUMN pair_checked INTEGER NOT NULL DEFAULT 0;`);
-    } catch {
-      // Belt and braces: this runs on the path every backup depends on, so a
-      // failed migration degrades (the Live Photo backfill re-probes stills)
-      // rather than taking the whole ledger - and the engine - down with it.
+  // both just ran CREATE TABLE, which already carries every column - and
+  // `cols` was read BEFORE the drop, so trusting it there asked SQLite to add
+  // a column it had just created ("duplicate column name"). That rejection
+  // came out of openLedger, which every runBackup awaits first, so it broke
+  // backup outright.
+  if (!legacy && cols.length > 0) {
+    for (const [name, ddl] of ADDED_COLUMNS) {
+      if (cols.some((c) => c.name === name)) continue;
+      try {
+        await d.execAsync(`ALTER TABLE backup_assets ADD COLUMN ${name} ${ddl};`);
+      } catch {
+        // Belt and braces: this runs on the path every backup depends on, so a
+        // failed migration degrades (the Live Photo backfill re-probes stills,
+        // a hold is not remembered) rather than taking the whole ledger - and
+        // the engine - down with it.
+      }
     }
   }
-  // Same additive-column story for the three columns that track a queued
-  // background job, added after this table shape shipped.
-  const needsSessionId = !legacy && cols.length > 0 && !cols.some((c) => c.name === "session_id");
-  if (needsSessionId) {
-    try {
-      await d.execAsync(`ALTER TABLE backup_assets ADD COLUMN session_id TEXT;`);
-    } catch {
-      // Same belt and braces as pair_checked above.
-    }
-  }
-  const needsJobId = !legacy && cols.length > 0 && !cols.some((c) => c.name === "job_id");
-  if (needsJobId) {
-    try {
-      await d.execAsync(`ALTER TABLE backup_assets ADD COLUMN job_id TEXT;`);
-    } catch {
-      // Same belt and braces as pair_checked above.
-    }
-  }
-  const needsStagedPath = !legacy && cols.length > 0 && !cols.some((c) => c.name === "staged_path");
-  if (needsStagedPath) {
-    try {
-      await d.execAsync(`ALTER TABLE backup_assets ADD COLUMN staged_path TEXT;`);
-    } catch {
-      // Same belt and braces as pair_checked above.
-    }
+  try {
+    await d.execAsync(PLAN_INDEX);
+  } catch {
+    // Same: a missing index costs time, not correctness.
   }
 }
 
@@ -161,17 +217,20 @@ export async function setStatus(
   workspaceId: string,
   localId: string,
   status: AssetStatus,
-  extra?: { remoteFileId?: string | null; fingerprint?: string | null; lastError?: string | null; incAttempts?: boolean; size?: number | null },
+  extra?: { remoteFileId?: string | null; fingerprint?: string | null; lastError?: string | null; errorCode?: string | null; incAttempts?: boolean; size?: number | null },
 ): Promise<void> {
   const d = await db();
+  // `error_code` is written like `last_error`: what the caller passes, or
+  // nothing. A hold ends with any status change.
   await d.runAsync(
     `UPDATE backup_assets
        SET status = ?, remote_file_id = COALESCE(?, remote_file_id),
-           fingerprint = COALESCE(?, fingerprint), last_error = ?,
-           attempts = attempts + ?, size = COALESCE(?, size)
+           fingerprint = COALESCE(?, fingerprint), last_error = ?, error_code = ?,
+           attempts = attempts + ?, size = COALESCE(?, size),
+           waiting_reason = NULL, waiting_until = NULL
      WHERE workspace_id = ? AND local_id = ?`,
     status, extra?.remoteFileId ?? null, extra?.fingerprint ?? null, extra?.lastError == null ? null : stripBidi(extra.lastError),
-    extra?.incAttempts ? 1 : 0, extra?.size ?? null, workspaceId, localId,
+    extra?.errorCode ?? null, extra?.incAttempts ? 1 : 0, extra?.size ?? null, workspaceId, localId,
   );
 }
 
@@ -183,16 +242,21 @@ export async function setMpSession(workspaceId: string, localId: string, json: s
   );
 }
 
-export async function countByStatus(workspaceId: string | null): Promise<Record<AssetStatus, number>> {
-  const out: Record<AssetStatus, number> = { pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0 };
+export async function countByStatus(workspaceId: string | null, now = Date.now()): Promise<StatusCounts> {
+  const out: StatusCounts = { pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0 };
   if (!workspaceId) return out;
   await openLedger(); // ensure backup_assets exists (Backup tab can open before any backup run)
   const d = await db();
   // `pair` flags a Live Photo's paired-video row (livePhotoLedgerId: `<id>#video`).
-  const rows = await d.getAllAsync<{ status: AssetStatus; pair: number; n: number }>(
-    `SELECT status, (local_id LIKE '%#video') AS pair, COUNT(*) AS n
-       FROM backup_assets WHERE workspace_id = ? GROUP BY status, pair`,
-    workspaceId,
+  // `waiting` is derived (see DerivedStatus): a pending row held for a reason,
+  // until its time passes. It is counted INSIDE `pending` as well, so
+  // `pending` stays the total the dashboard and the coverage maths rely on.
+  const rows = await d.getAllAsync<{ status: AssetStatus; pair: number; waiting: number; n: number }>(
+    `SELECT status, (local_id LIKE '%#video') AS pair,
+            (status = 'pending' AND waiting_reason IS NOT NULL AND (waiting_until IS NULL OR waiting_until > ?)) AS waiting,
+            COUNT(*) AS n
+       FROM backup_assets WHERE workspace_id = ? GROUP BY status, pair, waiting`,
+    now, workspaceId,
   );
   for (const r of rows) {
     // A paired video is a second row for ONE library item. Counting it as
@@ -201,6 +265,27 @@ export async function countByStatus(workspaceId: string | null): Promise<Record<
     // too large is still a real outcome the user has to see, so those count.
     if (r.pair && (r.status === "uploaded" || r.status === "pending" || r.status === "queued")) continue;
     out[r.status] += r.n;
+    if (r.waiting) out.waiting += r.n;
+  }
+  if (out.waiting > 0) {
+    // The ring names one reason: the one most held rows share.
+    const top = await d.getAllAsync<{ reason: string; n: number }>(
+      `SELECT waiting_reason AS reason, COUNT(*) AS n FROM backup_assets
+        WHERE workspace_id = ? AND status = 'pending' AND waiting_reason IS NOT NULL
+          AND (waiting_until IS NULL OR waiting_until > ?)
+        GROUP BY waiting_reason ORDER BY n DESC LIMIT 1`,
+      workspaceId, now,
+    );
+    out.waitingReason = top[0]?.reason ?? null;
+  }
+  if (out.pending > 0) {
+    const dl = await d.getAllAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM backup_assets
+        WHERE workspace_id = ? AND status = 'pending' AND COALESCE(needs_download, 0) <> 0
+          AND local_id NOT LIKE '%#video'`,
+      workspaceId,
+    );
+    out.needsDownload = dl[0]?.n ?? 0;
   }
   return out;
 }
@@ -264,22 +349,31 @@ export async function seedAssets(workspaceId: string, assets: { local_id: string
  */
 export async function listPlannable(
   workspaceId: string, limit: number, maxAttempts: number,
-  opts: { excludeVideos?: boolean } = {},
+  opts: { excludeVideos?: boolean; excludeNeedsDownload?: boolean; now?: number } = {},
 ): Promise<LedgerRow[]> {
   await openLedger();
   const d = await db();
+  const now = opts.now ?? Date.now();
   // With the video slot full the native side refuses every video as "busy",
   // and a run of videos at the head of the date order would then fill the
   // whole batch with refusals while the photos behind them waited. A Live
-  // Photo's motion half (`#video`) is a few MB and is never refused.
+  // Photo's motion half (`#video`) is a few MB and is never refused, and a
+  // video that already has its staged copy needs no slot any more.
   const videoFilter = opts.excludeVideos
-    ? `AND (local_id LIKE '%#video' OR NOT (${VIDEO_EXTENSIONS.map(() => "lower(filename) LIKE ?").join(" OR ")}))`
+    ? `AND (staged_path IS NOT NULL OR local_id LIKE '%#video' OR NOT (${VIDEO_EXTENSIONS.map(() => "lower(filename) LIKE ?").join(" OR ")}))`
     : "";
+  // A short background window cannot wait for an iCloud download; an
+  // unbounded run (the app open, a charge window) can.
+  const downloadFilter = opts.excludeNeedsDownload ? "AND COALESCE(needs_download, 0) = 0" : "";
+  // Rows that already have a staged copy come first whatever their attempt
+  // count: the export was paid for by an earlier window, queueing them costs
+  // nothing. A row under a timed hold is left out until its time passes.
   return await d.getAllAsync<LedgerRow>(
     `SELECT * FROM backup_assets
-      WHERE workspace_id = ? AND status = 'pending' AND attempts < ? ${videoFilter}
-      ORDER BY attempts ASC, created_at ASC, local_id ASC LIMIT ?`,
-    workspaceId, maxAttempts, ...(opts.excludeVideos ? VIDEO_EXTENSIONS.map((e) => `%.${e}`) : []), limit,
+      WHERE workspace_id = ? AND status = 'pending' AND attempts < ?
+        AND (waiting_until IS NULL OR waiting_until <= ?) ${downloadFilter} ${videoFilter}
+      ORDER BY (staged_path IS NOT NULL) DESC, attempts ASC, created_at ASC, local_id ASC LIMIT ?`,
+    workspaceId, maxAttempts, now, ...(opts.excludeVideos ? VIDEO_EXTENSIONS.map((e) => `%.${e}`) : []), limit,
   );
 }
 
@@ -296,12 +390,47 @@ const VIDEO_EXTENSIONS = ["mov", "mp4", "m4v", "3gp", "avi", "mkv", "hevc"];
  * it must still cost an attempt, or a permanently unreadable row is planned,
  * fails and is planned again in an endless loop.
  */
-export async function bumpAttempts(workspaceId: string, localId: string, lastError: string): Promise<void> {
+export async function bumpAttempts(workspaceId: string, localId: string, lastError: string, code: string | null = null): Promise<void> {
   const d = await db();
   await d.runAsync(
-    `UPDATE backup_assets SET attempts = attempts + 1, last_error = ?
+    `UPDATE backup_assets SET attempts = attempts + 1, last_error = ?, error_code = ?
       WHERE workspace_id = ? AND local_id = ?`,
-    stripBidi(lastError), workspaceId, localId,
+    stripBidi(lastError), code, workspaceId, localId,
+  );
+}
+
+/**
+ * The capture time of the oldest row at or before `upTo` that is still to be
+ * sent: pending, or failed with tries left. Null when there is none. The
+ * in-process engine plans from an incremental scan, so its watermark must not
+ * pass such a row, or no scan finds it again until the next full one.
+ */
+export async function oldestOwedCreatedAt(workspaceId: string, upTo: number, maxAttempts: number): Promise<number | null> {
+  await openLedger();
+  const d = await db();
+  const row = await d.getFirstAsync<{ at: number | null }>(
+    `SELECT MIN(created_at) AS at FROM backup_assets
+      WHERE workspace_id = ? AND status IN ('pending', 'error') AND attempts < ? AND created_at <= ?`,
+    workspaceId, maxAttempts, upTo,
+  );
+  return row?.at ?? null;
+}
+
+/**
+ * Rows the in-process engine still owes, oldest first: pending, or failed
+ * with tries left, and not under a timed hold. An incremental scan looks only
+ * past its watermark, so a row an earlier run opened and did not finish (the
+ * window closed, the pump failed it) is found here rather than there.
+ */
+export async function listOwed(workspaceId: string, limit: number, maxAttempts: number, now = Date.now()): Promise<LedgerRow[]> {
+  await openLedger();
+  const d = await db();
+  return await d.getAllAsync<LedgerRow>(
+    `SELECT * FROM backup_assets
+      WHERE workspace_id = ? AND status IN ('pending', 'error') AND attempts < ?
+        AND (waiting_until IS NULL OR waiting_until <= ?)
+      ORDER BY attempts ASC, created_at ASC, local_id ASC LIMIT ?`,
+    workspaceId, maxAttempts, now, limit,
   );
 }
 
@@ -327,15 +456,64 @@ export async function listUploadedUnpaired(workspaceId: string, limit: number): 
   );
 }
 
-/** Records that an asset has a background upload job in flight. */
-export async function markQueued(workspaceId: string, localId: string, q: { sessionId: string; jobId: string; stagedPath: string; fingerprint: string | null; size: number }): Promise<void> {
+/** Records that an asset has a background upload job in flight. `expiresAt`
+ * is the upload link's life (epoch seconds, from init-batch); a hold the row
+ * was under is over, the job is what it was waiting for. */
+export async function markQueued(
+  workspaceId: string, localId: string,
+  q: { sessionId: string; jobId: string; stagedPath: string; fingerprint: string | null; size: number; expiresAt?: number | null; contentType?: string | null },
+): Promise<void> {
   const d = await db();
   await d.runAsync(
     `UPDATE backup_assets SET status = 'queued', session_id = ?, job_id = ?, staged_path = ?,
-        fingerprint = COALESCE(?, fingerprint), size = ?
+        fingerprint = COALESCE(?, fingerprint), size = ?, expires_at = ?, content_type = ?,
+        waiting_reason = NULL, waiting_until = NULL
       WHERE workspace_id = ? AND local_id = ?`,
-    q.sessionId, q.jobId, q.stagedPath, q.fingerprint, q.size, workspaceId, localId,
+    q.sessionId, q.jobId, q.stagedPath, q.fingerprint, q.size, q.expiresAt ?? null, q.contentType ?? null, workspaceId, localId,
   );
+}
+
+/**
+ * Keeps a staged copy on a row that goes back to (or stays) pending: a window
+ * that ended after the export but before the job was queued hands the file to
+ * the next window, which `listPlannable` puts first, at zero staging cost.
+ * `null` forgets the path (the copy was removed).
+ */
+export async function setStagedPath(workspaceId: string, localId: string, path: string | null): Promise<void> {
+  const d = await db();
+  await d.runAsync(
+    `UPDATE backup_assets SET staged_path = ? WHERE workspace_id = ? AND local_id = ?`,
+    path, workspaceId, localId,
+  );
+}
+
+/** Staged copies pending rows still hold, so a sweep of the staging folder
+ * keeps them (and a sign-out or stop removes them). */
+export async function listPendingStagedPaths(workspaceId?: string): Promise<string[]> {
+  await openLedger();
+  const d = await db();
+  const rows = workspaceId
+    ? await d.getAllAsync<{ staged_path: string }>(
+      `SELECT staged_path FROM backup_assets WHERE workspace_id = ? AND status = 'pending' AND staged_path IS NOT NULL`, workspaceId,
+    )
+    : await d.getAllAsync<{ staged_path: string }>(
+      `SELECT staged_path FROM backup_assets WHERE status = 'pending' AND staged_path IS NOT NULL`,
+    );
+  return rows.map((r) => r.staged_path);
+}
+
+/** Flags originals that are not on the device (`network_required` at
+ * staging) so short windows leave them alone; an unbounded run clears it. */
+export async function setNeedsDownload(workspaceId: string, localIds: string[], flag: boolean): Promise<void> {
+  if (localIds.length === 0) return;
+  const d = await db();
+  for (let i = 0; i < localIds.length; i += 100) {
+    const chunk = localIds.slice(i, i + 100);
+    await d.runAsync(
+      `UPDATE backup_assets SET needs_download = ? WHERE workspace_id = ? AND local_id IN (${chunk.map(() => "?").join(",")})`,
+      flag ? 1 : 0, workspaceId, ...chunk,
+    );
+  }
 }
 
 /** Looks a batch of jobs up by id, across every workspace - the callback that
@@ -361,20 +539,39 @@ export async function getByJobIds(jobIds: string[]): Promise<LedgerRow[]> {
  * `charge` (default true) adds an attempt. Pass false for interruptions that
  * say nothing about the asset - the user pressing Stop, a job iOS dropped
  * over a relaunch, an object the API never registered - or five such
- * interruptions retire a perfectly good photo. */
+ * interruptions retire a perfectly good photo.
+ *
+ * `reason` and `until` (epoch ms) put the row in the derived "waiting" state:
+ * the dashboard shows why it is held, and with `until` the planner leaves it
+ * alone until then. `code` is the short failure code beside the sentence.
+ * `keepStaged` leaves the staged copy on the row (see setStagedPath).
+ *
+ * An uncharged return with a reason is counted, and past WAIT_LIMIT the row
+ * becomes an `error` the user can see and retry. */
 export async function requeueToPending(
   workspaceId: string,
   localId: string,
   lastError: string,
-  opts: { charge?: boolean } = {},
+  opts: { charge?: boolean; reason?: string | null; until?: number | null; code?: string | null; keepStaged?: boolean } = {},
 ): Promise<void> {
   const d = await db();
   const charge = opts.charge !== false;
+  const waited = !charge && opts.reason != null;
   await d.runAsync(
-    `UPDATE backup_assets SET status = 'pending', session_id = NULL, job_id = NULL, staged_path = NULL,
+    `UPDATE backup_assets SET status = 'pending', session_id = NULL, job_id = NULL, expires_at = NULL,
+        staged_path = ${opts.keepStaged ? "staged_path" : "NULL"},
+        waiting_reason = ?, waiting_until = ?, error_code = ?,
         last_error = ?${charge ? ", attempts = attempts + 1" : ""}
+        ${waited ? ", wait_count = wait_count + 1, first_wait_at = COALESCE(first_wait_at, ?)" : ""}
       WHERE workspace_id = ? AND local_id = ?`,
-    stripBidi(lastError), workspaceId, localId,
+    opts.reason ?? null, opts.until ?? null, opts.code ?? null, stripBidi(lastError), ...(waited ? [Date.now()] : []), workspaceId, localId,
+  );
+  if (!waited) return;
+  await d.runAsync(
+    `UPDATE backup_assets
+        SET status = 'error', last_error = ?, waiting_reason = NULL, waiting_until = NULL
+      WHERE workspace_id = ? AND local_id = ? AND status = 'pending' AND wait_count > ? AND first_wait_at <= ?`,
+    t("common.error.gaveUpAfterRepeatedFailures"), workspaceId, localId, WAIT_LIMIT, Date.now() - WAIT_LIMIT_AGE_MS,
   );
 }
 
@@ -457,9 +654,45 @@ export async function resetForRetry(workspaceId: string, localIds?: string[]): P
   const scope = localIds?.length ? ` AND local_id IN (${localIds.map(() => "?").join(",")})` : "";
   const res = await d.runAsync(
     `UPDATE backup_assets
-        SET status = 'pending', attempts = 0, last_error = NULL
+        SET status = 'pending', attempts = 0, last_error = NULL, error_code = NULL,
+            waiting_reason = NULL, waiting_until = NULL, wait_count = 0, first_wait_at = NULL
       WHERE workspace_id = ? AND status = 'error'${scope}`,
     workspaceId, ...(localIds ?? []),
+  );
+  return res.changes ?? 0;
+}
+
+/**
+ * Releases rows that were retired by the platform, not by the file: an
+ * expired upload link, a task that did not survive a relaunch, a timeout, a
+ * sweep. Each `patterns` entry is matched case-insensitively inside
+ * `last_error` (no wildcards; `instr`, not LIKE). Matching `error` rows go
+ * back to pending with zero attempts, like Retry does. Never a blanket reset:
+ * a row whose last error names the file stays retired.
+ *
+ * Only the LAST error text is known per row, so this is a lower bound: a row
+ * charged four times by 403s and once by "unreadable" stays where it is.
+ *
+ * `minAttempts` limits the heal to rows that reached the attempt cap; the
+ * default heals every `error` row the patterns name, because a refusal at
+ * init-batch retires a row at its first attempt.
+ */
+export async function healPlatformErrors(
+  patterns: string[],
+  opts: { workspaceId?: string; minAttempts?: number } = {},
+): Promise<number> {
+  const needles = [...new Set(patterns.map((p) => p.trim().toLowerCase()).filter((p) => p.length > 0))];
+  if (needles.length === 0) return 0;
+  await openLedger();
+  const d = await db();
+  const scope = opts.workspaceId ? " AND workspace_id = ?" : "";
+  const res = await d.runAsync(
+    `UPDATE backup_assets
+        SET status = 'pending', attempts = 0, last_error = NULL, error_code = NULL,
+            waiting_reason = NULL, waiting_until = NULL, wait_count = 0, first_wait_at = NULL
+      WHERE status = 'error' AND attempts >= ? AND last_error IS NOT NULL${scope}
+        AND (${needles.map(() => "instr(lower(last_error), ?) > 0").join(" OR ")})`,
+    opts.minAttempts ?? 0, ...(opts.workspaceId ? [opts.workspaceId] : []), ...needles,
   );
   return res.changes ?? 0;
 }

@@ -25,6 +25,7 @@ function fakeNative(overrides: Record<string, unknown> = {}) {
     setWindowProgress: jest.fn(),
     backgroundBlocks: jest.fn(async () => ["refreshOff"]),
     openAppSettings: jest.fn(async () => undefined),
+    openBatterySettings: jest.fn(async () => undefined),
     startService: jest.fn(async () => true),
     updateService: jest.fn(),
     stopService: jest.fn(),
@@ -133,6 +134,26 @@ describe("dosya-personas-background wrapper", () => {
     await expect(m.backgroundBlocks()).resolves.toEqual(["notificationsOff", "batteryOptimized"]);
     await m.openAppSettings("batteryOptimized");
     expect(n.openAppSettings).toHaveBeenCalledWith("batteryOptimized");
+  });
+
+  it("Android: openBatterySettings opens the system list; a missing or failing native call is a no-op", async () => {
+    const n = fakeNative();
+    await load(n, "android").openBatterySettings();
+    expect(n.openBatterySettings).toHaveBeenCalledTimes(1);
+    const older = load(fakeNative({ openBatterySettings: undefined }), "android");
+    await expect(older.openBatterySettings()).resolves.toBeUndefined();
+    const failing = load(
+      fakeNative({
+        openBatterySettings: jest.fn(async () => {
+          throw new Error("ActivityNotFoundException");
+        }),
+      }),
+      "android",
+    );
+    await expect(failing.openBatterySettings()).resolves.toBeUndefined();
+    const ios = fakeNative();
+    await load(ios, "ios").openBatterySettings();
+    expect(ios.openBatterySettings).not.toHaveBeenCalled();
   });
 
   it("Android: startService is false when native refuses (no Activity in front) or throws", async () => {

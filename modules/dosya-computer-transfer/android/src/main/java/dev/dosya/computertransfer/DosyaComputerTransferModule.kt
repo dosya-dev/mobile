@@ -57,7 +57,7 @@ class DosyaComputerTransferModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DosyaComputerTransfer")
-    Events("onProgress")
+    Events("onTransferProgress")
 
     /** The text of the QR code, or null when the person closed the camera. `_hint` has no place on Google's screen. */
     AsyncFunction("scan") { prefix: String, _: String, promise: Promise ->
@@ -99,7 +99,7 @@ class DosyaComputerTransferModule : Module() {
     AsyncFunction("send") { record: TargetRecord, _: Boolean, promise: Promise ->
       val target = record.target()
       val library = PhoneLibrary(context)
-      val run = TransferRun(target.token, library, { ComputerConnection.open(target, waysOut(), it) }) { sendEvent("onProgress", it) }
+      val run = TransferRun(target.token, library, { ComputerConnection.open(target, waysOut(), it) }) { sendEvent("onTransferProgress", it) }
       go(run, promise)
     }
 
@@ -131,7 +131,7 @@ class DosyaComputerTransferModule : Module() {
     AsyncFunction("sendToPage") { _: Boolean, promise: Promise ->
       val server = page.get() ?: throw CodedException("unreachable", "unreachable", null)
       // A page has four lines: one for the questions, three for the files.
-      go(TransferRun("", PhoneLibrary(context), { server.line(it) }, senders = 3, release = { server.putBack(it as PageLine) }) { sendEvent("onProgress", it) }, promise)
+      go(TransferRun("", PhoneLibrary(context), { server.line(it) }, senders = 3, release = { server.putBack(it as PageLine) }) { sendEvent("onTransferProgress", it) }, promise)
     }
 
     Function("closePage") { page.getAndSet(null)?.close() }

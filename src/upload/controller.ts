@@ -8,6 +8,7 @@ import { useUploadBlock } from "./uploadBlock";
 import { NoAnswerError, UploadHttpError } from "./uploadError";
 import { t } from "@/lib/i18n";
 import { getConcurrencyCap, getBackupConcurrencyCap, startPacingMonitor } from "./pacing";
+import { classifyOutcome, type Outcome } from "@/backup/transport/outcomes";
 
 
 // Server says the workspace is at its concurrent-upload cap → wait and retry,
@@ -147,20 +148,103 @@ export function classifyUploadError(msg: string, err?: unknown): ErrorKind {
   return "hard";
 }
 
+/** Backup items carry this prefix (orchestrator.ts); the user's own picks never do. */
+const BACKUP_ID_PREFIX = "bk_";
+
+function isBackupItem(id: string): boolean {
+  return id.startsWith(BACKUP_ID_PREFIX);
+}
+
+/**
+ * The backup engine's reading of a failed upload, for `bk_` items only. The
+ * engine's one outcome table (backup/transport/outcomes.ts) decides whether a
+ * failure is the transport's (`wait`: the file is fine, try again), the
+ * file's (`charge`) or the workspace's (`fatal`). Here that maps onto the
+ * pump's own retry kinds; the ledger side of the same verdict is the
+ * completion subscription's. The user's own uploads keep classifyUploadError
+ * as it is: their retry rules are the dock's, not the backup engine's.
+ */
+export function classifyBackupUploadError(msg: string, err?: unknown): ErrorKind {
+  if (msg.toLowerCase().includes(CONCURRENCY_LIMIT_MARKER)) return "cap";
+  // Only a refusal of the workspace may abort the queue (the user's own picks
+  // are in it too) and raise the persisted block. A file refused for its type
+  // or its size fails alone.
+  if (isFatalUploadError(msg)) return "fatal";
+  return backupOutcome(msg, err).verdict === "wait" ? "transient" : "hard";
+}
+
+function backupOutcome(msg: string, err?: unknown): Outcome {
+  return classifyOutcome({ error: err, message: msg, source: "pump" });
+}
+
+/**
+ * The deadline past which the pump starts no new backup item. A bounded
+ * background run (an Android worker wake) sets it for its own window and the
+ * next unbounded run clears it; items it leaves queued are taken out by
+ * the orchestrator with their ledger rows untouched. The user's own uploads
+ * are never held by it.
+ */
+let backupPumpDeadlineMs: number | null = null;
+
+export function setBackupPumpDeadline(deadlineMs: number | null): void {
+  const before = backupPumpDeadlineMs;
+  backupPumpDeadlineMs = deadlineMs != null && Number.isFinite(deadlineMs) ? deadlineMs : null;
+  // Lifted or moved later: items the old deadline held go again now. Nothing
+  // else would start them, since the scan skips a file that is already queued.
+  if (before != null && (backupPumpDeadlineMs == null || backupPumpDeadlineMs > before)) pump();
+}
+
+/** True while a bounded run's deadline is in force and has passed. */
+export function isBackupPumpPastDeadline(now = Date.now()): boolean {
+  return backupPumpDeadlineMs != null && now >= backupPumpDeadlineMs;
+}
+
+/** Backup items still on the pump's hands: queued or mid-upload. */
+function backupItemsInFlight(): boolean {
+  return useUploadStore.getState().items.some(
+    (i) => isBackupItem(i.id) && (i.status === "queued" || i.status === "uploading"),
+  );
+}
+
+/**
+ * Resolves once no backup item is queued or uploading, or at `deadlineMs`,
+ * whichever is first. The background handler awaits this so the process is
+ * not torn down with uploads in flight; a deadline in the past resolves at
+ * once. Never rejects.
+ */
+export function drainPump(deadlineMs: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let unsubscribe: (() => void) | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (unsubscribe) { unsubscribe(); unsubscribe = null; }
+      if (timer) { clearTimeout(timer); timer = null; }
+      resolve();
+    };
+    if (!backupItemsInFlight()) { resolve(); return; }
+    const left = deadlineMs - Date.now();
+    if (!(left > 0)) { resolve(); return; }
+    unsubscribe = useUploadStore.subscribe(() => { if (!backupItemsInFlight()) finish(); });
+    // setTimeout caps at a 32-bit delay; an unbounded wait has no timer.
+    if (Number.isFinite(left)) timer = setTimeout(finish, Math.min(left, 2_147_000_000));
+  });
+}
+
 // A workspace-wide error (quota / access): fail every still-queued item
 // with the same reason so the run stops instead of erroring hundreds of files.
 function abortBatch(reason: string): void {
   useUploadBlock.getState().setReason(reason); // pause auto-backups until a manual retry
   useUploadStore.setState((s) => ({
-    items: s.items.map((i) => (i.status === "queued" ? { ...i, status: "error", progress: 0, error: reason } : i)),
+    items: s.items.map((i) => (i.status === "queued" ? { ...i, status: "error", progress: 0, error: reason, failure: undefined } : i)),
   }));
 }
 
 // Backup items sit out a policy hold (Wi-Fi-only off Wi-Fi, charging-only off
 // the charger); the user's own picks are never held by it.
 function nextQueued(includeBackup: boolean) {
+  const backupAllowed = includeBackup && !isBackupPumpPastDeadline();
   return useUploadStore.getState().items.find(
-    (i) => i.status === "queued" && (includeBackup || !i.id.startsWith("bk_")),
+    (i) => i.status === "queued" && (backupAllowed || !isBackupItem(i.id)),
   );
 }
 
@@ -216,7 +300,8 @@ async function runItem(id: string) {
       return;
     }
     const msg = e instanceof Error ? e.message : t("common.error.uploadFailed");
-    switch (classifyUploadError(msg, e)) {
+    const failure = isBackupItem(id) ? { failure: backupOutcome(msg, e) } : {};
+    switch (isBackupItem(id) ? classifyBackupUploadError(msg, e) : classifyUploadError(msg, e)) {
       case "cap": {
         const n = (capRetries.get(id) ?? 0) + 1;
         if (n <= CAP_MAX_RETRIES) {
@@ -225,14 +310,14 @@ async function runItem(id: string) {
           useUploadStore.getState().patch(id, { status: "queued", progress: 0, error: undefined });
         } else {
           capRetries.delete(id);
-          useUploadStore.getState().patch(id, { status: "error", error: msg });
+          useUploadStore.getState().patch(id, { status: "error", error: msg, ...failure });
         }
         break;
       }
       case "fatal":
         transientRetries.delete(id);
         abortBatch(msg);
-        useUploadStore.getState().patch(id, { status: "error", error: msg });
+        useUploadStore.getState().patch(id, { status: "error", error: msg, ...failure });
         break;
       case "transient": {
         const n = (transientRetries.get(id) ?? 0) + 1;
@@ -242,13 +327,13 @@ async function runItem(id: string) {
           useUploadStore.getState().patch(id, { status: "queued", progress: 0, error: undefined });
         } else {
           transientRetries.delete(id);
-          useUploadStore.getState().patch(id, { status: "error", error: msg });
+          useUploadStore.getState().patch(id, { status: "error", error: msg, ...failure });
         }
         break;
       }
       default:
         transientRetries.delete(id);
-        useUploadStore.getState().patch(id, { status: "error", error: msg });
+        useUploadStore.getState().patch(id, { status: "error", error: msg, ...failure });
     }
   } finally {
     removal.done();
@@ -290,7 +375,7 @@ export function startUploads(): void {
 export function retryItem(id: string): void {
   transientRetries.delete(id);
   capRetries.delete(id);
-  useUploadStore.getState().patch(id, { status: "queued", error: undefined, progress: 0 });
+  useUploadStore.getState().patch(id, { status: "queued", error: undefined, failure: undefined, progress: 0 });
   pump();
 }
 

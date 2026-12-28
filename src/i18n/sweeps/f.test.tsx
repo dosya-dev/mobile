@@ -603,7 +603,7 @@ describe("the helpers and the engine's own text", () => {
     }
     await useLanguage("tr");
     expect(t("common.error.gaveUpAfterRepeatedFailures")).not.toBe("Gave up after repeated failures");
-    expect(t("backup.error.notEnoughFreeSpaceOnThisDeviceToStageTheNextPhotos")).not.toBe("Not enough free space on this device to stage the next photos");
+    expect(t("backup.error.couldNotReadThisItemFromTheLibrary")).not.toBe("Could not read this item from the library");
     expect(t("backup.label.largerThanYourMaxBytesByteLimit", { maxBytes: "1234" })).toContain("1234");
     expect(t("backup.error.sizeMismatchLocalLocalSizeServerServerSize", { localSize: "10", serverSize: "7" })).not.toBe("size mismatch (local 10, server 7)");
   });

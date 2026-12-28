@@ -453,39 +453,46 @@ describe("switching the language while mounted", () => {
     return <Pressable testID="switch-language" onPress={() => void setPreference(to)} />;
   }
 
+  // These assert that the English leaves the screen, not how fast: the switch
+  // re-renders every list cell, which in jest takes 1-4 s on a loaded machine
+  // (VirtualizedList commits its cells on its own timers). waitFor's default
+  // 1 s and jest's default 5 s sat exactly on that line - green one day, red
+  // the next - so the waits are explicit and generous.
+  const FOLLOW = { timeout: 10_000 };
+
   it("the groups screen follows", async () => {
     await renderInLocale(wrap(<><Probe to="de" /><GroupsScreen /></>), "en");
     await waitFor(() => expect(screen.getByTestId("groups-new")).toBeTruthy());
     expect(collectTexts()).toContain("1 folder · 2 files");
     fireEvent.press(screen.getByTestId("switch-language"));
-    await waitFor(() => expect(screen.queryByText("New group")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("New group")).toBeNull(), FOLLOW);
     expect(leftoverEnglish(collectTexts(), "de", { allow: DATA })).toEqual([]);
-  });
+  }, 30_000);
 
   it("the requests list and the create sheet follow", async () => {
     await renderInLocale(wrap(<><Probe to="de" /><RequestsScreen /></>), "en");
     await waitFor(() => expect(screen.getByTestId("request-fr_1")).toBeTruthy());
     expect(collectTexts()).toContain("Max 5 MB per file · 3 files · jpg, pdf only");
     fireEvent.press(screen.getByTestId("switch-language"));
-    await waitFor(() => expect(screen.queryByText("Max 5 MB per file · 3 files · jpg, pdf only")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Max 5 MB per file · 3 files · jpg, pdf only")).toBeNull(), FOLLOW);
     expect(leftoverEnglish(collectTexts(), "de", { allow: DATA })).toEqual([]);
-  });
+  }, 30_000);
 
   it("the family screen follows", async () => {
     await renderInLocale(wrap(<><Probe to="de" /><FamilyScreen /></>), "en");
     expect(screen.getByText("Invite")).toBeTruthy();
     fireEvent.press(screen.getByTestId("switch-language"));
-    await waitFor(() => expect(screen.queryByText("Invite")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Invite")).toBeNull(), FOLLOW);
     expect(leftoverEnglish(collectTexts(), "de", { allow: DATA })).toEqual([]);
-  });
+  }, 30_000);
 
   it("the team screen follows", async () => {
     await renderInLocale(wrap(<><Probe to="de" /><TeamsScreen /></>), "en");
     await waitFor(() => expect(screen.getByTestId("invite-email")).toBeTruthy());
     expect(screen.getByText("Send invite")).toBeTruthy();
     await act(async () => { fireEvent.press(screen.getByTestId("switch-language")); });
-    await waitFor(() => expect(screen.queryByText("Send invite")).toBeNull());
-  });
+    await waitFor(() => expect(screen.queryByText("Send invite")).toBeNull(), FOLLOW);
+  }, 30_000);
 });
 
 describe("English stays as it was, except the approved rewordings", () => {

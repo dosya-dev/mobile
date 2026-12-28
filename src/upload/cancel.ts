@@ -12,6 +12,17 @@ export class UploadCancelledError extends Error {
 }
 
 /**
+ * The time the upload had is over with parts still to send. Not a failure of
+ * the file: the parts that are up stay up, and the next try goes on from them.
+ */
+export class UploadWindowClosedError extends Error {
+  constructor() {
+    super("The window closed before the upload finished");
+    this.name = "UploadWindowClosedError";
+  }
+}
+
+/**
  * A signal that fires when an item leaves the queue. Stop on the Backup screen
  * and signing out remove items whose bytes are still on their way, and the
  * transfer has to end with the row. Call `done` once the upload has settled:

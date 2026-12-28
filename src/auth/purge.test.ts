@@ -25,6 +25,8 @@ jest.mock("@/backup/ledger", () => ({
   // Which ledgers to sweep is read from the ledger itself, so a workspace the
   // settings no longer name is not left holding staged copies.
   distinctWorkspaceIds: jest.fn(async () => ["w1"]),
+  // Carried staged copies on pending rows go the same way.
+  listPendingStagedPaths: jest.fn(async () => [] as string[]),
 }));
 // The iOS background-upload module: uploads it is still running belong to the
 // account signing out, and iOS would otherwise keep pushing them to a

@@ -18,6 +18,32 @@ describe("CoverageFigures", () => {
     expect(screen.getByTestId("count-pending")).toHaveTextContent("0");
   });
 
+  it("shows a waiting figure only once something is held", () => {
+    // A held row is still a pending row, so the waiting figure is a breakdown
+    // of pending, not a fourth bucket; with nothing held it stays out of the way.
+    render(<CoverageFigures uploaded={5} pending={30} waiting={12} failed={0} skipped={0} />);
+    expect(screen.getByTestId("count-pending")).toHaveTextContent("30");
+    expect(screen.getByTestId("count-waiting")).toHaveTextContent("12");
+    expect(screen.getByText("Waiting")).toBeTruthy();
+  });
+
+  it("names the uploads the system already holds under pending, and only when there are some", () => {
+    const { unmount } = render(<CoverageFigures uploaded={5} pending={30} queued={12} failed={0} skipped={0} />);
+    expect(screen.getByTestId("count-pending")).toHaveTextContent("30");
+    expect(screen.getByTestId("count-queued")).toHaveTextContent("12 queued");
+    unmount();
+    render(<CoverageFigures uploaded={5} pending={30} failed={0} skipped={0} />);
+    expect(screen.queryByTestId("count-queued")).toBeNull();
+  });
+
+  it("leaves the waiting figure out when nothing is held, or when not given", () => {
+    const { unmount } = render(<CoverageFigures uploaded={5} pending={30} waiting={0} failed={0} skipped={0} />);
+    expect(screen.queryByTestId("count-waiting")).toBeNull();
+    unmount();
+    render(<CoverageFigures uploaded={5} pending={30} failed={0} skipped={0} />);
+    expect(screen.queryByTestId("count-waiting")).toBeNull();
+  });
+
   it("makes the failed figure a way in when there are failures", () => {
     const onPress = jest.fn();
     render(<CoverageFigures uploaded={5} pending={0} failed={3} skipped={0} onPressFailed={onPress} />);

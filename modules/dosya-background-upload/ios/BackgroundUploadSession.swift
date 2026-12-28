@@ -20,7 +20,9 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
     let config = URLSessionConfiguration.background(withIdentifier: BackgroundUploadSession.identifier)
     config.isDiscretionary = false
     config.sessionSendsLaunchEvents = true
-    config.timeoutIntervalForResource = 48 * 60 * 60
+    // Six days: a task iOS defers over a long weekend still completes, and
+    // the phone gives up before the server's seven-day session does.
+    config.timeoutIntervalForResource = 6 * 24 * 60 * 60
     config.httpMaximumConnectionsPerHost = 4
     // A ceiling, not the Wi-Fi-only setting. A session's configuration is
     // frozen when the session is created, and the session is created once at
@@ -53,6 +55,16 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
   private var relaunchBackgroundTask: UIBackgroundTaskIdentifier = .invalid
   private var relaunchTimer: DispatchWorkItem?
   private var relaunchWindowOpenedAt: Date?
+  /// A relaunch handler that arrived before first unlock (see
+  /// `holdRelaunchUntilUnlocked`). Main queue only.
+  private var lockedRelaunchCompletion: (() -> Void)?
+  private var lockedRelaunchTimer: DispatchWorkItem?
+  /// The reconcile `OnCreate` asked for while protected data was unavailable;
+  /// runs once it becomes available.
+  private var reconcilePending = false
+  /// How long a relaunch before first unlock keeps its handler before giving
+  /// it back anyway, so iOS does not stop relaunching us for the session.
+  private static let lockedRelaunchHoldSeconds: TimeInterval = 20
   /// When the last delivery finished. A cold start can create the session
   /// (module OnCreate) before iOS calls the app delegate, so the delivery can
   /// land just BEFORE the window opens; this lets the window count it.
@@ -86,6 +98,72 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
   /// is to name the failure, not to keep the document.
   private static let responseBodyLimit = 512
   private let lock = NSLock()
+
+  private override init() {
+    super.init()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(protectedDataDidBecomeAvailable),
+      name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil
+    )
+  }
+
+  // MARK: Before first unlock
+
+  /// Main queue (the notification is posted there). Fires on every unlock,
+  /// the first one after a boot included; the work below is a no-op on the
+  /// others.
+  @objc private func protectedDataDidBecomeAvailable() {
+    // The job file first, so everything below sees the rows it holds.
+    store.reloadIfNeeded()
+    if reconcilePending {
+      reconcilePending = false
+      reconcile()
+    }
+    releaseLockedRelaunch()
+  }
+
+  /// `reconcile`, now or once the job file can be read. Before first unlock
+  /// the file is unreadable, so the store knows no rows and there would be
+  /// nothing to fail; worse, the task listing itself may be incomplete then,
+  /// and a job failed on its word would be re-sent while its task still runs.
+  func reconcileWhenUnlocked() {
+    DispatchQueue.main.async {
+      if self.store.isUnlocked() {
+        self.store.reloadIfNeeded()
+        self.reconcile()
+      } else {
+        self.reconcilePending = true
+      }
+    }
+  }
+
+  /// A relaunch before first unlock: the job file cannot be read, JS cannot
+  /// read its ledger or its tokens, and a window opened now would only burn
+  /// the time iOS granted. The handler is kept and called when protected data
+  /// becomes available (the first unlock posts that too) or after
+  /// `lockedRelaunchHoldSeconds`, whichever comes first. Main queue only (the
+  /// app delegate calls on it).
+  func holdRelaunchUntilUnlocked(_ completion: @escaping () -> Void) {
+    // A handler already held belongs to an earlier relaunch; hand it back
+    // rather than lose it under the new one.
+    let previous = lockedRelaunchCompletion
+    lockedRelaunchCompletion = completion
+    lockedRelaunchTimer?.cancel()
+    let timer = DispatchWorkItem { [weak self] in self?.releaseLockedRelaunch() }
+    lockedRelaunchTimer = timer
+    DispatchQueue.main.asyncAfter(deadline: .now() + BackgroundUploadSession.lockedRelaunchHoldSeconds, execute: timer)
+    previous?()
+  }
+
+  /// Idempotent; the timer and the notification can both arrive.
+  private func releaseLockedRelaunch() {
+    lockedRelaunchTimer?.cancel()
+    lockedRelaunchTimer = nil
+    guard let completion = lockedRelaunchCompletion else { return }
+    lockedRelaunchCompletion = nil
+    completion()
+    releaseForeignRelaunchHandlers?()
+  }
 
   // MARK: Job lifecycle
 
@@ -121,6 +199,12 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
       let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
       let task = session.uploadTask(with: request, fromFile: URL(fileURLWithPath: path))
       task.taskDescription = jobId
+      // The scheduler plans a background session's tasks around what they
+      // say they will move. Without the hint it treats an upload of unknown
+      // size as the largest it may be and defers it longest. The answer is
+      // a few bytes or a short error document.
+      if size > 0 { task.countOfBytesClientExpectsToSend = size }
+      task.countOfBytesClientExpectsToReceive = 1024
       // Persisted BEFORE resume, or a callback could arrive for a job the
       // file does not know.
       store.withJobs { $0[jobId] = PersistedJob(jobId: jobId, taskId: task.taskIdentifier, path: path, state: "queued", bytesSent: 0, bytesTotal: max(0, size), httpStatus: nil, etag: nil, error: nil, acknowledged: false) }
@@ -161,6 +245,37 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
         jobs.removeValue(forKey: id)
       }
       return out
+    }
+  }
+
+  /// The same rows `drain` returns, left in place. JS records them in its
+  /// ledger first and then names them to `ack`; a process that dies between
+  /// the two sees them again on the next read instead of losing the results.
+  func drainKeep() -> [[String: Any]] {
+    store.readJobs().values
+      .filter { !$0.acknowledged && ($0.state == "done" || $0.state == "failed") }
+      .map { j in
+        var d: [String: Any] = ["jobId": j.jobId, "ok": j.state == "done"]
+        if let s = j.httpStatus { d["httpStatus"] = s }
+        if let e = j.etag { d["etag"] = e }
+        if let e = j.error { d["error"] = e }
+        return d
+      }
+  }
+
+  /// JS has recorded these results; mark them acknowledged and drop them.
+  /// Only a terminal row goes: the same id may have been enqueued again since
+  /// JS read the result, and that row has a live task behind it.
+  func ack(jobIds: [String]) {
+    let ids = Set(jobIds)
+    guard !ids.isEmpty else { return }
+    store.withJobs { jobs in
+      for id in ids {
+        guard var j = jobs[id], j.state == "done" || j.state == "failed" else { continue }
+        j.acknowledged = true
+        jobs[id] = j
+        jobs.removeValue(forKey: id)
+      }
     }
   }
 
@@ -326,7 +441,11 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
     lock.lock()
     let body = responseBodies.removeValue(forKey: task.taskIdentifier)
     lock.unlock()
-    guard let id = jobId(for: task) else { return }
+    // Before first unlock a task without its description cannot be named yet;
+    // its outcome is kept and matched to its row once the rows are readable.
+    let named = jobId(for: task)
+    guard named != nil || !store.isLoaded else { return }
+    let id = named ?? ""
     lock.lock()
     let wasCancelled = cancelled.remove(CancelledTask(jobId: id, taskId: task.taskIdentifier)) != nil
     lock.unlock()
@@ -354,9 +473,8 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
       if self.relaunchWindowOpen { self.relaunchReleasedByJS = false }
     }
     // Written to disk BEFORE the event: JS may not be running.
-    store.withJobs { jobs in
-      jobs[id]?.state = ok ? "done" : "failed"; jobs[id]?.httpStatus = status; jobs[id]?.etag = etag; jobs[id]?.error = message
-    }
+    store.finish(TaskOutcome(jobId: named, taskId: task.taskIdentifier, ok: ok, httpStatus: status, etag: etag, error: message))
+    guard named != nil else { return }
     var payload: [String: Any] = ["jobId": id, "ok": ok]
     if let s = status { payload["httpStatus"] = s }
     if let e = etag { payload["etag"] = e }
@@ -416,6 +534,14 @@ final class BackgroundUploadSession: NSObject, URLSessionDataDelegate {
     guard relaunchWindowOpen, let opened = relaunchWindowOpenedAt else { return -1 }
     let left = BackgroundUploadSession.relaunchWindowSeconds - Date().timeIntervalSince(opened)
     return max(0, left * 1000)
+  }
+
+  /// Epoch milliseconds at which the open relaunch window began, 0 when none
+  /// is open. Gives a window an identity, so JS can tell a second event in
+  /// the same window from the first event of the next. Main queue only.
+  func relaunchWindowOpenedAtMs() -> Double {
+    guard relaunchWindowOpen, let opened = relaunchWindowOpenedAt else { return 0 }
+    return (opened.timeIntervalSince1970 * 1000).rounded()
   }
 
   /// JS has settled what finished and queued what it could. A no-op outside a

@@ -6,20 +6,31 @@ import { byteCount } from "@/lib/format-locale";
 import { useT } from "@/lib/i18n";
 
 /**
- * Three figures under the ring: backed up, pending, failed. One strip rather
- * than tiles, because the ring above already carries the headline number and
- * these are its breakdown. Failed is a way in: the engine stops retrying past
- * its attempt cap and only the failed-items screen releases them.
+ * The figures under the ring: backed up, pending, waiting, failed. One strip
+ * rather than tiles, because the ring above already carries the headline
+ * number and these are its breakdown. Waiting is part of pending (a held row
+ * is still a row left to send) and only appears once something is held, so
+ * the common case keeps three columns. Queued is part of pending too: the
+ * uploads the system already holds and runs with the app closed, named in a
+ * line under it. Failed is a way in: the engine stops
+ * retrying past its attempt cap and only the failed-items screen releases
+ * them.
  */
 export function CoverageFigures({
   uploaded,
   pending,
+  waiting = 0,
+  queued = 0,
   failed,
   skipped,
   onPressFailed,
 }: {
   uploaded: number;
   pending: number;
+  /** Of `pending`, rows held for a reason (Wi-Fi, charger, an expired link, a busy server). */
+  waiting?: number;
+  /** Of `pending`, uploads already handed to the system. */
+  queued?: number;
   failed: number;
   /** Items past the user's size limit. Never retried, so never "pending". */
   skipped: number;
@@ -39,7 +50,19 @@ export function CoverageFigures({
         <Text testID="count-pending" className="text-lg font-bold text-foreground">
           {pending}
         </Text>
+        {queued > 0 ? (
+          <Text testID="count-queued" className="text-[10px] text-muted-foreground">
+            {t("backup.label.queuedQueued", { queued: byteCount(queued) })}
+          </Text>
+        ) : null}
       </Figure>
+      {waiting > 0 ? (
+        <Figure label={t("backup.label.waiting")}>
+          <Text testID="count-waiting" className="text-lg font-bold text-foreground">
+            {waiting}
+          </Text>
+        </Figure>
+      ) : null}
       <Pressable
         testID="failed-tile"
         accessibilityRole={failedIsWayIn ? "button" : undefined}

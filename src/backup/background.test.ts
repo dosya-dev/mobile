@@ -1,6 +1,11 @@
 const mockSecureMem = new Map<string, string>();
+// Set to make every keychain read throw, as iOS does before the first unlock.
+const mockKeychainLocked = { value: false };
 jest.mock("expo-secure-store", () => ({
-  getItemAsync: jest.fn(async (k: string) => (mockSecureMem.has(k) ? mockSecureMem.get(k)! : null)),
+  getItemAsync: jest.fn(async (k: string) => {
+    if (mockKeychainLocked.value) throw new Error("User interaction is not allowed.");
+    return mockSecureMem.has(k) ? mockSecureMem.get(k)! : null;
+  }),
   setItemAsync: jest.fn(async (k: string, v: string) => { mockSecureMem.set(k, v); }),
   deleteItemAsync: jest.fn(async (k: string) => { mockSecureMem.delete(k); }),
 }));
@@ -18,8 +23,26 @@ jest.mock("./orchestrator", () => ({
   runBackup: jest.fn(async () => ({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0 })),
   isManuallyStopped: jest.fn(() => mockManuallyStopped.value),
   clearManualStop: jest.fn(() => { mockManuallyStopped.value = false; }),
+  dropUnstartedBackupItems: jest.fn(() => 0),
 }));
-jest.mock("@/auth/authStore", () => ({ getAccessToken: jest.fn(() => "dosm_tok") }));
+// The session read every entry makes; "ready" unless a spec locks it.
+const mockHydrateForBackground = jest.fn(async (): Promise<"ready" | "locked" | "none"> => "ready");
+jest.mock("@/auth/authStore", () => ({
+  getAccessToken: jest.fn(() => "dosm_tok"),
+  useAuthStore: { getState: () => ({ hydrateForBackground: () => mockHydrateForBackground() }) },
+}));
+const mockDrainPump = jest.fn(async (_deadlineMs: number) => {});
+const mockSetPumpDeadline = jest.fn();
+jest.mock("@/upload/controller", () => ({ drainPump: (d: number) => mockDrainPump(d), setBackupPumpDeadline: (d: number | null) => mockSetPumpDeadline(d) }));
+const mockRecorded = jest.fn(async () => {});
+jest.mock("./completion", () => ({ whenCompletionsRecorded: () => mockRecorded() }));
+const mockReportWake = jest.fn(async (..._a: unknown[]) => {});
+jest.mock("./telemetry", () => ({ reportWake: (...a: unknown[]) => mockReportWake(...a) }));
+const mockBattery = { state: 2 };
+jest.mock("expo-battery", () => ({
+  BatteryState: { UNKNOWN: 0, UNPLUGGED: 1, CHARGING: 2, FULL: 3 },
+  getBatteryStateAsync: jest.fn(async () => mockBattery.state),
+}));
 // The iOS background transport, and the native module behind it. Both are
 // absent on Android, which `mockNativePresent` toggles.
 const mockTransport = {
@@ -27,6 +50,7 @@ const mockTransport = {
   reconcileQueuedRows: jest.fn(async () => 0),
   queuedJobCount: jest.fn(async () => 0),
   sweepStagedOrphans: jest.fn(async () => {}),
+  hasUnsettledResults: jest.fn(async () => false),
 };
 // Passthrough arrows, not the object itself: the factory runs at the first
 // require (above these `const` initializers), so it may only DEREFERENCE
@@ -36,11 +60,12 @@ jest.mock("./transport/backgroundTransport", () => ({
   reconcileQueuedRows: () => mockTransport.reconcileQueuedRows(),
   queuedJobCount: () => mockTransport.queuedJobCount(),
   sweepStagedOrphans: () => mockTransport.sweepStagedOrphans(),
+  hasUnsettledResults: () => mockTransport.hasUnsettledResults(),
 }));
 const mockNativeListeners: Record<string, (p: unknown) => void> = {};
 const mockNativeSub = { remove: jest.fn() };
 const mockNativePresent = { value: true };
-const mockNative: { addListener: jest.Mock; finishRelaunch?: jest.Mock; relaunchWindowRemainingMs?: jest.Mock } = {
+const mockNative: { addListener: jest.Mock; finishRelaunch?: jest.Mock; relaunchWindowRemainingMs?: jest.Mock; relaunchWindowOpenedAt?: jest.Mock } = {
   finishRelaunch: jest.fn(async () => {}),
   addListener: jest.fn((event: string, fn: (p: unknown) => void) => {
     mockNativeListeners[event] = fn;
@@ -49,19 +74,23 @@ const mockNative: { addListener: jest.Mock; finishRelaunch?: jest.Mock; relaunch
 };
 jest.mock("../../modules/dosya-background-upload", () => ({
   backgroundUploadNative: () => (mockNativePresent.value ? mockNative : null),
+  STAGING_MAX_FILES: 200,
 }));
 jest.mock("./policy", () => ({
   readPolicyInputs: jest.fn(async () => ({ connected: true, onWifi: true, charging: true, batteryPercent: 90 })),
   shouldRunBackup: jest.fn(() => ({ ok: true })),
 }));
 
-import { AppState } from "react-native";
+import * as fs from "fs";
+import * as path from "path";
+import { AppState, Platform } from "react-native";
 import * as TaskManager from "expo-task-manager";
 import {
   runBackupIfAllowed, startMediaChangeListener, startAutoBackupTriggers, registerBackupTask,
   defineBackupTask, startBackgroundUploadEvents, settleBackgroundUploads, __settleIdle, BACKUP_TASK,
-  runOptInBackup, runLaunchBackup,
+  runOptInBackup, runLaunchBackup, WORKER_BUDGET_CHARGING_MS, WORKER_BUDGET_BATTERY_MS,
 } from "./background";
+import { dropUnstartedBackupItems } from "./orchestrator";
 import { useBackupRun } from "./runState";
 import { useBackupSettings, DEFAULT_BACKUP_SETTINGS, __resetBackupSettingsHydration, getLastRunAt } from "./settings";
 import { DEFAULT_BACKUP_FILTERS } from "./filters";
@@ -94,8 +123,106 @@ beforeEach(() => {
   useUploadBlock.setState({ reason: null });
   usePlayerStore.setState({ listening: false });
   mockSecureMem.clear();
+  mockKeychainLocked.value = false;
+  mockBattery.state = 2;
   __resetUploadBlockHydration();
   jest.clearAllMocks();
+  mockHydrateForBackground.mockResolvedValue("ready");
+  (dropUnstartedBackupItems as jest.Mock).mockReturnValue(0);
+});
+
+describe("headless boot", () => {
+  it("index.js imports the backup task module at module scope, so a headless Android process defines the task", () => {
+    // The Android worker delivers its event to a process that never evaluates
+    // app/_layout.tsx; without this import defineBackupTask() never runs there
+    // and TaskManager parks the event until the worker is killed.
+    const entry = fs.readFileSync(path.join(__dirname, "..", "..", "index.js"), "utf8");
+    expect(entry).toMatch(/^import "\.\/src\/backup\/background";$/m);
+  });
+});
+
+describe("runBackupIfAllowed - the keychain before first unlock", () => {
+  it("reads the session on every entry, and a locked keychain skips without stamping or signing out", async () => {
+    mockHydrateForBackground.mockResolvedValueOnce("locked");
+    expect(await runBackupIfAllowed()).toBe("skipped-locked");
+    expect(mockHydrateForBackground).toHaveBeenCalledTimes(1);
+    expect(runBackup).not.toHaveBeenCalled();
+    expect(await getLastRunAt()).toBeNull();
+  });
+
+  it("a keychain with no session is a sign-out, not a lock", async () => {
+    mockHydrateForBackground.mockResolvedValueOnce("none");
+    expect(await runBackupIfAllowed()).toBe("skipped-no-auth");
+  });
+
+  it("locked settings read as locked, never as auto-backup off", async () => {
+    // The session read came through, the settings read did not: the in-memory
+    // defaults (autoBackup false) say nothing about the user's choice.
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: false } });
+    __resetBackupSettingsHydration();
+    mockKeychainLocked.value = true;
+    expect(await runBackupIfAllowed()).toBe("skipped-locked");
+    expect(runBackup).not.toHaveBeenCalled();
+    // And nothing is memoised: once the phone unlocks the next entry runs.
+    mockKeychainLocked.value = false;
+    mockSecureMem.set("dosya.backup.settings", JSON.stringify({ ...DEFAULT_BACKUP_SETTINGS, autoBackup: true }));
+    expect(await runBackupIfAllowed()).toBe("ran");
+  });
+});
+
+describe("runBackupIfAllowed - a run already in flight", () => {
+  it("reports the skip distinctly and stamps no last run", async () => {
+    (runBackup as jest.Mock).mockResolvedValueOnce({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0, unreadable: 0, skippedLarge: 0, skipped: true });
+    expect(await runBackupIfAllowed()).toBe("skipped-busy");
+    expect(await getLastRunAt()).toBeNull();
+  });
+
+  it("a real run that found nothing still counts as a run", async () => {
+    (runBackup as jest.Mock).mockResolvedValueOnce({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0, unreadable: 0, skippedLarge: 0 });
+    expect(await runBackupIfAllowed()).toBe("ran");
+    expect(await getLastRunAt()).not.toBeNull();
+  });
+});
+
+describe("runBackupIfAllowed - policy holds inside a window", () => {
+  it("outside a window a hold skips, as before", async () => {
+    (shouldRunBackup as jest.Mock).mockReturnValueOnce({ ok: false, reason: "waiting-for-wifi" });
+    expect(await runBackupIfAllowed(undefined, { deadlineMs: Date.now() + 10_000 })).toBe("skipped-policy");
+  });
+
+  it("inside a window, Wi-Fi-only off Wi-Fi runs with a wifi hold", async () => {
+    (shouldRunBackup as jest.Mock).mockReturnValueOnce({ ok: false, reason: "waiting-for-wifi" });
+    expect(await runBackupIfAllowed(undefined, { deadlineMs: Date.now() + 10_000, window: "relaunch" })).toBe("ran");
+    expect(runBackup).toHaveBeenCalledWith("w1", undefined, expect.objectContaining({ hold: "wifi", window: "relaunch" }));
+  });
+
+  it("inside a window, charger, battery and heat holds run with a power hold", async () => {
+    for (const reason of ["waiting-for-charge", "low-battery"]) {
+      (runBackup as jest.Mock).mockClear();
+      (shouldRunBackup as jest.Mock).mockReturnValueOnce({ ok: false, reason });
+      expect(await runBackupIfAllowed(undefined, { deadlineMs: Date.now() + 10_000, window: "relaunch" })).toBe("ran");
+      expect(runBackup).toHaveBeenCalledWith("w1", undefined, expect.objectContaining({ hold: "power" }));
+    }
+    (runBackup as jest.Mock).mockClear();
+    usePlayerStore.setState({ listening: true });
+    expect(await runBackupIfAllowed(undefined, { deadlineMs: Date.now() + 10_000, window: "relaunch" })).toBe("ran");
+    expect(runBackup).toHaveBeenCalledWith("w1", undefined, expect.objectContaining({ hold: "power" }));
+  });
+
+  it("inside a window, offline still skips - planning needs the API", async () => {
+    (shouldRunBackup as jest.Mock).mockReturnValueOnce({ ok: false, reason: "offline" });
+    expect(await runBackupIfAllowed(undefined, { deadlineMs: Date.now() + 10_000, window: "relaunch" })).toBe("skipped-policy");
+  });
+
+  it("a window means nothing without the native transport (Android)", async () => {
+    mockNativePresent.value = false;
+    try {
+      (shouldRunBackup as jest.Mock).mockReturnValueOnce({ ok: false, reason: "waiting-for-wifi" });
+      expect(await runBackupIfAllowed(undefined, { deadlineMs: Date.now() + 10_000, window: "worker" })).toBe("skipped-policy");
+    } finally {
+      mockNativePresent.value = true;
+    }
+  });
 });
 
 describe("runBackupIfAllowed - records the run", () => {
@@ -507,12 +634,20 @@ describe("wake-up wiring: every path settles before it plans", () => {
 
     mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
     mockNativeListeners.onJobFinished({ jobId: "j2", ok: true });
-    await Promise.resolve();
+    // A macrotask, not one microtask: the wake reads the window's identity
+    // from the native side before it settles.
+    await new Promise((r) => setTimeout(r, 0));
     // The second event waits: two drains in parallel would split one batch of
     // results across two complete-direct calls.
-    expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(1);
-
-    release();
+    let firstCalls = 0;
+    try {
+      firstCalls = mockTransport.settleFinishedJobs.mock.calls.length;
+    } finally {
+      // Whatever the assertion below says, the gate must open or every later
+      // settle in this file waits on it.
+      release();
+    }
+    expect(firstCalls).toBe(1);
     await __settleIdle();
     expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(2);
     dispose();
@@ -592,7 +727,10 @@ describe("background relaunch window", () => {
     const opts = (runBackup as jest.Mock).mock.calls[0][2] as { deadlineMs: number };
     expect(opts.deadlineMs).toBeGreaterThanOrEqual(before + 15_000);
     expect(opts.deadlineMs).toBeLessThanOrEqual(Date.now() + 15_000);
+    await new Promise((r) => setTimeout(r, 0));
     expect(mockNative.finishRelaunch).toHaveBeenCalledTimes(1);
+    // The report is written before iOS may suspend the app.
+    expect(mockReportWake.mock.invocationCallOrder[0]).toBeLessThan(mockNative.finishRelaunch!.mock.invocationCallOrder[0]);
   });
 
   it("a launch into the foreground runs the open-ended catch-up as before", async () => {
@@ -727,6 +865,367 @@ describe("multi-destination auto runs", () => {
     await runBackupIfAllowed();
     expect((runBackup as jest.Mock).mock.calls.map((c) => c[0])).toEqual(["wA"]);
     useUploadBlock.setState({ reason: null });
+  });
+});
+
+describe("one settle and one plan per relaunch window", () => {
+  const realState = AppState.currentState;
+  beforeEach(() => {
+    mockNativePresent.value = true;
+    mockNative.finishRelaunch = jest.fn(async () => {});
+    mockNative.relaunchWindowRemainingMs = jest.fn(async () => 12_000);
+    mockNative.relaunchWindowOpenedAt = jest.fn(async () => 1_700_000_000_000);
+    for (const k of Object.keys(mockNativeListeners)) delete mockNativeListeners[k];
+    useBackupRun.setState({ phase: "uploading", workspaceId: "w1", workspaceName: "Personal" });
+  });
+  afterEach(() => {
+    delete mockNative.relaunchWindowRemainingMs;
+    delete mockNative.relaunchWindowOpenedAt;
+    (AppState as { currentState: string }).currentState = realState;
+  });
+
+  it("five job events in one window settle once and plan once, with the deadline from what is left of the window", async () => {
+    // The native queue is still well above half its bound, so later events
+    // have nothing to add.
+    mockTransport.queuedJobCount.mockResolvedValue(150);
+    const dispose = startBackgroundUploadEvents();
+    const before = Date.now();
+    for (let i = 0; i < 5; i++) mockNativeListeners.onJobFinished({ jobId: `j${i}`, ok: true });
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(1);
+    expect(runBackup).toHaveBeenCalledTimes(1);
+    const opts = (runBackup as jest.Mock).mock.calls[0][2] as { deadlineMs: number; settled?: boolean; window?: string; deadline?: { deadlineMs: number } };
+    // 12 s left minus the 8 s margin for init-batch and enqueue.
+    expect(opts.deadlineMs).toBeGreaterThanOrEqual(before + 4_000);
+    expect(opts.deadlineMs).toBeLessThanOrEqual(Date.now() + 4_000);
+    // The run is told the wake already settled, and reads the deadline live.
+    expect(opts.settled).toBe(true);
+    expect(opts.window).toBe("relaunch");
+    expect(opts.deadline?.deadlineMs).toBe(opts.deadlineMs);
+    // And when the window closes for good, for the planner's abort.
+    const hardEnd = (opts.deadline as { hardEndMs?: number }).hardEndMs ?? 0;
+    expect(hardEnd).toBeGreaterThanOrEqual(before + 12_000);
+    expect(hardEnd).toBeLessThanOrEqual(Date.now() + 12_000);
+    // Each event still refreshes the queue count the Backup screen shows.
+    expect(mockTransport.queuedJobCount).toHaveBeenCalled();
+    dispose();
+  });
+
+  it("plans again within the window only once the native queue has run low", async () => {
+    mockTransport.queuedJobCount.mockResolvedValue(150);
+    const dispose = startBackgroundUploadEvents();
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    await __settleIdle();
+    mockTransport.queuedJobCount.mockResolvedValue(40); // under half of 200
+    mockNativeListeners.onJobFinished({ jobId: "j2", ok: true });
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(1);
+    expect(runBackup).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+
+  it("a new window (a new opened-at) settles and plans again, and moves the live deadline", async () => {
+    mockTransport.queuedJobCount.mockResolvedValue(150);
+    const dispose = startBackgroundUploadEvents();
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    await __settleIdle();
+    const first = (runBackup as jest.Mock).mock.calls[0][2] as { deadline: { deadlineMs: number } };
+    const firstDeadline = first.deadline.deadlineMs;
+
+    mockNative.relaunchWindowOpenedAt = jest.fn(async () => 1_700_000_030_000);
+    mockNative.relaunchWindowRemainingMs = jest.fn(async () => 24_000);
+    mockNativeListeners.onJobFinished({ jobId: "j2", ok: true });
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(2);
+    expect(runBackup).toHaveBeenCalledTimes(2);
+    // One holder for the life of the process: a plan frozen in the first
+    // window and resumed now reads the new window's deadline.
+    const second = (runBackup as jest.Mock).mock.calls[1][2] as { deadline: { deadlineMs: number } };
+    expect(second.deadline).toBe(first.deadline);
+    expect(second.deadline.deadlineMs).toBeGreaterThan(firstDeadline);
+    dispose();
+  });
+
+  it("without a window identity (an older binary) every event is its own window, as before", async () => {
+    delete mockNative.relaunchWindowOpenedAt;
+    delete mockNative.relaunchWindowRemainingMs;
+    mockTransport.queuedJobCount.mockResolvedValue(150);
+    const dispose = startBackgroundUploadEvents();
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    mockNativeListeners.onJobFinished({ jobId: "j2", ok: true });
+    await __settleIdle();
+    expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(2);
+    expect(runBackup).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+
+  it("a cold relaunch's launch pass is the window's settle and plan; an event during it coalesces", async () => {
+    (AppState as { currentState: string }).currentState = "background";
+    mockTransport.queuedJobCount.mockResolvedValue(150);
+    let finishLaunchRun!: () => void;
+    (runBackup as jest.Mock).mockImplementationOnce(() => new Promise((r) => {
+      finishLaunchRun = () => r({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0 });
+    }));
+    const dispose = startBackgroundUploadEvents();
+    const launch = runLaunchBackup();
+    await new Promise((r) => setTimeout(r, 0));
+    // The job event that woke us fires again while the launch pass is still
+    // planning: same window, nothing more to settle or plan.
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    finishLaunchRun();
+    await launch;
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(1);
+    expect(runBackup).toHaveBeenCalledTimes(1);
+    // One window, one report. A cold relaunch is a relaunch, whichever path planned in it.
+    expect(mockReportWake).toHaveBeenCalledTimes(1);
+    expect(mockReportWake).toHaveBeenCalledWith(expect.objectContaining({ windowKind: "relaunch", outcome: "ran" }));
+    dispose();
+  });
+
+  it("releasing the window closes its bookkeeping: the next event in a fresh window settles again", async () => {
+    mockTransport.queuedJobCount.mockResolvedValue(150);
+    const dispose = startBackgroundUploadEvents();
+    mockNativeListeners.onJobFinished({ jobId: "j1", ok: true });
+    await __settleIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockNative.finishRelaunch).toHaveBeenCalledTimes(1);
+    mockNativeListeners.onJobFinished({ jobId: "j2", ok: true });
+    await __settleIdle();
+    expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+});
+
+describe("the media-change listener", () => {
+  it("swallows a thrown run instead of leaving an unhandled rejection", async () => {
+    (runBackup as jest.Mock).mockRejectedValueOnce(new Error("library unavailable"));
+    const dispose = startMediaChangeListener(0);
+    const cb = (MediaLibrary.addListener as jest.Mock).mock.calls.at(-1)[0];
+    const unhandled = jest.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      cb({});
+      await new Promise((r) => setTimeout(r, 10));
+      expect(runBackup).toHaveBeenCalled();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+      dispose();
+    }
+  });
+});
+
+describe("the Android worker handler", () => {
+  const originalOS = Platform.OS;
+  beforeEach(() => {
+    (Platform as unknown as { OS: string }).OS = "android";
+    mockNativePresent.value = false;
+  });
+  afterEach(() => {
+    (Platform as unknown as { OS: string }).OS = originalOS;
+    mockNativePresent.value = true;
+  });
+
+  it("on a charger: runs with an 8.5-minute deadline, then waits for the pump to drain to that deadline", async () => {
+    mockBattery.state = 2;
+    const start = Date.now();
+    await taskHandler();
+    const opts = (runBackup as jest.Mock).mock.calls[0][2] as { deadlineMs: number; window?: string };
+    expect(opts.deadlineMs).toBeGreaterThanOrEqual(start + WORKER_BUDGET_CHARGING_MS);
+    expect(opts.deadlineMs).toBeLessThanOrEqual(Date.now() + WORKER_BUDGET_CHARGING_MS);
+    expect(opts.window).toBe("worker");
+    expect(mockDrainPump).toHaveBeenCalledWith(opts.deadlineMs);
+    expect((runBackup as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(mockDrainPump.mock.invocationCallOrder[0]);
+    // Whatever the pump had not started goes back to the ledger, uncharged.
+    expect(dropUnstartedBackupItems).toHaveBeenCalled();
+    expect(mockReportWake).toHaveBeenCalledWith(expect.objectContaining({ windowKind: "worker", outcome: "ran" }));
+  });
+
+  it("on battery: a 4-minute deadline", async () => {
+    mockBattery.state = 1;
+    const start = Date.now();
+    await taskHandler();
+    const opts = (runBackup as jest.Mock).mock.calls[0][2] as { deadlineMs: number };
+    expect(opts.deadlineMs).toBeGreaterThanOrEqual(start + WORKER_BUDGET_BATTERY_MS);
+    expect(opts.deadlineMs).toBeLessThanOrEqual(Date.now() + WORKER_BUDGET_BATTERY_MS);
+  });
+
+  it("reports the window as cut at the deadline when items had to be dropped", async () => {
+    (dropUnstartedBackupItems as jest.Mock).mockReturnValueOnce(3);
+    await taskHandler();
+    expect(mockReportWake).toHaveBeenCalledWith(expect.objectContaining({ windowKind: "worker", outcome: "deadline" }));
+  });
+
+  it("does not wait on the pump when the pass did not run", async () => {
+    mockHydrateForBackground.mockResolvedValueOnce("locked");
+    await taskHandler();
+    expect(runBackup).not.toHaveBeenCalled();
+    expect(mockDrainPump).not.toHaveBeenCalled();
+    expect(mockReportWake).toHaveBeenCalledWith(expect.objectContaining({ outcome: "skipped-locked" }));
+  });
+});
+
+describe("one report per window, and what it says", () => {
+  const realState = AppState.currentState;
+  const setState = (s: string) => { (AppState as { currentState: string }).currentState = s; };
+  const fire = (n = 1) => { for (let i = 0; i < n; i += 1) mockNativeListeners.onJobFinished({ jobId: `j${i}`, ok: true }); };
+  const idle = async () => { await __settleIdle(); await new Promise((r) => setTimeout(r, 0)); };
+  let dispose = () => {};
+  beforeEach(() => {
+    mockNativePresent.value = true;
+    mockNative.finishRelaunch = jest.fn(async () => {});
+    mockNative.relaunchWindowRemainingMs = jest.fn(async () => 12_000);
+    mockNative.relaunchWindowOpenedAt = jest.fn(async () => 1_700_000_000_000);
+    mockTransport.queuedJobCount.mockResolvedValue(150);
+    setState("background");
+    dispose = startBackgroundUploadEvents();
+  });
+  afterEach(async () => {
+    await idle();
+    dispose();
+    delete mockNative.relaunchWindowRemainingMs;
+    delete mockNative.relaunchWindowOpenedAt;
+    mockTransport.queuedJobCount.mockResolvedValue(0);
+    setState(realState);
+  });
+
+  it("five events write one report, with what the run planned, handed over and spent exporting", async () => {
+    mockTransport.settleFinishedJobs.mockResolvedValueOnce({ uploaded: 6, requeued: 2 });
+    (runBackup as jest.Mock).mockResolvedValueOnce({ scanned: 0, enqueued: 9, deduped: 1, largeUploaded: 0, largeFailed: 0, planned: 11, stagingMs: 7_200 });
+    fire(5);
+    await idle();
+    expect(mockReportWake.mock.calls).toEqual([[{
+      windowKind: "relaunch", windowMs: 12_000, settled: 6, planned: 11, queued: 9, stagingMs: 7_200, outcome: "ran",
+    }]]);
+  });
+
+  it("settles again for jobs that finished after the first read, once, at the last event", async () => {
+    mockTransport.settleFinishedJobs.mockResolvedValueOnce({ uploaded: 1, requeued: 0 }).mockResolvedValueOnce({ uploaded: 4, requeued: 0 });
+    mockTransport.hasUnsettledResults.mockResolvedValueOnce(true);
+    fire(5);
+    await idle();
+    expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(2);
+    expect(mockTransport.hasUnsettledResults).toHaveBeenCalledTimes(1);
+    expect(mockReportWake).toHaveBeenCalledTimes(1);
+    expect(mockReportWake).toHaveBeenCalledWith(expect.objectContaining({ settled: 5 }));
+  });
+
+  it("a run that threw is reported as failed", async () => {
+    (runBackup as jest.Mock).mockRejectedValueOnce(new Error("database is locked"));
+    fire();
+    await idle();
+    expect(mockReportWake).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failed" }));
+  });
+
+  it("a settle that could not run is left to the run and to the next event, not marked done", async () => {
+    mockTransport.settleFinishedJobs.mockRejectedValueOnce(new Error("database is locked"));
+    fire();
+    await idle();
+    expect((runBackup as jest.Mock).mock.calls[0][2]).not.toHaveProperty("settled");
+  });
+
+  it("reads the session before settling, in a process where nothing else has", async () => {
+    let signedIn = false;
+    mockHydrateForBackground.mockImplementation(async () => { signedIn = true; return "ready"; });
+    (getAccessToken as jest.Mock).mockImplementation(() => (signedIn ? "dosm_tok" : null));
+    try {
+      await taskHandler();
+      expect(mockTransport.settleFinishedJobs).toHaveBeenCalledTimes(1);
+    } finally {
+      (getAccessToken as jest.Mock).mockImplementation(() => "dosm_tok");
+    }
+  });
+
+  it("with the app on the screen and no window, a job event obeys the policy, reports nothing and leaves the pump open", async () => {
+    setState("active");
+    mockNative.relaunchWindowRemainingMs = jest.fn(async () => -1);
+    mockNative.relaunchWindowOpenedAt = jest.fn(async () => 0);
+    fire();
+    await idle();
+    const opts = (runBackup as jest.Mock).mock.calls[0][2] as { window?: string; settled?: boolean };
+    expect(opts.window).toBeUndefined();
+    expect(opts.settled).toBe(true);
+    expect(mockSetPumpDeadline).toHaveBeenCalledWith(null);
+    expect(mockReportWake).not.toHaveBeenCalled();
+
+    // A charger hold ends it, as it does any other foreground pass.
+    (runBackup as jest.Mock).mockClear();
+    (shouldRunBackup as jest.Mock).mockReturnValueOnce({ ok: false, reason: "waiting-for-charger" });
+    fire();
+    await idle();
+    expect(runBackup).not.toHaveBeenCalled();
+  });
+
+  it("a destination the transport cannot serve drains the pump to the window's deadline, then lets go of the rest", async () => {
+    (runBackup as jest.Mock).mockImplementationOnce(async () => {
+      useUploadStore.setState({ items: [{ id: "bk_x_1", status: "queued" }] } as never);
+      return { scanned: 0, enqueued: 1, deduped: 0, largeUploaded: 0, largeFailed: 0 };
+    });
+    try {
+      fire();
+      await idle();
+      expect(mockDrainPump).toHaveBeenCalledWith(expect.any(Number));
+      expect(dropUnstartedBackupItems).toHaveBeenCalledTimes(1);
+    } finally {
+      useUploadStore.setState({ items: [] });
+    }
+  });
+});
+
+describe("a headless start with no destinations saved", () => {
+  it("backs up to the workspace the user was on, read from the keychain", async () => {
+    mockSecureMem.set("dosya.workspace", "w_saved");
+    useWorkspaceStore.setState({ activeId: null, hydrated: false });
+    mockNativePresent.value = false; // nothing else on this path reads it
+    try {
+      expect(await runBackupIfAllowed()).toBe("ran");
+      expect((runBackup as jest.Mock).mock.calls[0][0]).toBe("w_saved");
+    } finally {
+      mockNativePresent.value = true;
+    }
+  });
+});
+
+describe("the periodic task and a launch pass that will not end", () => {
+  it("gives up at its own deadline, leaves that run's queue alone and says it was busy", async () => {
+    let end!: () => void;
+    (runBackup as jest.Mock).mockImplementationOnce(() => new Promise((r) => { end = () => r({ scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0 }); }));
+    const real = AppState.currentState;
+    (AppState as { currentState: string }).currentState = "active";
+    const launch = runLaunchBackup();
+    await new Promise((r) => setTimeout(r, 0));
+    const realSetTimeout = global.setTimeout;
+    // The slot's two minutes, at once.
+    const spy = jest.spyOn(global, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => realSetTimeout(fn, (ms ?? 0) > 60_000 ? 0 : ms)) as never);
+    try {
+      expect(await taskHandler()).toBe(1);
+    } finally {
+      spy.mockRestore();
+      end();
+      await launch;
+      (AppState as { currentState: string }).currentState = real;
+    }
+    expect(runBackup).toHaveBeenCalledTimes(1);
+    expect(mockDrainPump).not.toHaveBeenCalled();
+    expect(dropUnstartedBackupItems).not.toHaveBeenCalled();
+    expect(mockReportWake).toHaveBeenCalledWith(expect.objectContaining({ outcome: "skipped-busy" }));
+  });
+});
+
+describe("the iOS processing slot", () => {
+  it("tells the run it already settled, so the run does not settle a second time, and reports what it settled", async () => {
+    mockTransport.settleFinishedJobs.mockResolvedValueOnce({ uploaded: 4, requeued: 1 });
+    await taskHandler();
+    expect(runBackup).toHaveBeenCalledWith("w1", undefined, expect.objectContaining({ settled: true, window: "processing" }));
+    expect(mockReportWake).toHaveBeenCalledWith(expect.objectContaining({ windowKind: "processing", settled: 4, outcome: "ran" }));
   });
 });
 

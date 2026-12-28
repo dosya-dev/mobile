@@ -28,6 +28,14 @@ export interface AppleAuthModule {
   }>;
 }
 
+/**
+ * What a background entry found in the token store. `locked`: the store could
+ * not be read (the phone has not been unlocked since it booted, or the keychain
+ * refused), which says nothing about whether a session exists. `none`: the
+ * store was readable and holds no session.
+ */
+export type BackgroundHydration = "ready" | "locked" | "none";
+
 interface AuthState {
   status: AuthStatus;
   user: AuthUser | null;
@@ -35,6 +43,13 @@ interface AuthState {
   pendingVerificationEmail: string | null;
   error: string | null;
   hydrate: () => Promise<void>;
+  /**
+   * The hydrate a background wake runs: reads the keychain and, when it holds
+   * a session, makes the tokens usable in this process. Never changes `status`
+   * on a store it could not read, and never contacts the server - a wake has
+   * seconds, and a protected-data error must not be read as a sign-out.
+   */
+  hydrateForBackground: () => Promise<BackgroundHydration>;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (name: string, email: string, password: string) => Promise<void>;
   verifyEmail: (code: string) => Promise<void>;
@@ -313,6 +328,38 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   pending2fa: null,
   pendingVerificationEmail: null,
   error: null,
+
+  hydrateForBackground: async () => {
+    let stored: Awaited<ReturnType<typeof loadTokens>> = null;
+    const held = accessToken;
+    try {
+      stored = await loadTokens();
+    } catch {
+      // A store we could not read is not a session we do not have (see
+      // hydrate). Leave `status` exactly as it was: flipping it to signedOut
+      // here would purge the account's data from a headless process.
+      return "locked";
+    }
+    if (!stored) return "none";
+    // Signed out while the store was being read.
+    if (held && !accessToken) return "none";
+    // Tokens this process already holds are as new as the ones on disk or
+    // newer: a refresh may have rotated them during the read above, and the
+    // pair it replaced is no longer valid.
+    if (!accessToken) {
+      accessToken = stored.access;
+      refreshToken = stored.refresh;
+    }
+    // The profile is a display cache; a wake needs none. The status flips
+    // only when nothing has decided it yet, so a foreground sign-out that
+    // happened meanwhile is not undone.
+    if (get().status === "loading") {
+      let opened: AuthUser | null = null;
+      try { opened = await loadUser<AuthUser>(); } catch { /* no saved profile */ }
+      if (opened) set({ status: "signedIn", user: opened });
+    }
+    return "ready";
+  },
 
   hydrate: async () => {
     // A store we could not READ is not the same as a session we do not have.

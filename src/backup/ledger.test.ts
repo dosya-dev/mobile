@@ -3,7 +3,7 @@ const mockRows = new Map<string, any>();
 // statements below have real consequences. Without this the fake accepted a
 // duplicate ALTER, which is exactly the failure openLedger has to avoid.
 const mockSchema = {
-  cols: ["workspace_id", "local_id", "filename", "size", "created_at", "fingerprint", "status", "remote_file_id", "attempts", "last_error", "mp_session", "pair_checked", "session_id", "job_id", "staged_path"] as string[],
+  cols: ["workspace_id", "local_id", "filename", "size", "created_at", "fingerprint", "status", "remote_file_id", "attempts", "last_error", "mp_session", "pair_checked", "session_id", "job_id", "staged_path", "error_code", "waiting_reason", "waiting_until", "expires_at", "needs_download", "content_type", "wait_count", "first_wait_at"] as string[],
   failAlter: false,
   /** Every DDL statement the ledger executed, so the specs can assert on it
    * without reaching into the shared jest.fn's call list. */
@@ -60,18 +60,44 @@ jest.mock("expo-sqlite", () => ({
           const [ws, localId, filename, createdAt] = p.slice(i, i + 4);
           const k = `${ws}:${localId}`;
           if (!mockRows.has(k)) {
-            mockRows.set(k, { workspace_id: ws, local_id: localId, filename, size: 0, created_at: createdAt, fingerprint: null, status: "pending", remote_file_id: null, attempts: 0, last_error: null, mp_session: null, session_id: null, job_id: null, staged_path: null });
+            mockRows.set(k, { workspace_id: ws, local_id: localId, filename, size: 0, created_at: createdAt, fingerprint: null, status: "pending", remote_file_id: null, attempts: 0, last_error: null, mp_session: null, session_id: null, job_id: null, staged_path: null, error_code: null, waiting_reason: null, waiting_until: null, expires_at: null, needs_download: 0, content_type: null, wait_count: 0, first_wait_at: null });
           }
         }
       } else if (sql.includes("INSERT")) {
         // (workspace_id, local_id, filename, size, created_at)
         const k = `${p[0]}:${p[1]}`;
-        if (!mockRows.has(k)) mockRows.set(k, { workspace_id: p[0], local_id: p[1], filename: p[2], size: p[3], created_at: p[4], fingerprint: null, status: "pending", remote_file_id: null, attempts: 0, last_error: null, mp_session: null, session_id: null, job_id: null, staged_path: null });
+        if (!mockRows.has(k)) mockRows.set(k, { workspace_id: p[0], local_id: p[1], filename: p[2], size: p[3], created_at: p[4], fingerprint: null, status: "pending", remote_file_id: null, attempts: 0, last_error: null, mp_session: null, session_id: null, job_id: null, staged_path: null, error_code: null, waiting_reason: null, waiting_until: null, expires_at: null, needs_download: 0, content_type: null, wait_count: 0, first_wait_at: null });
       } else if (sql.includes("session_id = NULL")) {
-        // requeueToPending: (lastError, workspace_id, local_id); attempts move
-        // only when the statement says so.
+        // requeueToPending: (reason, until, code, lastError, workspace_id,
+        // local_id); attempts move only when the statement says so, and the
+        // staged copy is kept only when the statement says so.
         const r = mockRows.get(`${p[p.length - 2]}:${p[p.length - 1]}`);
-        if (r) Object.assign(r, { status: "pending", session_id: null, job_id: null, staged_path: null, last_error: p[0], attempts: r.attempts + (sql.includes("attempts = attempts + 1") ? 1 : 0) });
+        if (r && sql.includes("wait_count = wait_count + 1")) Object.assign(r, { wait_count: r.wait_count + 1, first_wait_at: r.first_wait_at ?? p[4] });
+        if (r) Object.assign(r, {
+          status: "pending", session_id: null, job_id: null, expires_at: null,
+          staged_path: sql.includes("staged_path = staged_path") ? r.staged_path : null,
+          waiting_reason: p[0], waiting_until: p[1], error_code: p[2], last_error: p[3],
+          attempts: r.attempts + (sql.includes("attempts = attempts + 1") ? 1 : 0),
+        });
+      } else if (sql.includes("wait_count > ?")) {
+        // requeueToPending's limit: (lastError, workspace_id, local_id, waits, before)
+        const r = mockRows.get(`${p[1]}:${p[2]}`);
+        if (r && r.status === "pending" && r.wait_count > p[3] && r.first_wait_at <= p[4]) Object.assign(r, { status: "error", last_error: p[0], waiting_reason: null, waiting_until: null });
+      } else if (sql.includes("instr(lower(last_error)")) {
+        // healPlatformErrors: (minAttempts, [workspace_id], ...needles)
+        const scoped = sql.includes("AND workspace_id = ?");
+        const minAttempts = p[0];
+        const ws = scoped ? p[1] : null;
+        const needles = p.slice(scoped ? 2 : 1) as string[];
+        let changes = 0;
+        for (const r of mockRows.values()) {
+          if (r.status !== "error" || r.attempts < minAttempts || r.last_error == null) continue;
+          if (ws && r.workspace_id !== ws) continue;
+          if (!needles.some((n) => String(r.last_error).toLowerCase().includes(n))) continue;
+          Object.assign(r, { status: "pending", attempts: 0, last_error: null, error_code: null, waiting_reason: null, waiting_until: null });
+          changes += 1;
+        }
+        return { changes };
       } else if (sql.includes("SET status = 'error'") && sql.includes("attempts >= ?")) {
         // retireExhausted: (lastErrorDefault, workspace_id, maxAttempts)
         let changes = 0;
@@ -88,7 +114,7 @@ jest.mock("expo-sqlite", () => ({
         for (const r of mockRows.values()) {
           if (r.workspace_id !== ws || r.status !== "error") continue;
           if (ids.length > 0 && !ids.includes(r.local_id)) continue;
-          Object.assign(r, { status: "pending", attempts: 0, last_error: null });
+          Object.assign(r, { status: "pending", attempts: 0, last_error: null, error_code: null, waiting_reason: null, waiting_until: null });
           changes += 1;
         }
         return { changes };
@@ -97,9 +123,17 @@ jest.mock("expo-sqlite", () => ({
         const r = mockRows.get(`${p[p.length - 2]}:${p[p.length - 1]}`);
         if (r) Object.assign(r, { attempts: r.attempts + 1, last_error: p[0] });
       } else if (sql.includes("status = 'queued'")) {
-        // markQueued: (sessionId, jobId, stagedPath, fingerprint, size, workspace_id, local_id)
+        // markQueued: (sessionId, jobId, stagedPath, fingerprint, size, expiresAt, contentType, workspace_id, local_id)
         const r = mockRows.get(`${p[p.length - 2]}:${p[p.length - 1]}`);
-        if (r) Object.assign(r, { status: "queued", session_id: p[0], job_id: p[1], staged_path: p[2], fingerprint: p[3] ?? r.fingerprint, size: p[4] });
+        if (r) Object.assign(r, { status: "queued", session_id: p[0], job_id: p[1], staged_path: p[2], fingerprint: p[3] ?? r.fingerprint, size: p[4], expires_at: p[5], content_type: p[6], waiting_reason: null, waiting_until: null });
+      } else if (sql.includes("SET staged_path = ?")) {
+        // setStagedPath: (path, workspace_id, local_id)
+        const r = mockRows.get(`${p[1]}:${p[2]}`);
+        if (r) r.staged_path = p[0];
+      } else if (sql.includes("SET needs_download = ?")) {
+        // setNeedsDownload: (flag, workspace_id, ...local_ids)
+        const [flag, ws, ...ids] = p;
+        for (const r of mockRows.values()) if (r.workspace_id === ws && ids.includes(r.local_id)) r.needs_download = flag;
       } else if (sql.includes("UPDATE")) {
         // ... WHERE workspace_id = ? AND local_id = ?  → last two params
         const r = mockRows.get(`${p[p.length - 2]}:${p[p.length - 1]}`);
@@ -108,14 +142,18 @@ jest.mock("expo-sqlite", () => ({
           else if (sql.includes("pair_checked")) r.pair_checked = 1;
           else Object.assign(r, {
             // setStatus: (status, remoteFileId, fingerprint, lastError,
-            // incAttempts, size, workspace_id, local_id) - the COALESCEd
-            // columns keep their stored value when the caller passes null.
+            // errorCode, incAttempts, size, workspace_id, local_id) - the
+            // COALESCEd columns keep their stored value when the caller
+            // passes null; a hold ends with any status change.
             status: p[0],
             remote_file_id: p[1] ?? r.remote_file_id,
             fingerprint: p[2] ?? r.fingerprint,
             last_error: p[3] ?? r.last_error,
-            attempts: r.attempts + (p[4] ?? 0),
-            size: p[5] ?? r.size,
+            error_code: p[4],
+            attempts: r.attempts + (p[5] ?? 0),
+            size: p[6] ?? r.size,
+            waiting_reason: null,
+            waiting_until: null,
           });
         }
       }
@@ -134,20 +172,62 @@ jest.mock("expo-sqlite", () => ({
         // getByJobIds: (...jobIds) - deliberately not scoped to a workspace.
         return rows.filter((r) => r.job_id != null && p.includes(r.job_id));
       }
+      if (sql.includes("GROUP BY status, pair, waiting")) {
+        // countByStatus: (now, workspace_id); waiting is derived from the
+        // reason and the time, inside pending.
+        const [now, ws] = p;
+        const counts = new Map<string, { status: string; pair: number; waiting: number; n: number }>();
+        for (const r of rows) {
+          if (r.workspace_id !== ws) continue;
+          const pair = r.local_id.endsWith("#video") ? 1 : 0;
+          const waiting = r.status === "pending" && r.waiting_reason != null && (r.waiting_until == null || r.waiting_until > now) ? 1 : 0;
+          const k = `${r.status}:${pair}:${waiting}`;
+          const cur = counts.get(k) ?? { status: r.status, pair, waiting, n: 0 };
+          cur.n += 1;
+          counts.set(k, cur);
+        }
+        return [...counts.values()];
+      }
+      if (sql.includes("GROUP BY waiting_reason")) {
+        // countByStatus (dominant reason): (workspace_id, now)
+        const [ws, now] = p;
+        const byReason = new Map<string, number>();
+        for (const r of rows) {
+          if (r.workspace_id !== ws || r.status !== "pending" || r.waiting_reason == null) continue;
+          if (!(r.waiting_until == null || r.waiting_until > now)) continue;
+          byReason.set(r.waiting_reason, (byReason.get(r.waiting_reason) ?? 0) + 1);
+        }
+        const top = [...byReason.entries()].sort((a, b) => b[1] - a[1])[0];
+        return top ? [{ reason: top[0], n: top[1] }] : [];
+      }
+      if (sql.includes("needs_download, 0) <> 0")) {
+        // countByStatus (iCloud originals): (workspace_id)
+        const n = rows.filter((r) => r.workspace_id === p[0] && r.status === "pending" && (r.needs_download ?? 0) && !r.local_id.endsWith("#video")).length;
+        return [{ n }];
+      }
+      if (sql.includes("SELECT staged_path FROM")) {
+        // listPendingStagedPaths: ([workspace_id])
+        return rows
+          .filter((r) => r.status === "pending" && r.staged_path != null && (p.length === 0 || r.workspace_id === p[0]))
+          .map((r) => ({ staged_path: r.staged_path }));
+      }
       if (!sql.includes("WHERE workspace_id = ?")) return rows;
       rows = rows.filter((r) => r.workspace_id === p[0]);
 
       if (sql.includes("attempts < ?")) {
-        // listPlannable: (workspace_id, maxAttempts, ...videoPatterns, limit)
+        // listPlannable: (workspace_id, maxAttempts, now, ...videoPatterns, limit)
         const maxAttempts = p[1];
+        const now = p[2];
         const limit = p[p.length - 1];
-        const videoPatterns = (p.slice(2, -1) as string[]).map((x) => x.replace("%", ""));
+        const videoPatterns = (p.slice(3, -1) as string[]).map((x) => x.replace("%", ""));
         const isVideo = (r: any) => videoPatterns.some((ext) => String(r.filename).toLowerCase().endsWith(ext));
         return rows
           .filter((r) => r.status === "pending" && r.attempts < maxAttempts)
+          .filter((r) => r.waiting_until == null || r.waiting_until <= now)
+          .filter((r) => !sql.includes("needs_download, 0) = 0") || !(r.needs_download ?? 0))
           .filter((r) => !sql.includes("lower(filename) LIKE") || r.local_id.endsWith("#video") || !isVideo(r))
-          // ORDER BY attempts ASC, created_at ASC, local_id ASC.
-          .sort((a, b) => a.attempts - b.attempts || a.created_at - b.created_at || (a.local_id < b.local_id ? -1 : 1))
+          // ORDER BY (staged_path IS NOT NULL) DESC, attempts ASC, created_at ASC, local_id ASC.
+          .sort((a, b) => Number(b.staged_path != null) - Number(a.staged_path != null) || a.attempts - b.attempts || a.created_at - b.created_at || (a.local_id < b.local_id ? -1 : 1))
           .slice(0, limit);
       }
       if (sql.includes("status IN")) {
@@ -196,7 +276,7 @@ jest.mock("expo-sqlite", () => ({
 }));
 
 import * as SQLite from "expo-sqlite";
-import { openLedger, upsertAsset, getAsset, setStatus, setMpSession, listByStatus, resetForRetry, markPairChecked, countByStatus, seedAssets, listPlannable, markQueued, getByJobIds, requeueToPending, bumpAttempts, distinctWorkspaceIds, deletePending, listUploadedUnpaired, retireExhausted } from "./ledger";
+import { openLedger, upsertAsset, getAsset, setStatus, setMpSession, listByStatus, resetForRetry, markPairChecked, countByStatus, seedAssets, listPlannable, markQueued, getByJobIds, requeueToPending, bumpAttempts, distinctWorkspaceIds, deletePending, listUploadedUnpaired, retireExhausted, setStagedPath, listPendingStagedPaths, setNeedsDownload, healPlatformErrors } from "./ledger";
 
 beforeEach(() => {
   mockRows.clear();
@@ -212,12 +292,35 @@ describe("openLedger - schema migration paths", () => {
     mockSchema.cols = ["workspace_id", "local_id", "filename", "size", "created_at", "status"];
     await expect(openLedger()).resolves.toBeUndefined();
     const alters = ddl().filter((s) => s.includes("ALTER TABLE"));
-    expect(alters).toHaveLength(4);
+    expect(alters).toHaveLength(12);
     expect(alters.join("\n")).toMatch(/ADD COLUMN pair_checked/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN session_id/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN job_id/);
     expect(alters.join("\n")).toMatch(/ADD COLUMN staged_path/);
     expect(mockSchema.cols).toEqual(expect.arrayContaining(["pair_checked", "session_id", "job_id", "staged_path"]));
+  });
+
+  it("adds the hold, link-expiry and download columns to a table from the previous build, and nothing else", async () => {
+    mockSchema.cols = ["workspace_id", "local_id", "filename", "size", "created_at", "fingerprint", "status", "remote_file_id", "attempts", "last_error", "mp_session", "pair_checked", "session_id", "job_id", "staged_path"];
+    await expect(openLedger()).resolves.toBeUndefined();
+    const alters = ddl().filter((s) => s.includes("ALTER TABLE"));
+    expect(alters).toHaveLength(8);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN content_type TEXT/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN wait_count INTEGER NOT NULL DEFAULT 0/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN first_wait_at INTEGER/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN error_code TEXT/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN waiting_reason TEXT/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN waiting_until INTEGER/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN expires_at INTEGER/);
+    expect(alters.join("\n")).toMatch(/ADD COLUMN needs_download INTEGER NOT NULL DEFAULT 0/);
+  });
+
+  it("creates the planner's index on every open, idempotently", async () => {
+    await openLedger();
+    const idx = ddl().filter((s) => s.includes("CREATE INDEX"));
+    expect(idx).toHaveLength(1);
+    expect(idx[0]).toMatch(/IF NOT EXISTS/);
+    expect(idx[0]).toMatch(/\(workspace_id, status, attempts, created_at\)/);
   });
 
   it("does NOT re-add it on a fresh install - CREATE TABLE already carries the column", async () => {
@@ -455,7 +558,7 @@ describe("countByStatus", () => {
     await seed("other-ws", "uploaded");
     (mockRows.get("w1:other-ws") as any).workspace_id = "w2";
 
-    await expect(countByStatus("w1")).resolves.toEqual({ pending: 1, queued: 0, uploaded: 1, skipped_large: 0, error: 0 });
+    await expect(countByStatus("w1")).resolves.toEqual({ pending: 1, queued: 0, uploaded: 1, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0 });
   });
 
   it("still surfaces a paired video that failed or was too large", async () => {
@@ -464,11 +567,29 @@ describe("countByStatus", () => {
     await seed("c", "uploaded");
     await seed("c#video", "skipped_large");
 
-    await expect(countByStatus("w1")).resolves.toEqual({ pending: 0, queued: 0, uploaded: 2, skipped_large: 1, error: 1 });
+    await expect(countByStatus("w1")).resolves.toEqual({ pending: 0, queued: 0, uploaded: 2, skipped_large: 1, error: 1, waiting: 0, waitingReason: null, needsDownload: 0 });
+  });
+
+  it("names the reason most held rows share, and counts the originals that need a download", async () => {
+    await seed("a", "pending");
+    await seed("b", "pending");
+    await seed("c", "pending");
+    await seed("d", "pending");
+    await requeueToPending("w1", "a", "HTTP 403", { charge: false, reason: "expired_link", code: "expired_link" });
+    await requeueToPending("w1", "b", "HTTP 403", { charge: false, reason: "expired_link", code: "expired_link" });
+    await requeueToPending("w1", "c", "busy", { charge: false, reason: "busy", until: 10, code: "busy" });
+    await setNeedsDownload("w1", ["d", "a"], true);
+    await setNeedsDownload("w1", ["d#video"], true); // a pair row never counts twice
+    await seed("d#video", "pending");
+
+    const counts = await countByStatus("w1", 5);
+    expect(counts).toMatchObject({ pending: 4, waiting: 3, waitingReason: "expired_link", needsDownload: 2 });
+    // Once the busy hold has passed it no longer waits; the reason stays the common one.
+    expect(await countByStatus("w1", 11)).toMatchObject({ waiting: 2, waitingReason: "expired_link" });
   });
 
   it("answers zeros without a workspace", async () => {
-    await expect(countByStatus(null)).resolves.toEqual({ pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0 });
+    await expect(countByStatus(null)).resolves.toEqual({ pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0 });
   });
 });
 
@@ -596,5 +717,144 @@ describe("queued jobs", () => {
     expect((await getByJobIds(["job_1"])).map((r) => r.local_id)).toEqual(["a"]);
     await requeueToPending("w1", "a", "HTTP 403");
     expect(await getAsset("w1", "a")).toMatchObject({ status: "pending", session_id: null, job_id: null, staged_path: null, attempts: 1, last_error: "HTTP 403" });
+  });
+});
+
+describe("holds, staged copies and healing", () => {
+  it("requeueToPending with a reason and a time makes the row waiting, uncharged, and the planner skips it until then", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }, { local_id: "b", filename: "b.jpg", created_at: 2 }]);
+    await markQueued("w1", "a", { sessionId: "s", jobId: "j", stagedPath: "/s/a.jpg", fingerprint: null, size: 1, expiresAt: 1_800 });
+    expect((await getAsset("w1", "a"))?.expires_at).toBe(1_800);
+    await requeueToPending("w1", "a", "HTTP 503", { charge: false, reason: "server_error", until: 10_000, code: "server_error" });
+    expect(await getAsset("w1", "a")).toMatchObject({ status: "pending", attempts: 0, waiting_reason: "server_error", waiting_until: 10_000, error_code: "server_error", expires_at: null, staged_path: null });
+
+    const counts = await countByStatus("w1", 5_000);
+    expect(counts).toMatchObject({ pending: 2, waiting: 1 });
+    expect((await listPlannable("w1", 10, 5, { now: 5_000 })).map((r) => r.local_id)).toEqual(["b"]);
+    // Once the time has passed the row is plannable again and no longer waiting.
+    expect((await listPlannable("w1", 10, 5, { now: 10_000 })).map((r) => r.local_id)).toEqual(["a", "b"]);
+    expect((await countByStatus("w1", 10_000)).waiting).toBe(0);
+  });
+
+  it("a reason without a time waits for the dashboard but stays plannable", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }]);
+    await requeueToPending("w1", "a", "HTTP 403", { charge: false, reason: "expired_link" });
+    expect((await countByStatus("w1")).waiting).toBe(1);
+    expect((await listPlannable("w1", 10, 5)).map((r) => r.local_id)).toEqual(["a"]);
+  });
+
+  it("a plain requeueToPending reads as before: charged, no reason, no hold", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }]);
+    await requeueToPending("w1", "a", "boom");
+    expect(await getAsset("w1", "a")).toMatchObject({ status: "pending", attempts: 1, waiting_reason: null, waiting_until: null, last_error: "boom" });
+    expect((await countByStatus("w1")).waiting).toBe(0);
+  });
+
+  it("queueing the row again ends the hold", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }]);
+    await requeueToPending("w1", "a", "busy", { charge: false, reason: "busy", until: 99 });
+    await markQueued("w1", "a", { sessionId: "s", jobId: "j", stagedPath: "/s/a.jpg", fingerprint: null, size: 1 });
+    expect(await getAsset("w1", "a")).toMatchObject({ status: "queued", waiting_reason: null, waiting_until: null, expires_at: null });
+  });
+
+  it("a status change ends the hold too, and records the error code", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }]);
+    await requeueToPending("w1", "a", "busy", { charge: false, reason: "busy", until: 99 });
+    await setStatus("w1", "a", "error", { lastError: "Storage limit reached", errorCode: "quota_exceeded", incAttempts: true });
+    expect(await getAsset("w1", "a")).toMatchObject({ status: "error", error_code: "quota_exceeded", waiting_reason: null, waiting_until: null });
+  });
+
+  it("the waiting count never counts a Live Photo's motion half twice", async () => {
+    await seedAssets("w1", [{ local_id: "p", filename: "p.HEIC", created_at: 1 }, { local_id: "p#video", filename: "p.MOV", created_at: 1 }]);
+    await requeueToPending("w1", "p", "x", { charge: false, reason: "busy" });
+    await requeueToPending("w1", "p#video", "x", { charge: false, reason: "busy" });
+    expect(await countByStatus("w1")).toMatchObject({ pending: 1, waiting: 1 });
+  });
+
+  it("setStagedPath keeps a staged copy on a pending row and listPlannable puts such rows first", async () => {
+    await seedAssets("w1", [
+      { local_id: "older", filename: "o.jpg", created_at: 1 },
+      { local_id: "staged", filename: "s.jpg", created_at: 5 },
+      { local_id: "tried", filename: "t.jpg", created_at: 2 },
+    ]);
+    await bumpAttempts("w1", "staged", "nope");
+    await setStagedPath("w1", "staged", "/s/s.jpg");
+    expect((await getAsset("w1", "staged"))).toMatchObject({ status: "pending", staged_path: "/s/s.jpg", attempts: 1 });
+    expect((await listPlannable("w1", 10, 5)).map((r) => r.local_id)).toEqual(["staged", "older", "tried"]);
+    expect(await listPendingStagedPaths("w1")).toEqual(["/s/s.jpg"]);
+    expect(await listPendingStagedPaths()).toEqual(["/s/s.jpg"]);
+    await setStagedPath("w1", "staged", null);
+    expect((await getAsset("w1", "staged"))?.staged_path).toBeNull();
+    expect(await listPendingStagedPaths("w1")).toEqual([]);
+  });
+
+  it("requeueToPending can keep the staged copy for the next window", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }]);
+    await markQueued("w1", "a", { sessionId: "s", jobId: "j", stagedPath: "/s/a.jpg", fingerprint: null, size: 1 });
+    await requeueToPending("w1", "a", "deadline", { charge: false, reason: "deadline", keepStaged: true });
+    expect(await getAsset("w1", "a")).toMatchObject({ status: "pending", staged_path: "/s/a.jpg", session_id: null, job_id: null });
+  });
+
+  it("needs_download rows are left out of planning only when asked", async () => {
+    await seedAssets("w1", [{ local_id: "cloud", filename: "c.jpg", created_at: 1 }, { local_id: "local", filename: "l.jpg", created_at: 2 }]);
+    await setNeedsDownload("w1", ["cloud"], true);
+    expect((await getAsset("w1", "cloud"))?.needs_download).toBe(1);
+    expect((await listPlannable("w1", 10, 5, { excludeNeedsDownload: true })).map((r) => r.local_id)).toEqual(["local"]);
+    expect((await listPlannable("w1", 10, 5)).map((r) => r.local_id)).toEqual(["cloud", "local"]);
+    await setNeedsDownload("w1", ["cloud"], false);
+    expect((await listPlannable("w1", 10, 5, { excludeNeedsDownload: true })).map((r) => r.local_id)).toEqual(["cloud", "local"]);
+    await expect(setNeedsDownload("w1", [], true)).resolves.toBeUndefined();
+  });
+
+  it("healPlatformErrors releases retired rows the platform failed, never the file's own faults", async () => {
+    await seedAssets("w1", [
+      { local_id: "expired", filename: "a.jpg", created_at: 1 },
+      { local_id: "relaunch", filename: "b.jpg", created_at: 2 },
+      { local_id: "timeout", filename: "c.jpg", created_at: 3 },
+      { local_id: "unreadable", filename: "d.jpg", created_at: 4 },
+      { local_id: "empty", filename: "e.jpg", created_at: 5 },
+      { local_id: "quota", filename: "f.jpg", created_at: 6 },
+    ]);
+    const retire = async (id: string, err: string) => {
+      for (let i = 0; i < 5; i++) await setStatus("w1", id, "error", { lastError: err, incAttempts: true });
+    };
+    await retire("expired", "HTTP 403: AccessDenied");
+    await retire("relaunch", "task missing after relaunch");
+    await retire("timeout", "The request timed out.");
+    await retire("unreadable", "Could not read this item from the library");
+    await retire("empty", "This file is empty on this device");
+    await retire("quota", "Storage limit reached");
+
+    const healed = await healPlatformErrors(["http 403", "task missing after relaunch", "timed out", "network", "NSURLErrorDomain"], { workspaceId: "w1", minAttempts: 5 });
+    expect(healed).toBe(3);
+    for (const id of ["expired", "relaunch", "timeout"]) expect(await getAsset("w1", id)).toMatchObject({ status: "pending", attempts: 0, last_error: null });
+    for (const id of ["unreadable", "empty", "quota"]) expect(await getAsset("w1", id)).toMatchObject({ status: "error", attempts: 5 });
+    // Healed rows are plannable again.
+    expect((await listPlannable("w1", 10, 5)).map((r) => r.local_id)).toEqual(["expired", "relaunch", "timeout"]);
+  });
+
+  it("healPlatformErrors heals a row refused at its first attempt by default, and respects minAttempts", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }]);
+    await setStatus("w1", "a", "error", { lastError: "Could not start the upload", incAttempts: true });
+    expect(await healPlatformErrors(["could not start the upload"], { minAttempts: 5 })).toBe(0);
+    expect(await healPlatformErrors(["Could not start the upload"])).toBe(1);
+    expect((await getAsset("w1", "a"))?.status).toBe("pending");
+  });
+
+  it("healPlatformErrors with no usable pattern touches nothing", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }]);
+    await setStatus("w1", "a", "error", { lastError: "HTTP 403", incAttempts: true });
+    expect(await healPlatformErrors([])).toBe(0);
+    expect(await healPlatformErrors(["", "   "])).toBe(0);
+    expect((await getAsset("w1", "a"))?.status).toBe("error");
+  });
+
+  it("resetForRetry clears a stale hold along with the error", async () => {
+    await seedAssets("w1", [{ local_id: "a", filename: "a.jpg", created_at: 1 }]);
+    await requeueToPending("w1", "a", "busy", { charge: false, reason: "busy", until: 99 });
+    // A hold ends on a status change, so put one back by hand to prove the reset clears it.
+    await setStatus("w1", "a", "error", { lastError: "x", incAttempts: true });
+    await resetForRetry("w1");
+    expect(await getAsset("w1", "a")).toMatchObject({ status: "pending", attempts: 0, waiting_reason: null, waiting_until: null, error_code: null });
   });
 });

@@ -58,6 +58,8 @@ interface NativePersonasBackground {
   backgroundBlocks(): Promise<BackgroundBlock[]>;
   openAppSettings(which: BackgroundBlock): Promise<void>;
   // Android only.
+  // Optional: absent on binaries built before it existed.
+  openBatterySettings?(): Promise<void>;
   startService(title: string, text: string, pauseLabel: string, channelName: string): Promise<boolean>;
   updateService(read: number, total: number, text: string): void;
   stopService(): void;
@@ -172,6 +174,21 @@ export async function openAppSettings(which: BackgroundBlock): Promise<void> {
 }
 
 const isAndroid = () => Platform.OS === "android";
+
+/**
+ * Android: opens the system list of battery-optimised apps, where the user can
+ * exempt us so backups keep running with the app closed. The list is always
+ * allowed to open; we never show the direct exemption prompt. No-op on iOS
+ * and on a binary without the native function.
+ */
+export async function openBatterySettings(): Promise<void> {
+  if (!isAndroid() || !native?.openBatterySettings) return;
+  try {
+    await native.openBatterySettings();
+  } catch {
+    // Settings could not be opened; nothing to do.
+  }
+}
 
 /**
  * Android: starts the foreground service with its notification. Only while an

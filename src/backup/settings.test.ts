@@ -1,6 +1,11 @@
 const mockMem = new Map<string, string>();
+// Set to make every read throw, as the iOS keychain does before the first unlock.
+const mockLocked = { value: false };
 jest.mock("expo-secure-store", () => ({
-  getItemAsync: jest.fn(async (k: string) => (mockMem.has(k) ? mockMem.get(k)! : null)),
+  getItemAsync: jest.fn(async (k: string) => {
+    if (mockLocked.value) throw new Error("User interaction is not allowed.");
+    return mockMem.has(k) ? mockMem.get(k)! : null;
+  }),
   setItemAsync: jest.fn(async (k: string, v: string) => { mockMem.set(k, v); }),
   deleteItemAsync: jest.fn(async (k: string) => { mockMem.delete(k); }),
 }));
@@ -11,7 +16,10 @@ jest.mock("./ledger", () => ({
 }));
 jest.mock("./watermark", () => ({ clearWatermarks: jest.fn(async () => {}) }));
 
-import { useBackupSettings, DEFAULT_BACKUP_SETTINGS, getLastRunAt, setLastRunAt, __resetBackupSettingsHydration } from "./settings";
+import {
+  useBackupSettings, DEFAULT_BACKUP_SETTINGS, getLastRunAt, setLastRunAt, __resetBackupSettingsHydration,
+  getHealedVersion, setHealedVersion, resetBackupSettings,
+} from "./settings";
 import { distinctWorkspaceIds, deletePending } from "./ledger";
 import { clearWatermarks } from "./watermark";
 import { DEFAULT_BACKUP_FILTERS } from "./filters";
@@ -20,6 +28,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   (distinctWorkspaceIds as jest.Mock).mockResolvedValue(["wA", "wB"]);
   mockMem.clear();
+  mockLocked.value = false;
   useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS } });
   // hydrate() only reads once per process; each spec is a new "process".
   __resetBackupSettingsHydration();
@@ -172,7 +181,8 @@ describe("keychain unreadable (iOS refuses WHEN_UNLOCKED entries while the phone
     useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS }, hydrated: false });
 
     lockedOnce(SecureStore.getItemAsync);
-    await expect(useBackupSettings.getState().hydrate()).resolves.toBeUndefined();
+    // Resolves (never rejects), and says why nothing was read.
+    await expect(useBackupSettings.getState().hydrate()).resolves.toBe("locked");
     expect(useBackupSettings.getState().hydrated).toBe(false);
     expect(useBackupSettings.getState().settings.autoBackup).toBe(false);
 
@@ -180,5 +190,49 @@ describe("keychain unreadable (iOS refuses WHEN_UNLOCKED entries while the phone
     await useBackupSettings.getState().hydrate();
     expect(useBackupSettings.getState().hydrated).toBe(true);
     expect(useBackupSettings.getState().settings.autoBackup).toBe(true);
+  });
+});
+
+describe("hydrate() when the keychain cannot be read", () => {
+  it("answers locked and stays unhydrated with the defaults, rather than reading as auto-backup off", async () => {
+    mockMem.set("dosya.backup.settings", JSON.stringify({ ...DEFAULT_BACKUP_SETTINGS, autoBackup: true }));
+    mockLocked.value = true;
+    await expect(useBackupSettings.getState().hydrate()).resolves.toBe("locked");
+    expect(useBackupSettings.getState().hydrated).toBe(false);
+    expect(useBackupSettings.getState().locked).toBe(true);
+    // The in-memory default is not the user's choice; a caller must not act on it.
+    expect(useBackupSettings.getState().settings.autoBackup).toBe(false);
+  });
+
+  it("the next hydrate after the phone unlocks reads the real settings", async () => {
+    mockMem.set("dosya.backup.settings", JSON.stringify({ ...DEFAULT_BACKUP_SETTINGS, autoBackup: true }));
+    mockLocked.value = true;
+    await useBackupSettings.getState().hydrate();
+    mockLocked.value = false;
+    await expect(useBackupSettings.getState().hydrate()).resolves.toBe("ready");
+    expect(useBackupSettings.getState().locked).toBe(false);
+    expect(useBackupSettings.getState().hydrated).toBe(true);
+    expect(useBackupSettings.getState().settings.autoBackup).toBe(true);
+  });
+
+  it("a readable store with nothing in it is ready, not locked", async () => {
+    await expect(useBackupSettings.getState().hydrate()).resolves.toBe("ready");
+    expect(useBackupSettings.getState().locked).toBe(false);
+  });
+});
+
+describe("the healed-version marker", () => {
+  it("is null until set, then reads back, and goes with the account purge", async () => {
+    expect(await getHealedVersion()).toBeNull();
+    await setHealedVersion("1.2.4 (90)");
+    expect(await getHealedVersion()).toBe("1.2.4 (90)");
+    await resetBackupSettings();
+    expect(await getHealedVersion()).toBeNull();
+  });
+
+  it("reads as null while the keychain is locked, so the heal simply runs again later", async () => {
+    await setHealedVersion("1.2.4 (90)");
+    mockLocked.value = true;
+    expect(await getHealedVersion()).toBeNull();
   });
 });

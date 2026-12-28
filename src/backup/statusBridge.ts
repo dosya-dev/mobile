@@ -162,7 +162,7 @@ export function deriveSnapshot(now: number): BackupStatusSnapshot {
     done: stats.doneCount + bg.ok,
     total: stats.totalCount + bg.ok + bg.failed + bg.active,
     // Only the transport is moving bytes: its own samples stand in.
-    bytesPerSec: Math.round(stats.bytesPerSec > 0 ? stats.bytesPerSec : bg.bytesPerSec),
+    bytesPerSec: whole(stats.bytesPerSec > 0 ? stats.bytesPerSec : bg.bytesPerSec),
     updatedAt: Math.floor(now / 1000),
     workspaceName: workspaceName ?? null,
     storageUsed: storage?.used ?? null,
@@ -173,6 +173,9 @@ export function deriveSnapshot(now: number): BackupStatusSnapshot {
     theme: widgetTheme(),
   };
 }
+
+/** Swift ends the app, past any try/catch here, when NaN or Infinity is passed for an Int. */
+const whole = (n: number) => (Number.isFinite(n) ? Math.round(n) : 0);
 
 let started = false;
 
@@ -246,13 +249,13 @@ export function startStatusBridge(
       if (runActive && !activityLive && snap.total > 0) {
         activityLive = true;
         lastActivityUpdate = t; // start counts as the first update for the throttle
-        native.startActivity(snap.workspaceName ?? translate("common.label.workspace"), snap.total);
+        native.startActivity(snap.workspaceName ?? translate("common.label.workspace"), whole(snap.total));
       } else if (runActive && activityLive && (phaseChanged || t - lastActivityUpdate >= ACTIVITY_THROTTLE_MS)) {
         lastActivityUpdate = t;
-        native.updateActivity(snap.done, snap.total, snap.bytesPerSec);
+        native.updateActivity(whole(snap.done), whole(snap.total), snap.bytesPerSec);
       } else if (!runActive && activityLive) {
         activityLive = false;
-        native.endActivity(snap.done, snap.total);
+        native.endActivity(whole(snap.done), whole(snap.total));
       }
     } catch {
       /* ActivityKit is best-effort (iOS 16.2+, user can disable) */
@@ -279,6 +282,7 @@ export function startStatusBridge(
       void readPending();
     });
     transport.addListener("onProgress", (p) => {
+      if (!Number.isFinite(p.bytesSent)) return; // another module's event of the same name
       const t = now();
       const prev = bg.lastSample;
       const elapsedSec = prev ? (t - prev.at) / 1000 : 0;

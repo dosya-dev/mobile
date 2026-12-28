@@ -2,7 +2,17 @@ import type { BackupPhase } from "@/backup/runState";
 import { t } from "@/lib/i18n";
 import type { MessageKey } from "@/i18n/keys";
 
-export type EngineStatus = "scanning" | "resuming" | "backing-up" | "cooling" | "holding" | "paused" | "stopped" | "protected" | "ready";
+export type EngineStatus =
+  | "scanning"
+  | "resuming"
+  | "backing-up"
+  | "cooling"
+  | "holding"
+  | "paused"
+  | "stopped"
+  | "waiting"
+  | "protected"
+  | "ready";
 
 export function deriveEngineStatus(i: {
   phase: BackupPhase;
@@ -31,6 +41,17 @@ export function deriveEngineStatus(i: {
    * reads as ready.
    */
   unverified?: boolean;
+  /**
+   * What is still left, from the ledger and the library count-down. The tick
+   * only shows when every one of these is zero: "Protected" with files still
+   * to send was the single most misleading word on the screen. Callers that
+   * do not know pass nothing and keep the old reading.
+   */
+  pending?: number;
+  queued?: number;
+  /** Pending rows held for a reason (Wi-Fi, charger, an expired link, a busy
+   * server). With nothing moving they are the status the screen shows. */
+  waiting?: number;
 }): EngineStatus {
   if (i.coolingDown && (i.phase !== "idle" || i.hasActiveUploads)) return "cooling";
   if (i.holdReason && (i.phase !== "idle" || i.hasActiveUploads)) return "holding";
@@ -38,7 +59,9 @@ export function deriveEngineStatus(i: {
   if (i.hasActiveUploads) return "backing-up";
   if (i.blocked) return "paused";
   if (i.stoppedWithPending) return "stopped";
-  return i.autoBackup && !i.unverified ? "protected" : "ready";
+  if ((i.waiting ?? 0) > 0) return "waiting";
+  const left = (i.pending ?? 0) + (i.queued ?? 0);
+  return i.autoBackup && !i.unverified && left === 0 ? "protected" : "ready";
 }
 
 // Keys, not text: the words are produced at render, in the current language.
@@ -50,6 +73,7 @@ const LABEL_KEYS: Record<EngineStatus, MessageKey> = {
   "backing-up": "common.status.backingUp",
   paused: "common.status.paused",
   stopped: "backup.label.stopped",
+  waiting: "backup.status.waiting",
   protected: "backup.status.protected",
   ready: "backup.status.ready",
 };
@@ -60,12 +84,48 @@ const HOLD_KEYS: Record<string, MessageKey> = {
   "waiting for charger": "backup.status.pausedWaitingForCharger",
 };
 
-/** The one status word the screen shows; a hold names what it waits for. */
-export function engineLabel(status: EngineStatus, holdReason?: string | null): string {
+/**
+ * The sentence for a waiting reason, by the short code the ledger stores
+ * (`waiting_reason`, written from classifyOutcome's reason) or the policy
+ * hold the screen computes. Every code the transport can write maps to one
+ * of four sentences; a code this table does not know shows as plain
+ * "Waiting", never raw.
+ */
+const WAITING_REASON_KEYS: Record<string, MessageKey> = {
+  // Policy holds (backupHoldReason's words).
+  "waiting for Wi-Fi": "backup.heading.waitingForWiFi",
+  "waiting-for-wifi": "backup.heading.waitingForWiFi",
+  "waiting for charger": "backup.status.waitingForTheCharger",
+  "waiting-for-charge": "backup.status.waitingForTheCharger",
+  // Upload link ran out before the job was sent.
+  expired_link: "backup.status.uploadLinkExpiredWeWillAskDosyaSServersForANewOne",
+  // The server asked for a moment.
+  busy: "backup.status.pausedByDosyaSServersForAMomentRetrying",
+  server_error: "backup.status.pausedByDosyaSServersForAMomentRetrying",
+  writes_paused: "backup.status.pausedByDosyaSServersForAMomentRetrying",
+  refusal: "backup.status.pausedByDosyaSServersForAMomentRetrying",
+  not_started: "backup.status.pausedByDosyaSServersForAMomentRetrying",
+  race: "backup.status.pausedByDosyaSServersForAMomentRetrying",
+  reopen: "backup.status.pausedByDosyaSServersForAMomentRetrying",
+  not_uploaded: "backup.status.pausedByDosyaSServersForAMomentRetrying",
+};
+
+/** The words for a waiting reason code; null for a code with no sentence. */
+export function waitingReasonLabel(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  const key = WAITING_REASON_KEYS[reason];
+  return key ? t(key) : null;
+}
+
+/** The one status word the screen shows; a hold or a wait names what it waits for. */
+export function engineLabel(status: EngineStatus, holdReason?: string | null, waitingReason?: string | null): string {
   if (status === "holding" && holdReason) {
     const key = HOLD_KEYS[holdReason];
     // An unknown code is never shown raw: the generic "Paused" stands for it.
     return t(key ?? LABEL_KEYS.holding);
+  }
+  if (status === "waiting") {
+    return waitingReasonLabel(waitingReason) ?? t(LABEL_KEYS.waiting);
   }
   return t(LABEL_KEYS[status]);
 }

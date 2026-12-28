@@ -105,6 +105,8 @@ describe("SendToComputer", () => {
     await paired();
     fireEvent.press(screen.getByTestId("send-all"));
     await screen.findByTestId("stop");
+    // Its own name: iOS shares an event between all modules that declare it.
+    expect(mockNative.addListener.mock.calls[0][0]).toBe("onTransferProgress");
     const tell = (p: object) => act(() => mockNative.addListener.mock.calls[0][1]({ ...figures, takenAt: Date.UTC(2026, 7, 15), ...p }));
     tell({ planning: true, filesDone: 0, bytesDone: 0, seconds: 0 });
     expect(screen.getByTestId("time-left")).toHaveTextContent("Counting your photos");

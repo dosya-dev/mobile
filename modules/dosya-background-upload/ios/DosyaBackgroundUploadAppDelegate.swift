@@ -25,6 +25,19 @@ public class DosyaBackgroundUploadAppDelegate: ExpoAppDelegateSubscriber {
       completionHandler()
       return
     }
+    // Before first unlock after a reboot nothing this relaunch needs can be
+    // read: not the job file, not the ledger, not the tokens. Keep the
+    // handler, open no window, and give it back when the phone is unlocked
+    // or after a short hold. The session is still claimed so the events are
+    // delivered to us rather than dropped; the store keeps what arrives in
+    // memory until it can read the file. The probe is a file read, not
+    // `isProtectedDataAvailable`, which is false whenever the screen is
+    // locked and would hold every relaunch of the night.
+    guard BackgroundUploadStore.shared.isUnlocked() else {
+      BackgroundUploadSession.shared.holdRelaunchUntilUnlocked(completionHandler)
+      _ = BackgroundUploadSession.shared.session
+      return
+    }
     // A handler held from an earlier relaunch whose events never arrived would
     // be lost by the assignment below, so hand it back rather than drop it.
     let previous = BackgroundUploadSession.shared.relaunchCompletion

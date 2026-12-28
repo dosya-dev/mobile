@@ -3,7 +3,7 @@ import { apiRequest, API_BASE_URL } from "@/api";
 import { ApiError } from "@/api/errors";
 import { getAccessToken } from "@/auth/authStore";
 import type { UploadItem } from "@/upload/types";
-import { UploadCancelledError } from "@/upload/cancel";
+import { UploadCancelledError, UploadWindowClosedError } from "@/upload/cancel";
 import { getPartsInFlight } from "@/upload/pacing";
 import { putFile, renewAccess } from "@/upload/putFile";
 import { sourceTimeHeaders } from "@/upload/sourceTime";
@@ -119,6 +119,8 @@ export async function uploadResumable(
     onSession?: (s: ResumableSession) => Promise<void>;
     /** Ends the upload when it fires (see cancel.ts). The session stays good, so a later try can go on from the parts that are up. */
     signal?: AbortSignal;
+    /** Date.now() past which no further part is started, read before each one. Parts on their way still finish; the session stays good. */
+    deadlineAt?: () => number;
   },
 ): Promise<string> {
   const signal = opts?.signal;
@@ -230,9 +232,11 @@ export async function uploadResumable(
     }
   };
 
+  let outOfTime = false;
   for (const part of remaining) {
     while (running.size >= atOnce()) await Promise.race(running);
     if (over()) break;
+    if (opts?.deadlineAt && Date.now() >= opts.deadlineAt()) { outOfTime = true; break; }
     const file = `${FileSystem.cacheDirectory}bk_part_${tmpKey}_${part.partNumber}`;
     const staged = await stage(part, file).catch((e: unknown) => { failures.push(e); return false; });
     const sending: Promise<void> = send(part, file, staged).finally(() => { running.delete(sending); });
@@ -241,6 +245,7 @@ export async function uploadResumable(
   await Promise.all(running);
   if (signal?.aborted) throw new UploadCancelledError();
   if (failures.length > 0) throw failures[0];
+  if (outOfTime) throw new UploadWindowClosedError();
 
   let done: CompleteResponse;
   try {

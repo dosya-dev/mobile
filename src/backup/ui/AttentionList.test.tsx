@@ -26,6 +26,18 @@ describe("AttentionList", () => {
     expect(screen.getByTestId("attention-heading")).toHaveTextContent("2 things before the first backup");
   });
 
+  it("names the action when the row carries a label, instead of a bare chevron", () => {
+    const battery: AttentionItem = {
+      id: "battery-optimised", title: "Allow background activity", detail: "Android limits us.", tone: "warn", actionable: true,
+      actionLabel: "Open battery settings",
+    };
+    const onPress = jest.fn();
+    render(<AttentionList items={[battery]} firstRun={false} onPress={onPress} />);
+    expect(screen.getByTestId("attention-battery-optimised-action")).toHaveTextContent("Open battery settings");
+    fireEvent.press(screen.getByTestId("attention-battery-optimised"));
+    expect(onPress).toHaveBeenCalledWith("battery-optimised");
+  });
+
   it("fires onPress with the id for actionable rows only", () => {
     const onPress = jest.fn();
     render(<AttentionList items={[photo, offline]} firstRun={false} onPress={onPress} />);

@@ -12,9 +12,15 @@ const ICONS: Record<AttentionId, IconName> = {
   "choose-what": "options",
   excluded: "eye-off",
   blocked: "pause-circle",
+  "background-refresh-off": "refresh-circle",
+  "battery-optimised": "settings-outline",
+  "samsung-sleep": "phone-portrait-outline",
+  "low-power-mode": "hourglass-outline",
+  "icloud-waiting": "cloud-upload-outline",
   offline: "cloud-offline",
   "waiting-for-wifi": "wifi",
   "cellular-data": "cellular",
+  "plug-in-tonight": "time-outline",
 };
 
 /**
@@ -63,7 +69,13 @@ export function AttentionList({
               <Text className="text-xs font-semibold text-foreground">{item.title}</Text>
               <Text className="mt-0.5 text-xs leading-4 text-muted-foreground">{item.detail}</Text>
             </View>
-            {item.actionable ? <Icon name="chevron-forward" size={16} color={tokens.mutedForeground} /> : null}
+            {item.actionable && item.actionLabel ? (
+              <Text testID={`attention-${item.id}-action`} className="text-xs font-semibold text-primary">
+                {item.actionLabel}
+              </Text>
+            ) : item.actionable ? (
+              <Icon name="chevron-forward" size={16} color={tokens.mutedForeground} />
+            ) : null}
           </Pressable>
         );
       })}

@@ -430,7 +430,7 @@ describe("external text: policy and e2ee messages", () => {
 
 // ---------------------------------------------------------------------------
 describe("the upload block holds a key, not a sentence", () => {
-  const KEY: MessageKey = "backup.error.notEnoughFreeSpaceOnThisDeviceToStageTheNextPhotos";
+  const KEY: MessageKey = "backup.error.couldNotReadThisItemFromTheLibrary";
 
   it("the reason reads in the language of the moment it is shown, not the moment it was set", async () => {
     useUploadBlock.getState().setReasonMessage(KEY);

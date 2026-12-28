@@ -1,5 +1,8 @@
 import { useUploadStore } from "./store";
-import { startUploads, retryItem, classifyUploadError, __setUploadRetryDelay, capBackoffMs } from "./controller";
+import {
+  startUploads, retryItem, classifyUploadError, classifyBackupUploadError, drainPump, setBackupPumpDeadline, isBackupPumpPastDeadline,
+  __setUploadRetryDelay, capBackoffMs,
+} from "./controller";
 import { ApiError } from "@/api/errors";
 import { NoAnswerError, UploadHttpError } from "./uploadError";
 import type { UploadItem } from "./types";
@@ -453,5 +456,146 @@ describe("policy hold on backup items", () => {
     startUploads();
     await new Promise((r) => setTimeout(r, 20));
     expect(useUploadStore.getState().items.find((i) => i.id === "bk_photo_1")?.status).toBe("done");
+  });
+});
+
+// The backup engine's outcome table applies to its own items only: the
+// user's picks in the dock keep the classification they have always had.
+describe("backup items are classified by the engine's outcome table", () => {
+  const bk = (id: string): UploadItem => ({ ...mk(id), id: `bk_${id}_1` });
+
+  it("a 403 here is our own API saying no: hard for a backup item as for a user upload", () => {
+    const err = new UploadHttpError("HTTP 403: Forbidden", 403);
+    expect(classifyBackupUploadError("HTTP 403: Forbidden", err)).toBe("hard");
+    expect(classifyUploadError("HTTP 403: Forbidden", err)).toBe("hard");
+  });
+
+  it("keeps the shared readings: the cap, the workspace-fatal markers, and a storage 5xx", () => {
+    expect(classifyBackupUploadError("Too many uploads in progress")).toBe("cap");
+    expect(classifyBackupUploadError("Storage limit reached")).toBe("fatal");
+    expect(classifyBackupUploadError("HTTP 503", new UploadHttpError("HTTP 503", 503))).toBe("transient");
+    expect(classifyBackupUploadError("task missing after relaunch")).toBe("transient");
+    // Unknown is the file's problem for both.
+    expect(classifyBackupUploadError("nope")).toBe("hard");
+    expect(classifyUploadError("nope")).toBe("hard");
+  });
+
+  it("a refusal of one file's type or size fails that file only", () => {
+    expect(classifyBackupUploadError("File type .raw is not allowed in this workspace")).toBe("hard");
+    expect(classifyBackupUploadError("This file is too large")).toBe("hard");
+  });
+
+  it("a type the workspace does not take leaves the rest of the queue going, the user's uploads included", async () => {
+    mockUploadOne.mockImplementation(async (item: UploadItem, _w: unknown, onP: (p: number) => void) => {
+      if (item.id === "bk_raw_1") throw new ApiError("File type .raw is not allowed in this workspace", 400);
+      onP(1);
+      return { fileId: "f", sizeBytes: null };
+    });
+    useUploadStore.getState().enqueue([bk("raw"), bk("next"), mk("user")]);
+    startUploads();
+    await new Promise((r) => setTimeout(r, 30));
+    const byId = Object.fromEntries(useUploadStore.getState().items.map((i) => [i.id, i.status]));
+    expect(byId).toMatchObject({ bk_raw_1: "error", bk_next_1: "done", user: "done" });
+    expect(useUploadBlock.getState().reason).toBeNull();
+  });
+
+  it("no upload permission in the workspace is fatal, whatever the status", () => {
+    const msg = "You don't have upload permission in this workspace";
+    expect(classifyBackupUploadError(msg, new ApiError(msg, 403))).toBe("fatal");
+  });
+
+  it("a lost connection is transient in every language, and the outcome travels with the item", async () => {
+    const err = new NoAnswerError("Die Verbindung wurde unterbrochen", false);
+    expect(classifyBackupUploadError(err.message, err)).toBe("transient");
+    __setUploadRetryDelay(1);
+    mockUploadOne.mockRejectedValue(err);
+    useUploadStore.getState().enqueue([bk("a")]);
+    startUploads();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(useUploadStore.getState().items[0]).toMatchObject({ status: "error", failure: { verdict: "wait" } });
+    __setUploadRetryDelay(5000);
+  });
+
+  it("the pump retries a backup item on a storage 5xx but errors it at once on a 403", async () => {
+    __setUploadRetryDelay(1);
+    mockUploadOne.mockImplementation(async (item: UploadItem) => {
+      if (item.id.startsWith("bk_")) throw new UploadHttpError("HTTP 503", 503);
+      throw new UploadHttpError("HTTP 403: Forbidden", 403);
+    });
+    useUploadStore.getState().enqueue([bk("a"), mk("user")]);
+    startUploads();
+    await new Promise((r) => setTimeout(r, 30));
+    const items = useUploadStore.getState().items;
+    expect(items.find((i) => i.id === "user")?.status).toBe("error");
+    // Bounded retries, then an error: the backup item was retried, the user one was not.
+    expect(mockUploadOne.mock.calls.filter((c) => (c[0] as UploadItem).id.startsWith("bk_")).length).toBeGreaterThan(1);
+    expect(mockUploadOne.mock.calls.filter((c) => (c[0] as UploadItem).id === "user").length).toBe(1);
+    __setUploadRetryDelay(5000);
+  });
+});
+
+describe("drainPump", () => {
+  const bk = (id: string): UploadItem => ({ ...mk(id), id: `bk_${id}_1` });
+  afterEach(() => setBackupPumpDeadline(null));
+
+  it("resolves at once with no backup item in flight", async () => {
+    useUploadStore.getState().enqueue([mk("user")]); // the user's own upload does not count
+    const start = Date.now();
+    await drainPump(Date.now() + 10_000);
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
+  it("resolves once the last backup item leaves the queue", async () => {
+    mockUploadOne.mockImplementation(async (_i, _w, onP) => { await new Promise((r) => setTimeout(r, 20)); onP(1); return { fileId: "f", sizeBytes: null }; });
+    useUploadStore.getState().enqueue([bk("a"), bk("b")]);
+    startUploads();
+    await drainPump(Date.now() + 10_000);
+    expect(useUploadStore.getState().items.every((i) => i.status === "done")).toBe(true);
+  });
+
+  it("resolves at the deadline with items still queued", async () => {
+    useUploadStore.getState().enqueue([bk("a")]); // nothing pumps it
+    const start = Date.now();
+    await drainPump(start + 50);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(45);
+    expect(Date.now() - start).toBeLessThan(2_000);
+    expect(useUploadStore.getState().items[0].status).toBe("queued");
+  });
+
+  it("a deadline already past resolves at once", async () => {
+    useUploadStore.getState().enqueue([bk("a")]);
+    const start = Date.now();
+    await drainPump(start - 1);
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+});
+
+describe("the backup pump deadline", () => {
+  const bk = (id: string): UploadItem => ({ ...mk(id), id: `bk_${id}_1` });
+  afterEach(() => setBackupPumpDeadline(null));
+
+  it("starts no backup item past the deadline, while the user's own uploads still go", async () => {
+    mockUploadOne.mockImplementation(async (_i, _w, onP) => { onP(1); return { fileId: "f", sizeBytes: null }; });
+    setBackupPumpDeadline(Date.now() - 1);
+    useUploadStore.getState().enqueue([bk("a"), mk("user")]);
+    startUploads();
+    await new Promise((r) => setTimeout(r, 20));
+    const items = useUploadStore.getState().items;
+    expect(items.find((i) => i.id === "user")?.status).toBe("done");
+    expect(items.find((i) => i.id.startsWith("bk_"))?.status).toBe("queued");
+    expect(mockUploadOne).toHaveBeenCalledTimes(1);
+  });
+
+  it("lifting the deadline lets them go again", async () => {
+    mockUploadOne.mockImplementation(async (_i, _w, onP) => { onP(1); return { fileId: "f", sizeBytes: null }; });
+    setBackupPumpDeadline(Date.now() - 1);
+    useUploadStore.getState().enqueue([bk("a")]);
+    startUploads();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(useUploadStore.getState().items[0].status).toBe("queued");
+    expect(isBackupPumpPastDeadline()).toBe(true);
+    setBackupPumpDeadline(null); // nothing else kicks the pump
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useUploadStore.getState().items[0].status).toBe("done");
   });
 });

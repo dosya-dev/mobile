@@ -32,7 +32,9 @@ public class DosyaComputerTransferModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("DosyaComputerTransfer")
-    Events("onProgress")
+    // Named for this module alone: iOS hands an event to every module that
+    // declares its name, and the background upload has an onProgress.
+    Events("onTransferProgress")
 
     /// The text of the QR code, or null when the person closed the camera.
     AsyncFunction("scan") { (prefix: String, hint: String, promise: Promise) in
@@ -66,7 +68,7 @@ public class DosyaComputerTransferModule: Module {
     AsyncFunction("send") { (record: TargetRecord, allowICloud: Bool) -> [String: Any] in
       let target = try record.target()
       guard self.running == nil else { throw Exception(name: "Busy", description: "busy", code: "busy") }
-      return await self.go(TransferRun(target: target, allowICloud: allowICloud) { [weak self] in self?.sendEvent("onProgress", $0) })
+      return await self.go(TransferRun(target: target, allowICloud: allowICloud) { [weak self] in self?.sendEvent("onTransferProgress", $0) })
     }
 
     // The same for a computer that has only a browser open. PageServer tells how.
@@ -98,7 +100,7 @@ public class DosyaComputerTransferModule: Module {
     AsyncFunction("sendToPage") { (allowICloud: Bool) -> [String: Any] in
       guard let page = self.page else { throw Exception(name: "Unreachable", description: "unreachable", code: "unreachable") }
       guard self.running == nil else { throw Exception(name: "Busy", description: "busy", code: "busy") }
-      return await self.go(TransferRun(page: page, allowICloud: allowICloud) { [weak self] in self?.sendEvent("onProgress", $0) })
+      return await self.go(TransferRun(page: page, allowICloud: allowICloud) { [weak self] in self?.sendEvent("onTransferProgress", $0) })
     }
 
     Function("closePage") { () in

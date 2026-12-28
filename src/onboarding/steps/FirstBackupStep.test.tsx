@@ -87,9 +87,18 @@ describe("FirstBackupStep", () => {
     expect(runBackup).toHaveBeenCalledTimes(1);
   });
 
-  it("tells the user the app can be closed", async () => {
+  it("says what keeps the backup going, without promising the background", async () => {
+    // "It keeps going in the background" was a claim the phone does not
+    // honour: switching apps keeps it going, a force-close stops it.
+    // A run still going: the mocked run resolves at once with nothing to
+    // send, which is the "library is empty" screen, not this line.
+    (runBackup as jest.Mock).mockImplementationOnce(() => new Promise(() => {}));
     render(<FirstBackupStep {...props} />);
-    expect(await screen.findByText(/close the app/i)).toBeTruthy();
+    const line = await screen.findByTestId("step-subtitle");
+    expect(line).toHaveTextContent(/while you use other apps/);
+    expect(line).toHaveTextContent(/plug in on Wi-Fi/);
+    expect(line).toHaveTextContent(/Force-closing the app pauses it/);
+    expect(screen.queryByText(/keeps going in the background/i)).toBeNull();
   });
 
   // Split from the brief's single "finishes even when the run throws" test:

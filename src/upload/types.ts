@@ -17,6 +17,12 @@ export interface UploadItem {
    * the English sentence of the same message). Absent for server and native text.
    */
   errorMessage?: { key: import("@/i18n/keys").MessageKey; values?: Record<string, string | number> };
+  /**
+   * OUTPUT, backup items only: how the engine read the failure behind `error`,
+   * from the thrown error itself. The ledger decides from it whether the row
+   * pays for the failure; the text alone is translated and cannot say.
+   */
+  failure?: import("@/backup/transport/outcomes").Outcome;
   /** OUTPUT: the id of the file the server created, filled in once the upload finishes. */
   fileId?: string;
   /**

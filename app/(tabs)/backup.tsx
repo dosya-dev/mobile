@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, View } from "react-native";
+import * as Battery from "expo-battery";
+import * as Device from "expo-device";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Icon } from "@/ui/Icon";
 import { Screen } from "@/ui/Screen";
@@ -7,7 +9,7 @@ import { Text } from "@/ui/Text";
 import { toast } from "@/ui/toast";
 import { useColorTheme } from "@/theme/useColorTheme";
 import { countByStatus, type AssetStatus } from "@/backup/ledger";
-import { deriveCoverage } from "@/backup/coverage";
+import { deriveCoverage, type CoverageCounts } from "@/backup/coverage";
 import { countLibraryAssets, hasPhotoAccess, isPhotoAccessLimited } from "@/backup/scanner";
 import { requestPhotoAccess } from "@/onboarding/permissions";
 import { getBackupHistory, type BackupRunRecord } from "@/backup/history";
@@ -18,6 +20,7 @@ import { useUploadBlock, blockReasonText } from "@/upload/uploadBlock";
 import { getLastRunAt, setLastRunAt, useBackupSettings, resolveBackupDestinations } from "@/backup/settings";
 import { queuedJobCount } from "@/backup/transport/backgroundTransport";
 import { backgroundUploadNative } from "../../modules/dosya-background-upload";
+import * as PersonasBackground from "../../modules/dosya-personas-background";
 import { coverageSummary, DEFAULT_BACKUP_FILTERS } from "@/backup/filters";
 import { coverageScope, coverageWarning } from "@/backup/ui/coverageScope";
 import { useBackupRun } from "@/backup/runState";
@@ -34,6 +37,7 @@ import { StorageBar } from "@/backup/ui/StorageBar";
 import { ActivityFeed } from "@/backup/ui/ActivityFeed";
 import { AttentionList } from "@/backup/ui/AttentionList";
 import { deriveAttention, type AttentionId } from "@/backup/ui/attention";
+import { backgroundRunLine, lastBackgroundRun } from "@/backup/ui/backgroundRun";
 import { useNetworkKind } from "@/backup/ui/network";
 import { useUnfinishedSetup } from "@/backup/ui/useUnfinishedSetup";
 import { usePacing, backupCoolingDown, beginManualRunOverride, endManualRunSequence } from "@/upload/pacing";
@@ -45,8 +49,29 @@ import { writeOnboarding } from "@/onboarding/onboardingState";
 import { byteCount } from "@/lib/format-locale";
 import { useT } from "@/lib/i18n";
 
-type Counts = Record<AssetStatus, number>;
-const ZERO: Counts = { pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0 };
+type Counts = CoverageCounts;
+const ZERO: Counts = { pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0 };
+
+/** Pending rows whose original is in iCloud, when the ledger counts them (a
+ * zero-filled placeholder carries no such field and reads as none). */
+function needsDownloadCount(counts: Counts): number {
+  const n = counts.needsDownload;
+  return typeof n === "number" && n > 0 ? n : 0;
+}
+
+/**
+ * Android's battery-optimisation list, when the module offers the deep link
+ * (newer builds); the app's own settings page otherwise. A bundle on an
+ * older binary must never call a function that is not there.
+ */
+async function openBatterySettings(): Promise<void> {
+  const direct = (PersonasBackground as { openBatterySettings?: () => Promise<void> }).openBatterySettings;
+  if (typeof direct === "function") {
+    await direct();
+    return;
+  }
+  await PersonasBackground.openAppSettings("batteryOptimized");
+}
 
 export default function BackupScreen() {
   const t = useT();
@@ -89,6 +114,11 @@ export default function BackupScreen() {
   // The whole phone, unfiltered, so the ring can say how much its denominator
   // leaves out. One metadata page, like the filtered count.
   const [libraryAll, setLibraryAll] = useState<number | null>(null);
+  // What the phone's settings do to background work, re-read on every focus.
+  // Each is a reading, never an assumption: the rows below only appear when
+  // the OS reports the condition.
+  const [lowPowerMode, setLowPowerMode] = useState(false);
+  const [blocks, setBlocks] = useState<ReadonlyArray<string>>([]);
   // Jobs iOS is carrying in its own background session, past what the JS
   // upload store can see. Owned by the run state (the orchestrator seeds it as
   // it hands a run over, the background-upload events keep it current) and
@@ -140,6 +170,9 @@ export default function BackupScreen() {
     setLibraryTotal(await countLibraryAssets(filters));
     setLibraryAll(await countLibraryAssets(DEFAULT_BACKUP_FILTERS));
     setQueuedJobs(await queuedJobCount());
+    // A sensor that cannot be read says nothing rather than raising a row.
+    setLowPowerMode(await Battery.isLowPowerModeEnabledAsync().catch(() => false));
+    setBlocks(await PersonasBackground.backgroundBlocks().catch(() => []));
   }, [readCounts, setQueuedJobs, filters]);
 
   // The native session (iOS only; null on Android and in Jest - see
@@ -150,6 +183,7 @@ export default function BackupScreen() {
     const native = backgroundUploadNative();
     if (!native) return;
     const progressSub = native.addListener("onProgress", (p) => {
+      if (!Number.isFinite(p.bytesSent)) return; // another module's event of the same name
       const now = Date.now();
       const prev = bgProgressRef.current;
       const elapsedSec = prev ? (now - prev.at) / 1000 : 0;
@@ -289,12 +323,21 @@ export default function BackupScreen() {
     holdReason,
     stoppedWithPending: !isActive && coverage.pending > 0 && isManuallyStopped(),
     resuming,
-    // No pass since sign-in (a sign-out clears the last-run time). Pending
-    // files alone do not count: a few unreadable iCloud originals would keep
-    // it from ever saying Protected.
+    // No pass since sign-in (a sign-out clears the last-run time).
     unverified: lastRun == null,
+    // "Protected" only once nothing is left: the count-down includes the
+    // rows the scan has not reached and the ones held for a reason.
+    pending: coverage.pending,
+    waiting: coverage.waiting,
   });
   const networkKind = useNetworkKind(isActive);
+  // Why idle rows are held, in the ring's words: the policy hold first, then
+  // the reason the transport recorded on most of the held rows (an expired
+  // link, a busy server), else plain "Waiting".
+  const waitingReason =
+    coverage.waiting > 0
+      ? (holdReason ?? (networkKind === "waiting-for-wifi" ? "waiting for Wi-Fi" : null) ?? counts.waitingReason ?? null)
+      : null;
   const [cellularConfirm, setCellularConfirm] = useState(false);
   const buttonState: EngineButtonState = !activeId
     ? "disabled"
@@ -321,6 +364,15 @@ export default function BackupScreen() {
     blockReason,
     network: networkKind,
     runActive: isActive,
+    platform: Platform.OS,
+    pending: coverage.pending,
+    uploaded: coverage.uploaded,
+    total: coverage.total,
+    charging: netCharging,
+    lowPowerMode,
+    blocks,
+    manufacturer: Device.manufacturer,
+    icloudWaiting: needsDownloadCount(counts),
   });
 
   // The rationale the OS dialog cannot carry, on the one other screen that can
@@ -456,6 +508,13 @@ export default function BackupScreen() {
       case "waiting-for-wifi":
         router.push("/backup-settings");
         return;
+      case "background-refresh-off":
+        void PersonasBackground.openAppSettings("refreshOff");
+        return;
+      case "battery-optimised":
+      case "samsung-sleep":
+        void openBatterySettings();
+        return;
       default:
         return;
     }
@@ -481,6 +540,7 @@ export default function BackupScreen() {
           startedAt={startedAt}
           lastRun={lastRun}
           holdReason={holdReason}
+          waitingReason={waitingReason}
           // Only the background transport moving bytes: its own throttled
           // samples stand in for the (empty) in-process stats.
           bytesPerSec={usingBgStats ? bgBytesPerSec : stats.bytesPerSec}
@@ -493,13 +553,17 @@ export default function BackupScreen() {
         <CoverageFigures
           uploaded={uploadedShown}
           pending={coverage.pending}
+          waiting={coverage.waiting}
+          queued={coverage.queued}
           failed={counts.error}
           skipped={counts.skipped_large}
           onPressFailed={() => router.push("/backup-failed")}
         />
-        {queuedJobs > 0 ? (
+        {/* What background work actually happened, from the run history, in
+            place of a standing claim that the upload was going on unseen. */}
+        {queuedJobs > 0 || (autoBackup && coverage.pending > 0) ? (
           <Text testID="backup-background-hint" className="mt-3 text-center text-xs text-muted-foreground">
-            {t("backup.description.uploadingInTheBackgroundKeepDosyaDevInTheAppSwitcherAndPlugIn")}
+            {backgroundRunLine(lastBackgroundRun(history))}
           </Text>
         ) : null}
 

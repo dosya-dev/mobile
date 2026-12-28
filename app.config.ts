@@ -118,7 +118,7 @@ const config: ExpoConfig = {
   // eas.json sets appVersionSource "remote", so EAS assigns them server-side
   // per build and injects them into the native project. See the notes where
   // they would otherwise sit, under ios and android below.
-  version: "1.2.3",
+  version: "1.2.4",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",

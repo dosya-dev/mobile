@@ -38,6 +38,16 @@ describe("ActivityFeed", () => {
     expect(HISTORY_PAGE_SIZE).toBe(6);
   });
 
+  it("lists upload runs only: background wakes are the run line's business", () => {
+    const wake = (id: string, kind: string): BackupRunRecord => ({ id, workspace_name: "Wake", uploaded: 0, deduped: 0, skipped_large: 0, failed: 0, at: 1710001000, window_kind: kind, settled: 4 });
+    const wakes = ["relaunch", "processing", "worker", "launch"].map((k) => wake(`w_${k}`, k));
+    const { rerender } = render(<ActivityFeed phase="idle" items={[]} history={[...wakes, ...HISTORY]} />);
+    expect(screen.queryByText(/Wake/)).toBeNull();
+    expect(screen.getByText(/Personal/)).toBeOnTheScreen();
+    rerender(<ActivityFeed phase="idle" items={[]} history={wakes} />);
+    expect(screen.getByTestId("backup-history-empty")).toBeOnTheScreen();
+  });
+
   it("shows a scanning row while the library scan runs with no uploads yet", () => {
     render(<ActivityFeed phase="scanning" items={[]} history={[]} />);
     expect(screen.getByTestId("backup-active")).toHaveTextContent(/Scanning/);

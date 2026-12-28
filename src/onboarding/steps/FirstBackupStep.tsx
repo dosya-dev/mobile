@@ -118,7 +118,9 @@ export function FirstBackupStep({
       ? t("onboarding.description.youCanStartItAgainAnyTimeFromTheBackupTab")
       : empty
         ? t("onboarding.description.yourLibraryIsEmptyRightNowNewPhotosWillUploadOnTheirOwnAs")
-        : t("onboarding.description.youCanCloseTheAppItKeepsGoingInTheBackground");
+        : // What the platform allows, not a promise: switching apps keeps the
+          // upload going; a force-close ends it until the next open.
+          t("onboarding.description.weKeepBackingUpWhileYouUseOtherAppsTheFastestNightsAreTheOnes");
 
   // What the card is allowed to SAY about auto-backup, derived from what
   // actually happened rather than from what this step set out to do.

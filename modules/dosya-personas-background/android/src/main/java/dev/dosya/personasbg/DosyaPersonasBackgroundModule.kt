@@ -108,6 +108,19 @@ class DosyaPersonasBackgroundModule : Module() {
       }
     }.runOnQueue(Queues.MAIN)
 
+    // The system list of battery-optimised apps (always allowed to open; no
+    // permission). The user picks us there. Never the direct exemption
+    // request intent: it needs a permission Play restricts.
+    AsyncFunction("openBatterySettings") {
+      val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+      val activity = appContext.currentActivity
+      if (activity != null) {
+        activity.startActivity(intent)
+      } else {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      }
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("startService") { title: String, text: String, pauseLabel: String, channelName: String ->
       if (appContext.currentActivity == null) return@AsyncFunction false
       PersonasReadService.start(context, title, text, pauseLabel, channelName)

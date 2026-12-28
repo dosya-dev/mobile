@@ -68,6 +68,7 @@ export const startContinued = jest.fn(async (_o: { title: string; subtitle: stri
 export const setWindowProgress = jest.fn((_id: string, _p: { read: number; total: number; text: string }): void => undefined);
 export const backgroundBlocks = jest.fn(async (): Promise<BackgroundBlock[]> => []);
 export const openAppSettings = jest.fn(async (_which: BackgroundBlock): Promise<void> => undefined);
+export const openBatterySettings = jest.fn(async (): Promise<void> => undefined);
 export function onPausePressed(fn: () => void): () => void {
   return listen("onPausePressed", () => fn());
 }

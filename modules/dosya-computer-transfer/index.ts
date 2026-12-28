@@ -56,7 +56,7 @@ export interface ComputerTransferNative {
   closePage?(): void;
   /** Missing on a binary from before the photo wall. Needs access to the photos. */
   look?(tiles: number): Promise<LibraryLook>;
-  addListener(event: "onProgress", fn: (p: SendProgress) => void): { remove(): void };
+  addListener(event: "onTransferProgress", fn: (p: SendProgress) => void): { remove(): void };
 }
 
 /** Null on a binary from before this module: a JS update can be newer than the app. */

@@ -4,8 +4,22 @@ import type { UploadItem } from "@/upload/types";
 jest.mock("./ledger", () => ({
   getAsset: jest.fn(async (_ws: string, id: string) => ({ local_id: id, fingerprint: "fp_" + id })),
   setStatus: jest.fn(async () => {}),
+  requeueToPending: jest.fn(async () => {}),
 }));
 jest.mock("./api", () => ({ recordFingerprint: jest.fn(async () => {}) }));
+jest.mock("@/api", () => ({
+  apiRequest: jest.fn(),
+  ApiError: class ApiError extends Error {
+    status: number;
+    code?: string;
+    constructor(message: string, status: number, code?: string) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+      this.code = code;
+    }
+  },
+}));
 jest.mock("./cleanup", () => ({ queueDeleteAfterBackup: jest.fn() }));
 // `var` (not const): the factory below is hoisted above the imports, so a
 // const would still be in its temporal dead zone when the module is required.
@@ -23,7 +37,7 @@ jest.mock("./livePhoto", () => ({
 }));
 
 import { registerBackupUpload, ensureBackupCompletionSubscribed, __resetBackupCompletion, backupLocalIdsInStore, settleRunIfDrained } from "./completion";
-import { setStatus } from "./ledger";
+import { setStatus, requeueToPending } from "./ledger";
 import { recordFingerprint } from "./api";
 import { queueDeleteAfterBackup } from "./cleanup";
 import { discardLivePhotoTemp } from "./livePhoto";
@@ -54,14 +68,59 @@ describe("backup completion subscription", () => {
     expect(setStatus).toHaveBeenCalledWith("w1", "a1", "uploaded", { remoteFileId: "file_9" });
   });
 
-  it("marks the ledger error + increments attempts on error", async () => {
+  it("marks the ledger error + increments attempts on an error that says nothing the engine recognises", async () => {
     ensureBackupCompletionSubscribed();
     registerBackupUpload("bk_a2_2", "w1", "a2");
     useUploadStore.getState().enqueue([item("bk_a2_2")]);
     useUploadStore.getState().patch("bk_a2_2", { status: "error", error: "boom" });
     await flush();
-    expect(setStatus).toHaveBeenCalledWith("w1", "a2", "error", { lastError: "boom", incAttempts: true });
+    expect(setStatus).toHaveBeenCalledWith("w1", "a2", "error", { lastError: "boom", errorCode: "unknown", incAttempts: true });
+    expect(requeueToPending).not.toHaveBeenCalled();
     expect(recordFingerprint).not.toHaveBeenCalled();
+  });
+
+  /**
+   * A lost connection or a timeout is the transport's doing, not the file's:
+   * five of them used to retire a perfectly good photo. The row goes back to
+   * pending with the reason and no charge, so the planner keeps seeing it.
+   */
+  it("returns the row to pending uncharged, with the reason, when the failure is the transport's", async () => {
+    ensureBackupCompletionSubscribed();
+    registerBackupUpload("bk_n_1", "w1", "n1");
+    registerBackupUpload("bk_n_2", "w1", "n2");
+    useUploadStore.getState().enqueue([item("bk_n_1"), item("bk_n_2")]);
+    useUploadStore.getState().patch("bk_n_1", { status: "error", error: "Network request failed" });
+    useUploadStore.getState().patch("bk_n_2", { status: "error", error: "The request timed out." });
+    await flush();
+    expect(requeueToPending).toHaveBeenCalledWith("w1", "n1", "Network request failed", { charge: false, reason: "transport", until: null, code: "transport" });
+    expect(requeueToPending).toHaveBeenCalledWith("w1", "n2", "The request timed out.", { charge: false, reason: "transport", until: null, code: "transport" });
+    expect(setStatus).not.toHaveBeenCalled();
+    // The run still settles behind a wait, as behind a charge.
+    expect(mockIdle).toHaveBeenCalled();
+  });
+
+  it("holds a row for fifteen minutes behind a storage 5xx", async () => {
+    const nowSpy = jest.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    try {
+      ensureBackupCompletionSubscribed();
+      registerBackupUpload("bk_s_1", "w1", "s1");
+      useUploadStore.getState().enqueue([item("bk_s_1")]);
+      useUploadStore.getState().patch("bk_s_1", { status: "error", error: "HTTP 503" });
+      await flush();
+      expect(requeueToPending).toHaveBeenCalledWith("w1", "s1", "HTTP 503", { charge: false, reason: "server_error", until: 1_700_000_000_000 + 15 * 60 * 1000, code: "server_error" });
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("still charges a failure that is about the file, with its code", async () => {
+    ensureBackupCompletionSubscribed();
+    registerBackupUpload("bk_f_1", "w1", "f1");
+    useUploadStore.getState().enqueue([item("bk_f_1")]);
+    useUploadStore.getState().patch("bk_f_1", { status: "error", error: "You've reached your storage limit" });
+    await flush();
+    expect(setStatus).toHaveBeenCalledWith("w1", "f1", "error", { lastError: "You've reached your storage limit", errorCode: "refused", incAttempts: true });
+    expect(requeueToPending).not.toHaveBeenCalled();
   });
 
   it("ignores non-backup uploads and processes each done item once", async () => {
@@ -92,7 +151,7 @@ describe("backup completion subscription", () => {
     useUploadStore.getState().enqueue([item("bk_a5_5")]);
     useUploadStore.getState().patch("bk_a5_5", { status: "done", progress: 1, fileId: "" });
     await flush();
-    expect(setStatus).toHaveBeenCalledWith("w1", "a5", "error", { lastError: "Upload completed without a file id", incAttempts: true });
+    expect(setStatus).toHaveBeenCalledWith("w1", "a5", "error", { lastError: "Upload completed without a file id", errorCode: "unknown", incAttempts: true });
     expect(recordFingerprint).not.toHaveBeenCalled();
   });
 
@@ -105,7 +164,7 @@ describe("backup completion subscription", () => {
     // entry must survive so a retry can still be recorded later.
     useUploadStore.getState().patch("bk_r_1", { status: "error", error: "net" });
     await flush();
-    expect(setStatus).toHaveBeenCalledWith("w1", "r", "error", { lastError: "net", incAttempts: true });
+    expect(setStatus).toHaveBeenCalledWith("w1", "r", "error", { lastError: "net", errorCode: "unknown", incAttempts: true });
     expect(recordFingerprint).not.toHaveBeenCalled();
 
     // User taps Retry in the upload dock: the controller resets the same

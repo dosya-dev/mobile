@@ -209,6 +209,24 @@ describe("ChooseStep", () => {
       expect.objectContaining({ wifiOnly: true, chargingOnly: false }),
     ));
   });
+
+  it("asks about mobile data instead of deciding silently, off by default", async () => {
+    render(<ChooseStep {...props} />);
+    const toggle = await screen.findByTestId("toggle-mobile-data");
+    expect(toggle.props.accessibilityState).toMatchObject({ checked: false });
+    expect(screen.getByText(/Back up over mobile data too\?/)).toBeTruthy();
+    expect(screen.getByText(/Wi-Fi only is the default/)).toBeTruthy();
+  });
+
+  it("writes wifiOnly false only when the user switches mobile data on", async () => {
+    render(<ChooseStep {...props} />);
+    fireEvent.press(await screen.findByTestId("toggle-mobile-data"));
+    expect(screen.getByTestId("toggle-mobile-data").props.accessibilityState).toMatchObject({ checked: true });
+    fireEvent.press(screen.getByTestId("step-primary"));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ wifiOnly: false, chargingOnly: false }),
+    ));
+  });
 });
 
 // DATE_RANGES.floor() reads Date.now(), so the clock is pinned here rather

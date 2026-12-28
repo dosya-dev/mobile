@@ -1,29 +1,38 @@
-import { openLedger, upsertAsset, getAsset, getAssetsBulk, setStatus, setMpSession, markPairChecked, seedAssets, type LedgerRow } from "./ledger";
+import {
+  openLedger, upsertAsset, getAsset, getAssetsBulk, setStatus, setMpSession, markPairChecked, seedAssets, healPlatformErrors,
+  bumpAttempts, listOwed, oldestOwedCreatedAt, requeueToPending, retireExhausted, type LedgerRow,
+} from "./ledger";
 import { backgroundTransportAvailable, queueNextBatch, settleFinishedJobs, cancelQueuedJobs, releaseStagedLarge, queuedJobCount } from "./transport/backgroundTransport";
 import { backgroundUploadNative } from "../../modules/dosya-background-upload";
 import { scanAssets, resolveAsset, type ResolvedAsset, type ScannedAsset } from "./scanner";
+import { assetPasses } from "./filters";
 import { getWatermark, advanceWatermark, WATERMARK_OVERLAP_S, FULL_RECONCILE_AFTER_S } from "./watermark";
 import { computeFingerprint } from "./fingerprint";
 import { checkFingerprints, recordFingerprint } from "./api";
 import { queueDeleteAfterBackup, flushDeleteAfterBackup, clearDeleteQueue } from "./cleanup";
 import { startBackupServiceSoon, updateBackupService, stopBackupService } from "./foregroundService";
-import { useBackupSettings } from "./settings";
+import { useBackupSettings, getHealedVersion, setHealedVersion } from "./settings";
+import { classifyOutcome, HEAL_UNREADABLE_ROWS, PLATFORM_ERROR_PATTERNS, PLATFORM_ERROR_I18N, UNREADABLE_I18N_KEY } from "./transport/outcomes";
 import { ensureAlbumDefaults } from "./albumDefaults";
 import { mimeForFilename } from "./mime";
 import { resolvePairedVideo, livePhotoLedgerId } from "./livePhoto";
-import { watchRemoval } from "@/upload/cancel";
+import { UploadWindowClosedError, watchRemoval } from "@/upload/cancel";
 import { uploadResumable, type ResumableSession } from "@/upload/resumable";
 import { resolveBackupFolder } from "./folders";
-import { ensureBackupCompletionSubscribed, registerBackupUpload, backupLocalIdsInStore, purgeBackupUploadRegistry, settleRunIfDrained } from "./completion";
+import { ensureBackupCompletionSubscribed, registerBackupUpload, backupLocalIdsInStore, purgeBackupUploadRegistry, settleRunIfDrained, whenCompletionsRecorded } from "./completion";
 import { useBackupRun } from "./runState";
 import { recordBackupRun } from "./history";
 import { AppState, Platform } from "react-native";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { useUploadStore } from "@/upload/store";
-import { startUploads, isFatalUploadError } from "@/upload/controller";
+import { startUploads, isFatalUploadError, drainPump, setBackupPumpDeadline, isBackupPumpPastDeadline } from "@/upload/controller";
 import { useUploadBlock } from "@/upload/uploadBlock";
 import { ApiError } from "@/api";
 import { t } from "@/lib/i18n";
+import { makeT } from "@/i18n/translator";
+import type { MessageKey } from "@/i18n/keys";
+import en from "@/i18n/messages/en.json";
+import { getDisplayVersion } from "@/lib/appVersion";
 import { getBackupHold, resetManualRunOverride } from "@/upload/pacing";
 import type { UploadItem } from "@/upload/types";
 import { localDigits } from "@/lib/format-locale";
@@ -31,6 +40,17 @@ import { startPosterOnUpload } from "@/files/posterOnUpload";
 
 export const MAX_SINGLE_SHOT = 50 * 1024 * 1024;
 export const MAX_BACKUP_ATTEMPTS = 5;
+
+/**
+ * Product switch: how many LOCAL files a background window may still stage
+ * while a battery or thermal hold is in force (the originals are on the
+ * phone, so no download; the uploads themselves wait for the system's
+ * discretionary scheduling, which runs them once the phone charges). Real,
+ * bounded work that keeps the relaunch chain armed through a night that
+ * starts at 19 %. 0 turns it off: a held window then settles and plans
+ * nothing.
+ */
+export const BATTERY_HOLD_LOCAL_FILES = 5;
 
 // Stills backed up before Live Photo pairing existed have no paired-video row.
 // Each run probes at most this many of them (a native call per still, and an
@@ -42,6 +62,13 @@ let LIVE_PHOTO_BACKFILL_PER_RUN = 25;
 export function __setLivePhotoBackfillLimit(n: number): void {
   LIVE_PHOTO_BACKFILL_PER_RUN = n;
 }
+
+/** How many unfinished rows an incremental in-process run takes from the
+ * ledger, and how many at a time go through the pipeline. */
+const OWED_ROWS_PER_RUN = 1_000;
+const OWED_BATCH = 50;
+/** The ending of a Live Photo motion half's ledger id (see livePhotoLedgerId). */
+const PAIRED_VIDEO_SUFFIX = livePhotoLedgerId("");
 
 // Backpressure: how many backup uploads may be live (queued + uploading) in
 // the store at once. The scan WAITS at this ceiling before materializing and
@@ -73,6 +100,17 @@ export function __setHoldDeadline(ms: number | null): void {
 // and the large-file loop stop, and the watermark is left where it was.
 let holdTimedOut = false;
 
+// Set when the caller's window closed under the run (the Android worker's
+// budget, an iOS slot). Read like `holdTimedOut`: the scan and the large-file
+// loop stop, the pump starts nothing new, and the watermark stays put so the
+// rows this run never reached are seen again by the next incremental scan.
+let deadlinePassed = false;
+
+// Bumped by every Stop and every deadline cut, so a watermark advance that
+// was waiting on the pump can tell that the queue it was waiting for was
+// emptied by hand rather than drained.
+let cutGeneration = 0;
+
 // Set when the server answered `surface_disabled` - the mobile platform switch
 // is off. Read like `holdTimedOut`: the scan and the large-file loop stop and
 // the watermark stays put, so nothing is skipped. Deliberately NOT the upload
@@ -92,10 +130,15 @@ function unsettledBkCount(): number {
 // Also parks the scan while a policy hold is in force (Wi-Fi dropped, charger
 // unplugged): materializing here downloads iCloud originals, and doing that
 // over mobile data is exactly what Wi-Fi-only exists to prevent. A manual Stop
-// or a fatal block still ends the wait.
-async function waitForQueueRoom(): Promise<void> {
+// or a fatal block still ends the wait, and so does the caller's deadline: a
+// bounded window must hand back a process with nothing half-done in it.
+async function waitForQueueRoom(deadlineAt: () => number = () => Number.POSITIVE_INFINITY): Promise<void> {
   let heldSince: number | null = null;
   while (!cancelRequested && !holdTimedOut && !haltedForMaintenance && !useUploadBlock.getState().reason) {
+    if (Date.now() >= deadlineAt()) {
+      deadlinePassed = true;
+      return;
+    }
     const hold = getBackupHold();
     const crowded = unsettledBkCount() >= MAX_LIVE_QUEUE;
     if (!hold && !crowded) return;
@@ -115,7 +158,30 @@ async function waitForQueueRoom(): Promise<void> {
   }
 }
 
-export interface BackupSummary { scanned: number; enqueued: number; deduped: number; largeUploaded: number; largeFailed: number; unreadable: number; skippedLarge: number }
+export interface BackupSummary {
+  scanned: number; enqueued: number; deduped: number; largeUploaded: number; largeFailed: number; unreadable: number; skippedLarge: number;
+  /** True when nothing ran because another run was in flight. Every count is
+   * zero then, which a real run that found nothing also reports - so this is
+   * how a caller tells "nothing to do" from "did not look". */
+  skipped?: boolean;
+  /** Items the run tried to read from the library in order to send them. */
+  planned?: number;
+  /** Time spent reading (exporting) them, in ms. */
+  stagingMs?: number;
+}
+
+/** How the process was woken, when a bounded window is behind the run. */
+export type RunWindow = "relaunch" | "processing" | "worker" | "launch";
+
+/** A live reading of the deadline, so a plan resumed in a later window sees
+ * that window's deadline rather than the one it was frozen with. `hardEndMs`
+ * is when the window closes for good, when the caller knows it. */
+export interface DeadlineRef { readonly deadlineMs: number; readonly hardEndMs?: number }
+
+/** A policy hold the caller decided to run through rather than skip: inside
+ * a window the settle still has to happen, and `wifi` plans for later over
+ * Wi-Fi while `power` plans a bounded batch of local files. */
+export type PolicyHold = "wifi" | "power";
 
 export interface RunOptions {
   /** Automatic trigger (background task / media listener): scan incrementally
@@ -127,6 +193,15 @@ export interface RunOptions {
   targetedAssets?: ScannedAsset[];
   /** Wall-clock budget for staging; background callers pass theirs. */
   deadlineMs?: number;
+  /** The same budget, read live. Wins over `deadlineMs` when both are given. */
+  deadline?: DeadlineRef;
+  /** The kind of window the run is inside, when it is inside one. */
+  window?: RunWindow;
+  /** The caller already settled the finished jobs in this window; do not
+   * settle again before planning. */
+  settled?: boolean;
+  /** The policy hold in force when the caller decided to run anyway. */
+  hold?: PolicyHold;
 }
 
 let uploadSeq = 0;
@@ -161,6 +236,7 @@ export function clearManualStop(): void {
 export function stopBackup(): void {
   manualStopLatch = true;
   cancelRequested = true;
+  cutGeneration += 1;
   // Drop anything queued for delete-after-backup. The user stopped the run;
   // deleting originals it had already uploaded would be a nasty surprise, and
   // leaving them queued would let the NEXT run's flush delete them.
@@ -209,13 +285,20 @@ let runInFlight = false;
  * seconds.
  */
 export async function runBackup(workspaceId: string, workspaceName?: string, opts: RunOptions = {}): Promise<BackupSummary> {
-  if (runInFlight) return { scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0, unreadable: 0, skippedLarge: 0 };
+  if (runInFlight) return { scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0, unreadable: 0, skippedLarge: 0, skipped: true };
   runInFlight = true;
   // Backed-up videos get their poster from the file on this phone. Installed
   // here as well as at launch: a background run is headless (no _layout).
   startPosterOnUpload();
   try {
     return await runBackupBody(workspaceId, workspaceName, opts);
+  } catch (e) {
+    // A thrown scan used to leave "Backing up" on the screen and the Android
+    // service (and its notification) up until the next run took them down.
+    // The run is over; say so, then let the caller see the failure.
+    useBackupRun.getState().idle();
+    stopBackupService();
+    throw e;
   } finally {
     runInFlight = false;
     const waiters = runIdleWaiters;
@@ -237,10 +320,103 @@ export function whenRunIdle(): Promise<void> {
   return new Promise((resolve) => { runIdleWaiters.push(resolve); });
 }
 
+/**
+ * Takes every backup item the pump has not started out of the upload store.
+ * Called when a bounded window closes: the items' ledger rows are `pending`
+ * and uncharged (nothing was tried), so the next run plans them again, and
+ * the process can be torn down with nothing half-done. Items mid-upload are
+ * left to finish. Returns how many were removed: none while no deadline is
+ * in force, because a run the user started since has lifted it and the queue
+ * is that run's now.
+ */
+export function dropUnstartedBackupItems(): number {
+  if (!isBackupPumpPastDeadline()) return 0;
+  const dropped: string[] = [];
+  useUploadStore.setState((s) => ({
+    items: s.items.filter((i) => {
+      if (i.id.startsWith("bk_") && i.status === "queued") { dropped.push(i.id); return false; }
+      return true;
+    }),
+  }));
+  if (dropped.length === 0) return 0;
+  purgeBackupUploadRegistry(dropped);
+  // The queue did not drain; it was emptied. A watermark advance waiting on
+  // it must not read this as "everything planned from the scan is up".
+  cutGeneration += 1;
+  return dropped.length;
+}
+
+/** English rendering of the engine's own wordings, for rows written under
+ * another UI language before the current one. */
+const tEnglish = makeT("en", en, en);
+
+/** The version the ledger was last healed for, in this process. */
+let healedVersion: string | null = null;
+
+/**
+ * Once per app version, on the first unbounded run: rows that platform
+ * failures retired (an expired link, a relaunch that lost its task, a sweep,
+ * a timeout) go back to `pending` with their attempts cleared. Matched on a
+ * bounded set of wordings - the native and server English plus the engine's
+ * own keys in the current language and in English - never a blanket reset.
+ * Best effort: a heal that fails runs again on the next unbounded run.
+ */
+async function healRetiredRowsOnce(): Promise<void> {
+  const version = getDisplayVersion() ?? "dev";
+  if (healedVersion === version) return;
+  try {
+    if ((await getHealedVersion()) === version) { healedVersion = version; return; }
+    const wordings = HEAL_UNREADABLE_ROWS ? [...PLATFORM_ERROR_I18N, { key: UNREADABLE_I18N_KEY }] : PLATFORM_ERROR_I18N;
+    const ours = wordings.flatMap(({ key, values }) => [t(key as MessageKey, values), tEnglish(key as MessageKey, values)]);
+    await healPlatformErrors([...PLATFORM_ERROR_PATTERNS, ...ours]);
+    await setHealedVersion(version);
+    healedVersion = version;
+  } catch {
+    // The rows stay retired until the next unbounded run tries again.
+  }
+}
+
+/** Test hook: forget which version was healed in this process. */
+export function __resetHealedVersion(): void {
+  healedVersion = null;
+}
+
+/**
+ * What a window may plan under a hold. Wi-Fi-only off Wi-Fi: plan as usual,
+ * but the jobs wait for Wi-Fi (the system's transport does that by itself) and
+ * nothing is downloaded. Charger, battery or heat: a bounded batch of local
+ * files, or nothing when the switch is off. Offline: nothing - planning needs
+ * the API.
+ */
+function planLimitsForHold(hold: PolicyHold | "offline"): { allowNetwork: boolean; allowsCellular?: boolean; maxFiles?: number } | null {
+  if (hold === "offline") return null;
+  if (hold === "wifi") return { allowNetwork: false, allowsCellular: false };
+  if (BATTERY_HOLD_LOCAL_FILES <= 0) return null;
+  return { allowNetwork: false, maxFiles: BATTERY_HOLD_LOCAL_FILES };
+}
+
+/** The live hold, in the terms planLimitsForHold reads. */
+function liveHold(): PolicyHold | "offline" | null {
+  const hold = getBackupHold();
+  if (!hold) return null;
+  if (hold === "offline") return "offline";
+  if (hold === "waiting for Wi-Fi") return "wifi";
+  return "power";
+}
+
 async function runBackupBody(workspaceId: string, workspaceName?: string, opts: RunOptions = {}): Promise<BackupSummary> {
   cancelRequested = false;
   holdTimedOut = false;
   haltedForMaintenance = false;
+  deadlinePassed = false;
+  // The caller's window, read live: a plan frozen in one window and resumed
+  // in the next must see the new deadline, not the one it fell asleep with.
+  const deadlineAt = (): number => opts.deadline?.deadlineMs ?? opts.deadlineMs ?? Number.POSITIVE_INFINITY;
+  const bounded = Number.isFinite(deadlineAt());
+  // The in-process pump starts no backup item past the window; an unbounded
+  // run lifts a deadline an earlier bounded run left behind.
+  setBackupPumpDeadline(bounded ? deadlineAt() : null);
+  const cutShort = (): boolean => cancelRequested || holdTimedOut || haltedForMaintenance || deadlinePassed || !!useUploadBlock.getState().reason;
   // Drop backup items settled in a previous run: their bytes would otherwise
   // inflate this run's speed/ETA math (fresh batch clock, old uploadedBytes)
   // and stale error rows would pile up under the new run's live feed.
@@ -255,6 +431,10 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   purgeBackupUploadRegistry(droppedIds); // their completion bookkeeping is orphaned too
   useUploadStore.getState().resetSettledBk(); // new run: folded baselines restart
   await openLedger();
+  // The first unbounded run after an update gives the rows that platform
+  // failures retired another go. Not in a window: the heal is one UPDATE,
+  // but the window's seconds are for planning.
+  if (!bounded) await healRetiredRowsOnce();
   // Camera bucket ids need media permission and an album query, so platform
   // defaults cannot be resolved at hydrate time - they land here, once ever.
   await ensureAlbumDefaults();
@@ -268,9 +448,10 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   // runs them after the app is suspended. The scan only seeds ledger rows and
   // the transport plans from there.
   const background = backgroundTransportAvailable(workspaceId);
-  if (background) {
+  if (background && !opts.settled) {
     // Results first: a relaunch's finished uploads become ledger rows before
-    // the planner looks at what is still pending.
+    // the planner looks at what is still pending. Not when the wake that
+    // started this run has already done it: one settle per window.
     await settleFinishedJobs().catch(() => {});
   }
   const summary: BackupSummary = { scanned: 0, enqueued: 0, deduped: 0, largeUploaded: 0, largeFailed: 0, unreadable: 0, skippedLarge: 0 };
@@ -284,11 +465,23 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   const stagedLargeUris = new Set<string>();
   const nowS = Math.floor(Date.now() / 1000);
   const watermark = opts.auto && !opts.targetedAssets ? await getWatermark(workspaceId) : null;
+  // A full reconcile walks the whole library; a bounded window has seconds,
+  // and spends them planning. The daily reconcile waits for an unbounded run
+  // (the launch pass, the app open).
   const fullScan =
     !opts.targetedAssets &&
-    (!opts.auto || !watermark || nowS - watermark.lastFullScanAt >= FULL_RECONCILE_AFTER_S);
+    (!opts.auto || (!bounded && (!watermark || nowS - watermark.lastFullScanAt >= FULL_RECONCILE_AFTER_S)));
   let newestSeen = 0;
   let livePhotoProbes = 0;
+  let planned = 0;
+  let stagingMs = 0;
+  /** The in-process engine's "staging": the library hands over the file. */
+  const readAsset = async (a: ScannedAsset): ReturnType<typeof resolveAsset> => {
+    const from = Date.now();
+    try { return await resolveAsset(a); } finally { planned += 1; stagingMs += Date.now() - from; }
+  };
+  /** Assets this run took from the ledger, so the scan does not take them again. */
+  const fromLedger = new Set<string>();
 
   /**
    * Ask whether a still is a Live Photo and, if so, stage its paired video as
@@ -335,16 +528,19 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     const pairedId = livePhotoLedgerId(a.id);
     if (active.has(pairedId)) return false;
     const pair = rowsById.get(pairedId);
-    if (pair) return pair.status === "error" && (pair.attempts ?? 0) < MAX_BACKUP_ATTEMPTS;
+    // `pending` with nothing in flight: opened by a run whose window closed.
+    if (pair) return (pair.status === "error" || pair.status === "pending") && (pair.attempts ?? 0) < MAX_BACKUP_ATTEMPTS;
     return !row.pair_checked;
   };
 
-  const onBatch = async (batch: ScannedAsset[]) => {
+  const onBatch = async (assets: ScannedAsset[], owed = false) => {
+    const batch = owed || fromLedger.size === 0 ? assets : assets.filter((a) => !fromLedger.has(a.id));
     // Stop dead on cancel OR on a fatal workspace error (storage limit etc.)
     // raised by an earlier batch's uploads - scanning, resolving (iCloud
     // downloads!), fingerprinting, and enqueueing more files is pointless
-    // and would just re-fail every batch.
-    if (cancelRequested || holdTimedOut || haltedForMaintenance || useUploadBlock.getState().reason) return;
+    // and would just re-fail every batch. The window closing stops it too.
+    if (Date.now() >= deadlineAt()) deadlinePassed = true;
+    if (cutShort()) return;
     if (background) {
       // The background transport plans from the ledger, so a scan only has to
       // make sure every eligible asset has a row. No materialising here: that
@@ -355,8 +551,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     }
     // Backpressure: don't process (materialize/fingerprint/enqueue) this batch
     // until the live queue has drained below the ceiling.
-    await waitForQueueRoom();
-    if (cancelRequested || holdTimedOut || haltedForMaintenance || useUploadBlock.getState().reason) return;
+    await waitForQueueRoom(deadlineAt);
+    if (cutShort()) return;
     // Everything below makes API calls (checkFingerprints, resolveBackupFolder)
     // that can 503 with surface_disabled the moment the mobile platform switch
     // goes off - the very first one a real run makes. Wrapped so that halts
@@ -405,7 +601,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         if (activeLocalIds.has(a.id)) continue; // already has a live backup upload in flight - don't re-enqueue
         // Fresh - materialize the file now (downloads an iCloud original just in
         // time). Skip if it can't be read (won't download / Limited access).
-        const outcome = await resolveAsset(a);
+        const outcome = await readAsset(a);
         if (!outcome.asset) {
           if (outcome.reason === "empty") {
             // A file the device itself reports as 0 bytes. Uploading it would
@@ -417,6 +613,12 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
             await setStatus(workspaceId, a.id, "error", {
               lastError: t("backup.error.thisFileIsEmptyOnThisDevice"), incAttempts: true,
             });
+          }
+          else if (owed && Platform.OS === "android") {
+            // The row outlived its file (deleted, or moved off the phone).
+            // Nothing downloads on Android, so this is a try, and at the cap
+            // the row shows up as failed instead of being read on every wake.
+            await bumpAttempts(workspaceId, a.id, t("backup.error.couldNotReadThisItemFromTheLibrary"), "unreadable");
           }
           // iCloud original would not download / Limited access - retried next
           // run, and surfaced on the dashboard so it is never a silent skip.
@@ -444,7 +646,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       // get marked.
       const pairedOnly: UploadItem[] = [];
       for (const a of pairBackfill) {
-        if (cancelRequested || holdTimedOut || haltedForMaintenance || useUploadBlock.getState().reason) break;
+        if (cutShort()) break;
         if (livePhotoProbes >= LIVE_PHOTO_BACKFILL_PER_RUN) break;
         livePhotoProbes += 1;
         // The still is already uploaded, so the batch item here is a bare
@@ -455,6 +657,11 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         const withUri = Platform.OS === "android" ? { ...a, uri: (await resolveAsset(a)).asset?.uri } : a;
         const item = await stageLivePhotoPair(withUri);
         if (item) pairedOnly.push(item);
+        // The pair has a row and its file is not to be had: a try, or the row
+        // would be looked for on every run.
+        else if (rowsById.has(livePhotoLedgerId(a.id))) {
+          await bumpAttempts(workspaceId, livePhotoLedgerId(a.id), t("backup.error.couldNotReadThisItemFromTheLibrary"), "unreadable");
+        }
       }
       if (pairedOnly.length > 0) {
         useUploadStore.getState().enqueue(pairedOnly);
@@ -550,13 +757,50 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     }
   };
 
+  /**
+   * What earlier runs opened and did not finish, handed to the same pipeline
+   * as a scan batch. An incremental scan looks only past its watermark, and a
+   * file imported with an old date is never past it.
+   */
+  const planOwedRows = async (): Promise<void> => {
+    await retireExhausted(workspaceId, MAX_BACKUP_ATTEMPTS);
+    const rows = await listOwed(workspaceId, OWED_ROWS_PER_RUN, MAX_BACKUP_ATTEMPTS);
+    const known = new Set(rows.map((r) => r.local_id));
+    const assets: ScannedAsset[] = [];
+    for (const r of rows) {
+      let row: LedgerRow | null = r;
+      if (r.local_id.endsWith(PAIRED_VIDEO_SUFFIX)) {
+        // The motion half is reached through its still, which knows the pair.
+        const stillId = r.local_id.slice(0, -PAIRED_VIDEO_SUFFIX.length);
+        if (known.has(stillId)) continue;
+        row = await getAsset(workspaceId, stillId);
+      }
+      if (!row) continue;
+      // A failed row outlives a change of albums, and the ledger does not
+      // know albums: with a selection in force the scan decides about it.
+      if (row.status === "error" && filters.albumMode === "include") continue;
+      const asset: ScannedAsset = {
+        id: row.local_id, filename: row.filename, createdAt: row.created_at, modifiedAt: 0,
+        mediaType: mimeForFilename(row.filename, "photo").startsWith("video/") ? "video" : "photo",
+      };
+      if (assetPasses(asset, filters)) assets.push(asset);
+    }
+    for (let i = 0; i < assets.length; i += OWED_BATCH) {
+      if (cutShort()) return;
+      const chunk = assets.slice(i, i + OWED_BATCH);
+      for (const a of chunk) fromLedger.add(a.id);
+      await onBatch(chunk, true);
+    }
+  };
+
   let scanCompleted: boolean;
   try {
+    if (!background && opts.auto && !fullScan && !opts.targetedAssets) await planOwedRows();
     if (opts.targetedAssets) {
       if (opts.targetedAssets.length > 0) await onBatch(opts.targetedAssets);
       scanCompleted = true;
     } else {
-      scanCompleted = await scanAssets(onBatch, {
+      scanCompleted = await scanAssets((batch) => onBatch(batch), {
         filters,
         ...(fullScan || !watermark ? {} : { createdAfter: Math.max(0, watermark.newestCreatedAt - WATERMARK_OVERLAP_S) }),
       });
@@ -575,8 +819,12 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   }
 
   // Advance the incremental-scan watermark only when the scan actually ran to
-  // completion - a canceled or blocked run must not skip assets forever.
-  if (scanCompleted && !cancelRequested && !holdTimedOut && !haltedForMaintenance && !useUploadBlock.getState().reason) {
+  // completion - a canceled or blocked run must not skip assets forever. With
+  // the background transport the scan's whole job is to seed ledger rows, and
+  // those are in place now; the in-process path's rows are only "handled"
+  // once the pump has uploaded them, so its advance waits (see below).
+  const scanWhole = scanCompleted && !cutShort();
+  if (scanWhole && background) {
     await advanceWatermark(workspaceId, newestSeen, { fullScan, now: nowS });
   }
 
@@ -584,18 +832,38 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   // paused mobile surface refuses init-batch, so planning and staging another
   // round would export iCloud originals only to be turned away.
   if (background && !cancelRequested && !haltedForMaintenance && !useUploadBlock.getState().reason) {
-    const deadlineMs = opts.deadlineMs ?? Number.POSITIVE_INFINITY;
-    // Top up until the staging budget is full or nothing is left to plan.
-    while (!cancelRequested && !haltedForMaintenance && !useUploadBlock.getState().reason && Date.now() < deadlineMs) {
+    // Inside a window a policy hold does not end the run: the settle has
+    // happened, and the plan adapts (see planLimitsForHold). Outside one, a
+    // hold ends it as before - the next trigger plans again.
+    const inWindow = opts.window != null;
+    // Downloads of iCloud originals are for runs with time: a relaunch
+    // window has seconds, so its plan takes only what is on the phone.
+    const defaultAllowNetwork = opts.window !== "relaunch";
+    // Top up until the staging budget is full or nothing is left to plan. Past
+    // the staging deadline the planner may still queue copies an earlier
+    // window exported, so the calls go on until the window's real end.
+    const planUntil = (): number => Math.max(deadlineAt(), opts.deadline?.hardEndMs ?? 0);
+    while (!cancelRequested && !haltedForMaintenance && !useUploadBlock.getState().reason && Date.now() < planUntil()) {
       // Staging exports iCloud originals, so a policy hold (Wi-Fi dropped,
       // charger unplugged) has to stop it just as it stops the in-process
       // scan. The run ends here rather than parking: the next trigger plans
       // again, and the ledger rows are untouched.
-      if (getBackupHold()) break;
+      const hold = liveHold() ?? opts.hold ?? null;
+      if (hold && !inWindow) break;
+      const limits = hold ? planLimitsForHold(hold) : null;
+      if (hold && !limits) break;
+      const budget = {
+        get deadlineMs() { return deadlineAt(); },
+        get hardEndMs() { return opts.deadline?.hardEndMs; },
+        allowNetwork: limits ? limits.allowNetwork : defaultAllowNetwork,
+        ...(limits?.allowsCellular !== undefined ? { allowsCellular: limits.allowsCellular } : {}),
+        ...(limits?.maxFiles !== undefined ? { maxFiles: limits.maxFiles } : {}),
+      };
       let batch;
-      try { batch = await queueNextBatch(workspaceId, { deadlineMs }); }
+      try { batch = await queueNextBatch(workspaceId, budget); }
       catch { break; } // direct_unavailable or a network failure: the next run tries again (or falls back)
       summary.enqueued += batch.queued; summary.deduped += batch.deduped;
+      planned += batch.planned ?? 0; stagingMs += batch.stagingMs ?? 0;
       summary.unreadable += batch.unreadable; summary.skippedLarge += batch.skippedLarge;
       for (const l of batch.large) {
         // A large row stays `pending` until this run's loop uploads it, so the
@@ -622,6 +890,9 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       // the next window moves on. Stopping there ended a re-login's run one
       // 100-file window into an already-uploaded library (1.2.1 build 71).
       if ((batch.queued === 0 && batch.deduped === 0) || batch.exhausted) break;
+      // A held window plans its one bounded batch and leaves the rest for a
+      // window with power behind it.
+      if (limits?.maxFiles !== undefined) break;
     }
   }
 
@@ -629,10 +900,12 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     // A policy hold parks the large-file loop between files too. The file
     // already mid-multipart finishes on whatever network it has, one part at a
     // time (getPartsInFlight in upload/pacing.ts).
-    await waitForQueueRoom();
+    await waitForQueueRoom(deadlineAt);
     // Same rule as the scan: a fatal workspace error halts the run - don't
     // start another multi-minute multipart upload that is guaranteed to fail.
-    if (cancelRequested || holdTimedOut || haltedForMaintenance || useUploadBlock.getState().reason) break;
+    // Nor past the window: a multipart upload is minutes, not seconds.
+    if (Date.now() >= deadlineAt()) deadlinePassed = true;
+    if (cutShort()) break;
     let fp = plannedFp;
     // The transport hands large files back unhashed (it fingerprints only what
     // it queues itself), so hash the staged copy here - otherwise these files
@@ -682,6 +955,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
           savedSession,
           onSession: (s) => setMpSession(workspaceId, asset.id, JSON.stringify(s)),
           signal: removal.signal,
+          deadlineAt,
         },
       ).finally(removal.done);
       useUploadStore.getState().patch(uploadId, { status: "done", progress: 1, fileId });
@@ -710,6 +984,13 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       // Stopped, which is no failure of the file and costs it no attempt. The
       // session stays in the ledger: the next run goes on from there.
       if (cancelRequested) continue;
+      // Out of time part-way: no failure either. The row stays pending with
+      // its session, and the next window sends the parts that are left.
+      if (e instanceof UploadWindowClosedError) {
+        deadlinePassed = true;
+        useUploadStore.setState((s) => ({ items: s.items.filter((i) => i.id !== uploadId) }));
+        continue;
+      }
       const msg = e instanceof Error ? e.message : t("backup.error.largeUploadFailed");
       // The mobile platform switch is off (client.ts already recorded this
       // for MaintenanceScreen the moment the response came back). Not this
@@ -736,7 +1017,16 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       // scan as "error" next runBackup, and uploadResumable will reuse the
       // saved session via status_url, skipping the parts already stored
       // instead of restarting from part 1 and leaking a second session.
-      await setStatus(workspaceId, asset.id, "error", { lastError: msg, incAttempts: true });
+      // What the failure says decides what the row pays, as for small files: a
+      // lost connection or a busy server costs it nothing.
+      const o = classifyOutcome({ source: "pump", error: e, message: msg });
+      if (o.verdict === "wait") {
+        await requeueToPending(workspaceId, asset.id, msg, {
+          charge: false, reason: o.reason, until: o.holdMs ? Date.now() + o.holdMs : null, code: o.reason,
+        });
+      } else {
+        await setStatus(workspaceId, asset.id, "error", { lastError: msg, errorCode: o.reason, incAttempts: true });
+      }
       summary.largeFailed += 1;
     }
     // Uploaded or failed, this run is finished with the staged copy - drop it
@@ -757,6 +1047,34 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   // Reset the speed/ETA clock if the whole run (small + large) has drained.
   if (!useUploadStore.getState().items.some((i) => i.status === "uploading" || i.status === "queued")) {
     useUploadStore.getState().setBatchStartedAt(null);
+  }
+
+  // The in-process path's watermark: only once everything the scan planned
+  // has left the pump. Advancing at the end of the scan hid the rows the
+  // pump had not reached yet - a window that closed with 119 items queued
+  // left them `pending` but older than the watermark, out of every
+  // incremental scan for a day. A run cut short (Stop, a hold, the window,
+  // a block) advances nothing, and the watermark never passes a row that
+  // failed with tries left, small or large.
+  if (scanWhole && !background && !cutShort()) {
+    const generation = cutGeneration;
+    const advance = async () => {
+      // The queue was emptied by hand (Stop, the window closing) rather than
+      // drained: those rows are still owed.
+      if (cutGeneration !== generation) return;
+      if (unsettledBkCount() > 0) return;
+      // The last items left the queue a moment ago; their rows are written now.
+      await whenCompletionsRecorded();
+      const owed = await oldestOwedCreatedAt(workspaceId, newestSeen, MAX_BACKUP_ATTEMPTS);
+      await advanceWatermark(workspaceId, owed == null ? newestSeen : Math.max(0, Math.min(newestSeen, owed - 1)), { fullScan, now: nowS });
+    };
+    if (unsettledBkCount() === 0) {
+      await advance();
+    } else {
+      // Not awaited: runBackup resolves at the end of the scan, as it always
+      // has, and the queue drains behind it.
+      void drainPump(deadlineAt()).then(advance).catch(() => {});
+    }
   }
 
   // One batched OS prompt for everything this run backed up, instead of one per
@@ -809,5 +1127,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     });
   }
 
+  summary.planned = planned;
+  summary.stagingMs = stagingMs;
   return summary;
 }

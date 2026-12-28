@@ -95,7 +95,11 @@ export function readAnswer(res: AnswerHead, json: any): any {
         message: typeof json.message === "string" ? json.message : null,
       });
     }
-    const retryAfter = res.status === 429 ? Number(res.headers.get("retry-after")) : NaN;
+    // A 503 carries Retry-After too: while writes to the main database are
+    // paused the server says how long, and the backup engine holds for that
+    // long instead of counting the answer as an outage.
+    // The body names the same figure where a proxy dropped the header.
+    const retryAfter = res.status === 429 || res.status === 503 ? Number(res.headers.get("retry-after") ?? json?.retry_after_s) : NaN;
     throw new ApiError(
       // A locked folder is answered with a code in place of a sentence; `data` keeps it.
       json?.error === "folder_locked"

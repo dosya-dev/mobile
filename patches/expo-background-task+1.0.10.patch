@@ -1,0 +1,37 @@
+diff --git a/node_modules/expo-background-task/android/src/main/java/expo/modules/backgroundtask/BackgroundTaskScheduler.kt b/node_modules/expo-background-task/android/src/main/java/expo/modules/backgroundtask/BackgroundTaskScheduler.kt
+index f94e78a..c3e348c 100644
+--- a/node_modules/expo-background-task/android/src/main/java/expo/modules/backgroundtask/BackgroundTaskScheduler.kt
++++ b/node_modules/expo-background-task/android/src/main/java/expo/modules/backgroundtask/BackgroundTaskScheduler.kt
+@@ -52,11 +52,32 @@ object BackgroundTaskScheduler {
+ 
+     if (numberOfRegisteredTasksOfThisType == 1) {
+       runBlocking {
++        // A cold process restores its tasks from inside the running worker.
++        // Scheduling here would cancel that worker (REPLACE) before it runs
++        // anything; runTasks appends the follow-up itself when it finishes.
++        if (isWorkerExecuting(context)) {
++          Log.d(TAG, "Worker with identifier $WORKER_IDENTIFIER is running. Will not reschedule.")
++          return@runBlocking
++        }
+         scheduleWorker(context, context.packageName)
+       }
+     }
+   }
+ 
++  /**
++   * Returns true if the worker is executing right now (not merely enqueued)
++   */
++  private suspend fun isWorkerExecuting(context: Context): Boolean {
++    val workManager = WorkManager.getInstance(context)
++    return try {
++      workManager.getWorkInfosForUniqueWork(WORKER_IDENTIFIER).await()
++        .any { it.state == WorkInfo.State.RUNNING }
++    } catch (e: Exception) {
++      Log.d(TAG, "Calling getWorkInfosForUniqueWork failed with error " + e.message)
++      false
++    }
++  }
++
+   /**
+    * Call when a task is unregistered
+    */

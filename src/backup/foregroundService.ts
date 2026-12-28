@@ -1,8 +1,10 @@
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { requireOptionalNativeModule } from "expo-modules-core";
 
 interface DosyaBackupServiceModule {
-  start(text: string): void;
+  /** Newer binaries answer false when no Activity is in front or the system
+   * refused the start; older ones answer nothing. */
+  start(text: string): boolean | void;
   update(text: string, percent: number): void;
   stop(): void;
 }
@@ -35,6 +37,19 @@ export function isBackupServiceAvailable(): boolean {
 /** How long a run may last before its notification appears. */
 export const SERVICE_START_DELAY_MS = 4_000;
 
+/**
+ * Whether a service may be STARTED right now. Android refuses a foreground
+ * service start from the background (the exemptions do not cover a worker
+ * wake), and a start it does let through from a headless process raises a
+ * "Backing up" notification with nobody to take it down. So a start is only
+ * ever asked for while the app is on screen; a run that began in the
+ * foreground and then left it is covered by flushPendingBackupService, which
+ * fires on the way out.
+ */
+function canStartFromHere(): boolean {
+  return AppState.currentState === "active";
+}
+
 let started = false;
 let pendingStart: ReturnType<typeof setTimeout> | null = null;
 let pendingText: string | null = null;
@@ -58,6 +73,7 @@ function clearPendingStart(): void {
  */
 export function startBackupServiceSoon(text: string, delayMs: number = SERVICE_START_DELAY_MS): void {
   if (started) return;
+  if (!canStartFromHere()) return; // a headless or backgrounded run: no service, no notification
   clearPendingStart();
   pendingText = text;
   pendingStart = setTimeout(() => {
@@ -79,7 +95,9 @@ export function startBackupService(text: string): void {
   clearPendingStart();
   started = true;
   try {
-    nativeModule()?.start(text);
+    // A refused start leaves nothing running to update, so later progress
+    // asks for a start again rather than posting to a service that is not there.
+    if (nativeModule()?.start(text) === false) started = false;
   } catch {
     // Not linked, or the OS refused - the backup carries on regardless.
   }
@@ -89,8 +107,14 @@ export function startBackupService(text: string): void {
 export function updateBackupService(text: string, progress: number): void {
   const pct = Math.max(0, Math.min(100, Math.round((Number.isFinite(progress) ? progress : 0) * 100)));
   // Progress means files are moving: the service must be up now, whether its
-  // delayed start has fired yet or not.
-  if (!started) startBackupService(text);
+  // delayed start has fired yet or not. Not from the background, though: the
+  // native `update` posts the notification whether or not a service is
+  // running, and a headless run has no service to attach it to.
+  if (!started) {
+    if (!canStartFromHere()) return;
+    startBackupService(text);
+    if (!started) return; // refused: there is no notification to update
+  }
   try {
     nativeModule()?.update(text, pct);
   } catch {

@@ -10,9 +10,15 @@ export type AttentionId =
   | "choose-what"
   | "excluded"
   | "blocked"
+  | "background-refresh-off"
+  | "battery-optimised"
+  | "samsung-sleep"
+  | "low-power-mode"
+  | "icloud-waiting"
   | "offline"
   | "waiting-for-wifi"
-  | "cellular-data";
+  | "cellular-data"
+  | "plug-in-tonight";
 
 export interface AttentionItem {
   id: AttentionId;
@@ -22,7 +28,12 @@ export interface AttentionItem {
   tone: "warn" | "info";
   /** Whether tapping the row does something (the screen maps the id to the action). */
   actionable: boolean;
+  /** The one action, named, when a chevron alone would not say where the tap goes. */
+  actionLabel?: string;
 }
+
+/** The phone settings that stop background work, as backgroundBlocks() names them. */
+export type BackgroundBlockName = "refreshOff" | "notificationsOff" | "batteryOptimized";
 
 export interface AttentionInput {
   /** Onboarding was skipped: "denied" when photo access is the reason, "other" otherwise. */
@@ -40,6 +51,23 @@ export interface AttentionInput {
   blockReason: string | null;
   network: NetworkKind;
   runActive: boolean;
+  /** "ios" / "android"; anything else raises none of the platform rows. */
+  platform?: string;
+  /** Items left to send (the library count-down, waiting ones included). */
+  pending?: number;
+  /** For the plug-in row's "{uploaded} of {total}"; total null when the library could not be counted. */
+  uploaded?: number;
+  total?: number | null;
+  /** On the charger right now; null until the first reading. */
+  charging?: boolean | null;
+  /** iOS Low Power Mode (expo-battery). */
+  lowPowerMode?: boolean;
+  /** backgroundBlocks(): Background App Refresh off (iOS), battery optimisation on (Android). */
+  blocks?: ReadonlyArray<BackgroundBlockName | string>;
+  /** expo-device manufacturer, for the Samsung sleeping-apps row. */
+  manufacturer?: string | null;
+  /** Pending rows whose original is in iCloud and has to come down first. */
+  icloudWaiting?: number;
 }
 
 /**
@@ -116,6 +144,61 @@ export function deriveAttention(i: AttentionInput): AttentionItem[] {
       actionable: !i.runActive,
     });
   }
+  // What the phone's own settings do to background work. Each row is raised
+  // only from a reading that says so: backgroundBlocks() reports Background
+  // App Refresh off and battery optimisation on; nothing here is assumed.
+  const ios = i.platform === "ios";
+  const android = i.platform === "android";
+  const blocks = i.blocks ?? [];
+  if (ios && blocks.includes("refreshOff")) {
+    out.push({
+      id: "background-refresh-off",
+      title: t("backup.heading.backgroundAppRefreshIsOff"),
+      detail: t("backup.description.backgroundAppRefreshIsOffForDosyaSoWeCanOnlyUploadWhileTheApp"),
+      tone: "warn",
+      actionable: true,
+    });
+  }
+  if (android && blocks.includes("batteryOptimized")) {
+    out.push({
+      id: "battery-optimised",
+      title: t("backup.heading.allowBackgroundActivity"),
+      detail: t("backup.description.androidLimitsHowOftenWeCanRunInTheBackgroundAllowBackgroundActivity"),
+      tone: "warn",
+      actionable: true,
+      actionLabel: t("backup.action.openBatterySettings"),
+    });
+  }
+  if (android && (i.manufacturer ?? "").trim().toLowerCase() === "samsung") {
+    out.push({
+      id: "samsung-sleep",
+      title: t("backup.heading.samsungMayPauseDosya"),
+      detail: t("backup.description.samsungMayPauseDosyaAfterThreeDaysUnusedAddDosyaToNeverSleeping"),
+      tone: "info",
+      actionable: true,
+      actionLabel: t("backup.action.openBatterySettings"),
+    });
+  }
+  // No deep link into Low Power Mode exists for an app, so the row explains
+  // and names the way out instead of pretending a tap would do it.
+  if (ios && i.lowPowerMode) {
+    out.push({
+      id: "low-power-mode",
+      title: t("backup.heading.lowPowerModeIsOn"),
+      detail: t("backup.description.lowPowerModePausesBackgroundUploadsWeContinueWhenItIsOffOrThe"),
+      tone: "info",
+      actionable: false,
+    });
+  }
+  if (ios && (i.icloudWaiting ?? 0) > 0) {
+    out.push({
+      id: "icloud-waiting",
+      title: t("backup.heading.storedInICloud"),
+      detail: t("backup.description.countPhotosAreStoredInICloudWeDownloadThemWhileYourIPhoneIs", { count: byteCount(i.icloudWaiting ?? 0) }),
+      tone: "info",
+      actionable: false,
+    });
+  }
   // Mid-run, the ring's status already reads "Paused - offline" / "Paused -
   // waiting for Wi-Fi" (see backupHoldReason), so neither is repeated here.
   if (i.network === "offline" && !i.runActive) {
@@ -140,6 +223,25 @@ export function deriveAttention(i: AttentionInput): AttentionItem[] {
       title: t("backup.heading.wiFiIsOff"),
       detail: t("backup.description.backingUpNowWillUseMobileData"),
       tone: "warn",
+      actionable: false,
+    });
+  }
+  // The honest version of "it keeps going in the background": with files
+  // left and no charger, the night's upload depends on the user plugging in.
+  // `charging` null is a reading not yet taken, so the row stays off.
+  if ((i.pending ?? 0) > 0 && i.charging === false) {
+    const total = i.total;
+    out.push({
+      id: "plug-in-tonight",
+      title: t("backup.heading.plugInTonight"),
+      detail:
+        total != null && total > 0
+          ? t("backup.description.uploadedOfTotalUploadedPlugInTonightOnWiFiAndWeCarryOnWhile", {
+              uploaded: byteCount(Math.min(i.uploaded ?? 0, total)),
+              total: byteCount(total),
+            })
+          : t("backup.description.plugInTonightOnWiFiAndWeCarryOnWhileYouSleep"),
+      tone: "info",
       actionable: false,
     });
   }

@@ -106,7 +106,7 @@ export default function SendToComputer() {
   }, [code, pair]);
 
   useEffect(() => {
-    const sub = computerTransferNative?.addListener("onProgress", (p) => {
+    const sub = computerTransferNative?.addListener("onTransferProgress", (p) => {
       setProgress(p);
       setSpeed(recent.current.add(p.seconds, p.bytesDone));
     });

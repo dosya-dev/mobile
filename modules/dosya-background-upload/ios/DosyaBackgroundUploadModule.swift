@@ -11,6 +11,17 @@ import ExpoModulesCore
 /// seconds long, and staging demoted below it would not finish inside one.
 private let stageQueue = DispatchQueue(label: "dev.dosya.background-upload.stage", qos: .userInitiated)
 
+/// The optional second argument of `stage`. Both fields absent is the call
+/// older bundles make with one argument: no deadline, downloads allowed.
+struct StageOptionsRecord: Record {
+  @Field var deadlineMs: Double? = nil
+  @Field var allowNetwork: Bool? = nil
+
+  func options() -> StageOptions {
+    StageOptions(deadlineMs: deadlineMs, allowNetwork: allowNetwork ?? true)
+  }
+}
+
 public class DosyaBackgroundUploadModule: Module {
   public func definition() -> ModuleDefinition {
     Name("DosyaBackgroundUpload")
@@ -22,8 +33,9 @@ public class DosyaBackgroundUploadModule: Module {
       _ = BackgroundUploadSession.shared.session
       // Rows left running by a reboot or a force quit have no task behind them
       // any more; fail them so drain surfaces them and their staged files stop
-      // holding the budget.
-      BackgroundUploadSession.shared.reconcile()
+      // holding the budget. Not before first unlock: the job file cannot be
+      // read then, and the task listing may not be complete either.
+      BackgroundUploadSession.shared.reconcileWhenUnlocked()
     }
 
     // The raw entries go through untouched: the session records a failed row
@@ -35,6 +47,11 @@ public class DosyaBackgroundUploadModule: Module {
 
     AsyncFunction("pending") { () -> [[String: Any]] in BackgroundUploadSession.shared.pending() }
     AsyncFunction("drain") { () -> [[String: Any]] in BackgroundUploadSession.shared.drain() }
+    // The non-destructive pair: `drainKeep` reads the finished rows and `ack`
+    // removes the ones JS has recorded. `drain` keeps removing on its own for
+    // bundles that predate the pair.
+    AsyncFunction("drainKeep") { () -> [[String: Any]] in BackgroundUploadSession.shared.drainKeep() }
+    AsyncFunction("ack") { (jobIds: [String]) in BackgroundUploadSession.shared.ack(jobIds: jobIds) }
     AsyncFunction("cancel") { (jobIds: [String]) in BackgroundUploadSession.shared.cancel(jobIds: jobIds) }
 
     // JS has queued what it could inside a background relaunch; iOS may
@@ -46,6 +63,11 @@ public class DosyaBackgroundUploadModule: Module {
     // restoring the session is not counted twice.
     AsyncFunction("relaunchWindowRemainingMs") { () -> Double in
       BackgroundUploadSession.shared.relaunchWindowRemainingMs()
+    }.runOnQueue(.main)
+
+    // Epoch ms at which the open relaunch window began, 0 when none is open.
+    AsyncFunction("relaunchWindowOpenedAt") { () -> Double in
+      BackgroundUploadSession.shared.relaunchWindowOpenedAtMs()
     }.runOnQueue(.main)
 
     AsyncFunction("stagingUsage") { () -> [String: Any] in
@@ -63,20 +85,23 @@ public class DosyaBackgroundUploadModule: Module {
       BackgroundUploadStore.shared.sweepStaging(keepPaths: keepPaths)
     }
 
-    AsyncFunction("stage") { (assets: [[String: String]], promise: Promise) in
+    // `options` is a trailing optional, so a bundle that passes one argument
+    // is still accepted. The function returns its value rather than taking a
+    // Promise: the stager blocks this queue per export anyway, and a trailing
+    // Promise parameter would stop the argument before it counting as
+    // optional.
+    AsyncFunction("stage") { (assets: [[String: String]], options: StageOptionsRecord?) -> [String: Any] in
       let reqs = assets.compactMap { a -> (localId: String, kind: String)? in
         guard let id = a["localId"] else { return nil }
         return (id, a["kind"] ?? "original")
       }
-      AssetStager.stage(reqs, into: BackgroundUploadStore.shared) { staged, failed in
-        let result: [String: Any] = [
-          "staged": staged.map { s -> [String: Any] in
-            ["localId": s.localId, "kind": s.kind, "path": s.path, "size": s.size, "filename": s.filename, "mime": s.mime]
-          },
-          "failed": failed.map { ["localId": $0.localId, "kind": $0.kind, "reason": $0.reason] },
-        ]
-        promise.resolve(result)
-      }
+      let outcome = AssetStager.stage(reqs, options: options?.options() ?? StageOptions(), into: BackgroundUploadStore.shared)
+      return [
+        "staged": outcome.staged.map { s -> [String: Any] in
+          ["localId": s.localId, "kind": s.kind, "path": s.path, "size": s.size, "filename": s.filename, "mime": s.mime, "elapsedMs": s.elapsedMs]
+        },
+        "failed": outcome.failed.map { ["localId": $0.localId, "kind": $0.kind, "reason": $0.reason] },
+      ]
     }.runOnQueue(stageQueue)
   }
 }

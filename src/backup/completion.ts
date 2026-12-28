@@ -1,6 +1,7 @@
 import { useUploadStore } from "@/upload/store";
 import { t } from "@/lib/i18n";
-import { getAsset, setStatus } from "./ledger";
+import { getAsset, setStatus, requeueToPending } from "./ledger";
+import { classifyOutcome, type Outcome } from "./transport/outcomes";
 import { recordFingerprint } from "./api";
 import { queueDeleteAfterBackup } from "./cleanup";
 import { useBackupRun } from "./runState";
@@ -27,6 +28,23 @@ const processing = new Set<string>();
 // fresh settle (done/error) after the retry IS handled again.
 const lastActed = new Map<string, "done" | "error">();
 let unsubscribe: (() => void) | null = null;
+// The handlers still writing: an item leaves the pump before its ledger row
+// says how it ended.
+const recording = new Set<Promise<void>>();
+
+function track(p: Promise<void>): void {
+  const done: Promise<void> = p.catch(() => {}).finally(() => { recording.delete(done); });
+  recording.add(done);
+}
+
+/**
+ * Resolves once every upload that has ended so far is in the ledger. Asked by
+ * whoever reads the ledger, or lets the process go, right after the pump has
+ * drained. Never rejects.
+ */
+export async function whenCompletionsRecorded(): Promise<void> {
+  while (recording.size > 0) await Promise.all([...recording]);
+}
 
 export function registerBackupUpload(uploadId: string, workspaceId: string, localId: string): void {
   registry.set(uploadId, { workspaceId, localId });
@@ -167,7 +185,7 @@ async function handleDone(uploadId: string, info: BackupUploadInfo, fileId: stri
   }
 }
 
-async function handleError(uploadId: string, info: BackupUploadInfo, error: string): Promise<void> {
+async function handleError(uploadId: string, info: BackupUploadInfo, error: string, failure?: Outcome): Promise<void> {
   // NOTE: do NOT delete the registry entry here. The globally-mounted upload
   // dock (Phase 2c) lets the user Retry any errored item, including `bk_`
   // backup uploads - a retry re-arms the same upload id via the upload
@@ -179,7 +197,19 @@ async function handleError(uploadId: string, info: BackupUploadInfo, error: stri
   // runBackup to re-upload a duplicate. The `lastActed` transition guard
   // below is what prevents re-running this handler on repeat "error" emits.
   try {
-    await setStatus(info.workspaceId, info.localId, "error", { lastError: error, incAttempts: true });
+    // What the failure says decides what the row pays: a lost connection, a
+    // timeout or a server that was busy is the transport's doing, and the row
+    // goes back to pending with the reason and no charge. A failure that is
+    // about the file (or an answer nobody can read) costs the try, as before.
+    // The pump read the error it caught; the text is what is left without one.
+    const o = failure ?? classifyOutcome({ source: "pump", message: error });
+    if (o.verdict === "wait") {
+      await requeueToPending(info.workspaceId, info.localId, error, {
+        charge: false, reason: o.reason, until: o.holdMs ? Date.now() + o.holdMs : null, code: o.reason,
+      });
+    } else {
+      await setStatus(info.workspaceId, info.localId, "error", { lastError: error, errorCode: o.reason, incAttempts: true });
+    }
   } finally {
     // In a finally for the same reason handleDone's is: a rejected ledger write
     // (a locked database) must not leave the run card stuck "Backing up" and
@@ -201,7 +231,7 @@ export function ensureBackupCompletionSubscribed(): void {
         // an unhandled rejection has nowhere to go. The ledger write is the
         // only thing that can throw, both handlers settle the run in a
         // `finally`, and the item's own row already shows the outcome.
-        void handleDone(it.id, info, it.fileId, { localSize: it.size, serverSize: it.uploadedBytes ?? null, uri: it.uri }).catch(() => {});
+        track(handleDone(it.id, info, it.fileId, { localSize: it.size, serverSize: it.uploadedBytes ?? null, uri: it.uri }));
       } else if (it.status === "error" || (it.status === "done" && !it.fileId)) {
         // A "done" item with no usable fileId can't be recorded - treat it as
         // an error so it retries on the next runBackup instead of silently
@@ -209,7 +239,7 @@ export function ensureBackupCompletionSubscribed(): void {
         if (lastActed.get(it.id) === "error") continue;
         lastActed.set(it.id, "error");
         const message = it.status === "done" ? t("backup.error.uploadCompletedWithoutAFileId") : (it.error ?? t("common.error.uploadFailed"));
-        void handleError(it.id, info, message).catch(() => {});
+        track(handleError(it.id, info, message, it.status === "error" ? it.failure : undefined));
       } else {
         // Non-terminal status (queued/uploading) - e.g. a retry re-armed the
         // item. Clear the guard so the next done/error settle is handled.

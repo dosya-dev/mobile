@@ -36,6 +36,21 @@ jest.mock("../../modules/dosya-background-upload", () => ({
   backgroundUploadNative: () => (mockNativePresent.value ? mockNative : null),
 }));
 jest.mock("@/ui/toast", () => ({ toast: jest.fn() }));
+// The phone's own settings that stop background work. Healthy by default
+// (charger on, Low Power Mode off, no blocks, not a Samsung) so every
+// pre-existing spec sees no platform row; individual tests flip them.
+jest.mock("expo-battery", () => ({
+  BatteryState: { UNKNOWN: 0, UNPLUGGED: 1, CHARGING: 2, FULL: 3 },
+  isLowPowerModeEnabledAsync: jest.fn(async () => false),
+  getPowerStateAsync: jest.fn(async () => ({ batteryLevel: 0.9, batteryState: 2, lowPowerMode: false })),
+}));
+jest.mock("expo-device", () => ({ manufacturer: "Apple", brand: "Apple", modelName: "iPhone 16" }));
+const mockOpenBatterySettings = jest.fn(async () => undefined);
+jest.mock("../../modules/dosya-personas-background", () => ({
+  backgroundBlocks: jest.fn(async () => []),
+  openAppSettings: jest.fn(async () => undefined),
+  openBatterySettings: () => mockOpenBatterySettings(),
+}));
 jest.mock("@/backup/scanner", () => ({
   isPhotoAccessLimited: jest.fn(async () => false),
   countLibraryAssets: jest.fn(async () => 120),
@@ -117,6 +132,9 @@ import { startMediaChangeListener } from "@/backup/background";
 import { useAuthStore } from "@/auth/authStore";
 import { readOnboarding, writeOnboarding } from "@/onboarding/onboardingState";
 import { useOnboardingRefresh } from "@/onboarding/onboardingRefresh";
+import { getBackupHistory } from "@/backup/history";
+import { isLowPowerModeEnabledAsync } from "expo-battery";
+import { backgroundBlocks, openAppSettings } from "../../modules/dosya-personas-background";
 
 const transport = jest.requireMock("@/backup/transport/backgroundTransport") as { queuedJobCount: jest.Mock };
 
@@ -235,14 +253,47 @@ describe("BackupScreen", () => {
     expect(clearManualStop).toHaveBeenCalled();
   });
 
-  it("shows Ready status when idle with auto-backup off, Protected when on", async () => {
+  it("shows Ready status when idle with auto-backup off, and still Ready with files left when on", async () => {
     const { unmount } = render(<BackupScreen />);
     expect(await screen.findByTestId("engine-status")).toHaveTextContent("Ready");
     unmount();
 
+    // Library 120, 5 uploaded: 114 are still to send. Auto-backup being on
+    // does not make that "Protected".
     useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true } });
     render(<BackupScreen />);
-    expect(await screen.findByTestId("engine-status")).toHaveTextContent("Protected");
+    expect(await screen.findByTestId("engine-status")).toHaveTextContent("Ready");
+    expect(screen.getByTestId("engine-status")).not.toHaveTextContent("Protected");
+  });
+
+  it("shows Protected only once nothing is left to send", async () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true } });
+    (countByStatus as jest.Mock).mockResolvedValue({ pending: 0, queued: 0, uploaded: 5, skipped_large: 0, error: 0, waiting: 0 });
+    (countLibraryAssets as jest.Mock).mockResolvedValue(5);
+    try {
+      render(<BackupScreen />);
+      expect(await screen.findByTestId("engine-status")).toHaveTextContent("Protected");
+      expect(screen.getByTestId("count-pending")).toHaveTextContent("0");
+    } finally {
+      (countByStatus as jest.Mock).mockResolvedValue({ pending: 2, queued: 0, uploaded: 5, skipped_large: 0, error: 1 });
+      (countLibraryAssets as jest.Mock).mockResolvedValue(120);
+    }
+  });
+
+  it("reads Waiting, with the reason, while idle rows are held, and shows the waiting figure", async () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true } });
+    (countByStatus as jest.Mock).mockResolvedValue({ pending: 12, queued: 0, uploaded: 5, skipped_large: 0, error: 1, waiting: 12 });
+    // Wi-Fi only with the phone on mobile data: the hold the screen can name.
+    usePacing.setState({ connected: true, onWifi: false });
+    try {
+      render(<BackupScreen />);
+      expect(await screen.findByTestId("engine-status")).toHaveTextContent("Waiting for Wi-Fi");
+      expect(screen.getByTestId("count-waiting")).toHaveTextContent("12");
+      // Waiting rides inside the count-down, never beside it.
+      expect(screen.getByTestId("count-pending")).toHaveTextContent("114");
+    } finally {
+      (countByStatus as jest.Mock).mockResolvedValue({ pending: 2, queued: 0, uploaded: 5, skipped_large: 0, error: 1 });
+    }
   });
 
   // A workspace's location is chosen once, when it is created, and every file
@@ -753,16 +804,79 @@ describe("BackupScreen - resumable setup row", () => {
 });
 
 describe("BackupScreen - background uploads", () => {
-  it("explains the background state while jobs are queued", async () => {
+  it("says no background run has happened rather than claiming one, while jobs are queued", async () => {
+    // The history mock holds runs the user started (no window kind), so the
+    // honest line is that nothing ran in the background tonight.
     transport.queuedJobCount.mockResolvedValue(3);
     render(<BackupScreen />);
-    expect(await screen.findByTestId("backup-background-hint")).toHaveTextContent(/Uploading in the background/);
+    expect(await screen.findByTestId("backup-background-hint")).toHaveTextContent("No background run yet tonight.");
   });
-  it("hides it when nothing is queued", async () => {
+  it("reports the last background window from the run history", async () => {
+    transport.queuedJobCount.mockResolvedValue(3);
+    (getBackupHistory as jest.Mock).mockResolvedValueOnce([
+      { id: "run_bg", workspace_name: "Personal", uploaded: 30, deduped: 0, skipped_large: 0, failed: 0, at: Math.floor(Date.now() / 1000) - 3600, window_kind: "relaunch", settled: 24 },
+    ]);
+    render(<BackupScreen />);
+    expect(await screen.findByTestId("backup-background-hint")).toHaveTextContent(/^Last background run .*, 24 files\.$/);
+  });
+  it("hides it when nothing is queued and auto-backup is off", async () => {
     transport.queuedJobCount.mockResolvedValue(0);
     render(<BackupScreen />);
     await screen.findByTestId("count-uploaded");
     expect(screen.queryByTestId("backup-background-hint")).toBeNull();
+  });
+  it("shows it with auto-backup on and files left, since the night's work is the question", async () => {
+    useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true } });
+    render(<BackupScreen />);
+    expect(await screen.findByTestId("backup-background-hint")).toHaveTextContent("No background run yet tonight.");
+  });
+});
+
+describe("BackupScreen - what the phone's settings do to the night", () => {
+  it("asks the user to plug in when files are left and the charger is off, with the honest count", async () => {
+    usePacing.setState({ charging: false });
+    render(<BackupScreen />);
+    const row = await screen.findByTestId("attention-plug-in-tonight");
+    expect(row).toHaveTextContent(/Plug in tonight/);
+    expect(row).toHaveTextContent(/5 of 120 uploaded\. Plug in tonight on Wi-Fi and we carry on while you sleep\./);
+  });
+
+  it("raises no plug-in row while charging", async () => {
+    render(<BackupScreen />);
+    await screen.findByTestId("count-uploaded");
+    expect(screen.queryByTestId("attention-plug-in-tonight")).toBeNull();
+  });
+
+  it("names Background App Refresh only when the OS reports it off, and the row opens the app's settings", async () => {
+    (backgroundBlocks as jest.Mock).mockResolvedValue(["refreshOff"]);
+    try {
+      render(<BackupScreen />);
+      const row = await screen.findByTestId("attention-background-refresh-off");
+      expect(row).toHaveTextContent(/only upload while the app is open/);
+      fireEvent.press(row);
+      expect(openAppSettings).toHaveBeenCalledWith("refreshOff");
+    } finally {
+      (backgroundBlocks as jest.Mock).mockResolvedValue([]);
+    }
+  });
+
+  it("explains Low Power Mode from the battery reading", async () => {
+    (isLowPowerModeEnabledAsync as jest.Mock).mockResolvedValue(true);
+    try {
+      render(<BackupScreen />);
+      expect(await screen.findByTestId("attention-low-power-mode")).toHaveTextContent(/Low Power Mode pauses background uploads/);
+    } finally {
+      (isLowPowerModeEnabledAsync as jest.Mock).mockResolvedValue(false);
+    }
+  });
+
+  it("says nothing about the phone's settings when the readings fail", async () => {
+    (backgroundBlocks as jest.Mock).mockRejectedValueOnce(new Error("no native module"));
+    (isLowPowerModeEnabledAsync as jest.Mock).mockRejectedValueOnce(new Error("unavailable"));
+    render(<BackupScreen />);
+    await screen.findByTestId("count-uploaded");
+    expect(screen.queryByTestId("attention-background-refresh-off")).toBeNull();
+    expect(screen.queryByTestId("attention-low-power-mode")).toBeNull();
   });
 });
 

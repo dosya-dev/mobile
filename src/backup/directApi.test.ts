@@ -4,15 +4,17 @@ jest.mock("@/api", () => ({
   ApiError: class ApiError extends Error {
     status: number;
     code?: string;
-    constructor(message: string, status: number, code?: string) {
+    retryAfterS?: number;
+    constructor(message: string, status: number, code?: string, retryAfterS?: number) {
       super(message);
       this.status = status;
       this.code = code;
+      this.retryAfterS = retryAfterS;
     }
   },
 }));
 
-import { initBatch, completeDirect, DirectUnavailableError, isInitBatchOutage } from "./directApi";
+import { initBatch, completeDirect, DirectUnavailableError, isInitBatchOutage, WritesPausedError, isWritesPaused, writesPausedRetryAfterS, WRITES_PAUSED_MARKER } from "./directApi";
 import { ApiError } from "@/api";
 
 beforeEach(() => mockApiRequest.mockReset());
@@ -32,6 +34,15 @@ describe("initBatch", () => {
       body: { workspace_id: "w1", files: [expect.objectContaining({ client_ref: "a" })] },
     });
     expect(out.uploads[0].session_id).toBe("upl_1");
+  });
+
+  it("passes an abort signal through to the request, and sends none when not given", async () => {
+    mockApiRequest.mockResolvedValue({ ok: true, uploads: [], refused: [] });
+    const controller = new AbortController();
+    await initBatch("w1", [], { signal: controller.signal });
+    expect(mockApiRequest).toHaveBeenLastCalledWith("/api/upload/init-batch", expect.objectContaining({ signal: controller.signal }));
+    await initBatch("w1", []);
+    expect(mockApiRequest.mock.calls[1][1]).not.toHaveProperty("signal");
   });
 
   it("slices the entry list to the 200 batch cap", async () => {
@@ -78,6 +89,44 @@ describe("isInitBatchOutage", () => {
     expect(isInitBatchOutage(new TypeError("fetch blew up"))).toBe(true);
     expect(isInitBatchOutage(new ApiError("Bad request", 400, "bad_input"))).toBe(false);
     expect(isInitBatchOutage(new DirectUnavailableError())).toBe(false);
+  });
+
+  // A planned pause of writes is answered 503 with a time. Counting it as an
+  // outage parked the workspace on the in-process path for the whole process.
+  it("does not count a paused-writes 503, whichever way the server marks it", () => {
+    expect(isInitBatchOutage(new ApiError("Service temporarily unavailable", 503, "writes_paused"))).toBe(false);
+    expect(isInitBatchOutage(new ApiError(`refused: ${WRITES_PAUSED_MARKER}`, 503))).toBe(false);
+    expect(isInitBatchOutage(new ApiError("Service temporarily unavailable", 503, undefined, 60))).toBe(false);
+    expect(isInitBatchOutage(new WritesPausedError(60))).toBe(false);
+    // A 503 that says nothing about a time is still an outage.
+    expect(isInitBatchOutage(new ApiError("Service temporarily unavailable", 503))).toBe(true);
+    // Retry-After on a 429 is rate limiting, not a pause.
+    expect(isWritesPaused(new ApiError("Too many requests", 429, undefined, 4))).toBe(false);
+  });
+});
+
+describe("writes paused", () => {
+  it("initBatch turns a paused-writes 503 into a WritesPausedError carrying the server's Retry-After", async () => {
+    mockApiRequest.mockRejectedValueOnce(new ApiError("Service temporarily unavailable", 503, "writes_paused", 90));
+    const err = await initBatch("w1", []).catch((e) => e);
+    expect(err).toBeInstanceOf(WritesPausedError);
+    expect(err.retryAfterS).toBe(90);
+  });
+
+  it("falls back to the server's usual pause length when no Retry-After came", async () => {
+    mockApiRequest.mockRejectedValueOnce(new ApiError(`refused: ${WRITES_PAUSED_MARKER}`, 503));
+    const err = await initBatch("w1", []).catch((e) => e);
+    expect(err).toBeInstanceOf(WritesPausedError);
+    expect(err.retryAfterS).toBe(60);
+    expect(writesPausedRetryAfterS(new ApiError("x", 503, "writes_paused"))).toBe(60);
+    expect(writesPausedRetryAfterS(new ApiError("x", 503, "writes_paused", 15))).toBe(15);
+  });
+
+  it("leaves an ordinary 503 as the ApiError it was", async () => {
+    mockApiRequest.mockRejectedValueOnce(new ApiError("Server error", 503));
+    const err = await initBatch("w1", []).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).not.toBeInstanceOf(WritesPausedError);
   });
 });
 

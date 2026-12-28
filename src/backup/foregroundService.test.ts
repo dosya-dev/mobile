@@ -4,7 +4,7 @@ jest.mock("expo-modules-core", () => ({
   requireOptionalNativeModule: jest.fn(() => (mockNativePresent ? mockNative : null)),
 }));
 
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import {
   startBackupService, startBackupServiceSoon, flushPendingBackupService, updateBackupService, stopBackupService,
   isBackupServiceAvailable, SERVICE_START_DELAY_MS,
@@ -13,13 +13,17 @@ import {
 const setOS = (os: string) => { (Platform as unknown as { OS: string }).OS = os; };
 const originalOS = Platform.OS;
 
+const setAppState = (state: string) => { (AppState as unknown as { currentState: string }).currentState = state; };
+const originalAppState = AppState.currentState;
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockNativePresent = true;
   setOS("android");
+  setAppState("active");
 });
 
-afterAll(() => setOS(originalOS));
+afterAll(() => { setOS(originalOS); setAppState(originalAppState); });
 
 describe("backup foreground service", () => {
   it("starts the native service on Android", () => {
@@ -123,5 +127,63 @@ describe("a check does not raise the notification unless it lasts", () => {
     startBackupServiceSoon("Looking for new photos");
     jest.advanceTimersByTime(SERVICE_START_DELAY_MS * 2);
     expect(mockNative.start).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Android refuses a foreground-service start from the background, and a
+// start that does get through from a headless process raises a "Backing up"
+// notification nothing ever takes down.
+describe("no service is started from the background", () => {
+  beforeEach(() => { jest.useFakeTimers(); stopBackupService(); jest.clearAllMocks(); });
+  afterEach(() => { stopBackupService(); jest.useRealTimers(); });
+
+  it("a headless run never schedules the delayed start", () => {
+    setAppState("background");
+    startBackupServiceSoon("Looking for new photos");
+    jest.advanceTimersByTime(SERVICE_START_DELAY_MS * 2);
+    expect(mockNative.start).not.toHaveBeenCalled();
+    // Nor is there anything to bring forward on the way out.
+    flushPendingBackupService();
+    expect(mockNative.start).not.toHaveBeenCalled();
+  });
+
+  it("a progress update from the background neither starts the service nor posts a notification", () => {
+    setAppState("background");
+    updateBackupService("Backing up 3 items", 0.1);
+    expect(mockNative.start).not.toHaveBeenCalled();
+    expect(mockNative.update).not.toHaveBeenCalled();
+  });
+
+  it("a service started in the foreground keeps taking progress after the app leaves it", () => {
+    startBackupService("Backing up");
+    setAppState("background");
+    updateBackupService("Backing up 3 items", 0.5);
+    expect(mockNative.update).toHaveBeenCalledWith("Backing up 3 items", 50);
+  });
+
+  it("the delayed start still fires for a run that began in the foreground", () => {
+    startBackupServiceSoon("Looking for new photos");
+    jest.advanceTimersByTime(SERVICE_START_DELAY_MS + 10);
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a start the native side refused", () => {
+  beforeEach(() => { stopBackupService(); jest.clearAllMocks(); });
+
+  it("is not counted as started, so the next progress update asks again in the foreground", () => {
+    mockNative.start.mockReturnValueOnce(false);
+    startBackupService("Backing up");
+    mockNative.start.mockReturnValueOnce(true);
+    updateBackupService("Backing up 2 items", 0.2);
+    expect(mockNative.start).toHaveBeenCalledTimes(2);
+    expect(mockNative.update).toHaveBeenCalledWith("Backing up 2 items", 20);
+  });
+
+  it("gets no progress update when the start it asked for was refused too", () => {
+    mockNative.start.mockReturnValueOnce(false);
+    updateBackupService("Backing up 2 items", 0.2);
+    expect(mockNative.start).toHaveBeenCalledTimes(1);
+    expect(mockNative.update).not.toHaveBeenCalled();
   });
 });

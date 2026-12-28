@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { router } from "expo-router";
 import { Text } from "@/ui/Text";
@@ -60,8 +60,12 @@ export function ActivityFeed({
 }) {
   const t = useT();
   const { tokens } = useColorTheme();
-  const pager = usePager(history.length, HISTORY_PAGE_SIZE);
-  const shown = history.slice(pager.from, pager.to);
+  // A background wake is recorded too, but it is not an upload run: what it
+  // did is the "Last background run" line, and listed here a quiet night
+  // would read as dozens of runs that found nothing.
+  const runs = useMemo(() => history.filter((r) => r.window_kind == null), [history]);
+  const pager = usePager(runs.length, HISTORY_PAGE_SIZE);
+  const shown = runs.slice(pager.from, pager.to);
   const uploading = items.filter((i) => i.status === "uploading");
   const queued = items.filter((i) => i.status === "queued").length;
   const errored = items.filter((i) => i.status === "error");
@@ -115,7 +119,7 @@ export function ActivityFeed({
           ) : null}
         </View>
       ) : null}
-      {history.length === 0 ? (
+      {runs.length === 0 ? (
         <View testID="backup-history">
           <InlineEmptyState
             testID="backup-history-empty"

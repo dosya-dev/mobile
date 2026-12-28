@@ -57,15 +57,30 @@ export function resolveBackupDestinations(activeId: string | null, settings: Bac
 
 const SETTINGS_KEY = "dosya.backup.settings";
 const LAST_RUN_KEY = "dosya.backup.lastRun";
+/** The app version whose launch pass has already healed the ledger's
+ * platform-caused failures. See orchestrator.ts healRetiredRowsOnce. */
+const HEALED_VERSION_KEY = "dosya.backup.healedVersion";
 
 /** In-flight hydrate, shared by concurrent callers. See `hydrate` below. */
-let hydrateP: Promise<void> | null = null;
+let hydrateP: Promise<HydrateResult> | null = null;
+
+/**
+ * `ready`: the settings in memory are the persisted ones (or a fresh install's
+ * defaults). `locked`: the store could not be read - on iOS, a phone that has
+ * not been unlocked since it booted - and the in-memory defaults say nothing
+ * about what the user chose. A caller that would otherwise read `autoBackup`
+ * must treat `locked` as "unknown", never as "off".
+ */
+export type HydrateResult = "ready" | "locked";
 
 interface BackupSettingsState {
   settings: BackupSettings;
   /** False until the persisted settings have been read into this process. */
   hydrated: boolean;
-  hydrate: () => Promise<void>;
+  /** True when the last hydrate could not read the store. Cleared by the next
+   * hydrate that can. Meaningful only while `hydrated` is false. */
+  locked: boolean;
+  hydrate: () => Promise<HydrateResult>;
   update: (patch: Partial<BackupSettings>) => Promise<void>;
   updateFilters: (patch: Partial<BackupFilters>) => Promise<void>;
 }
@@ -73,6 +88,7 @@ interface BackupSettingsState {
 export const useBackupSettings = create<BackupSettingsState>((set, get) => ({
   settings: { ...DEFAULT_BACKUP_SETTINGS },
   hydrated: false,
+  locked: false,
   /**
    * Load persisted settings. Callers must not assume a React tree has already
    * done this: the background task can run headless from a cold start, and
@@ -85,10 +101,10 @@ export const useBackupSettings = create<BackupSettingsState>((set, get) => ({
    * value with the stale persisted one.
    */
   hydrate: async () => {
-    if (get().hydrated) return;
+    if (get().hydrated) return "ready";
     // Memoised so concurrent callers (startup effect + a headless run firing at
     // the same moment) share ONE read instead of racing two.
-    const attempt = (hydrateP ??= (async () => {
+    const attempt = (hydrateP ??= (async (): Promise<HydrateResult> => {
       let raw: string | null;
       try {
         raw = await getItem(SETTINGS_KEY);
@@ -99,15 +115,18 @@ export const useBackupSettings = create<BackupSettingsState>((set, get) => ({
         // memoised here would fail every later hydrate() for the life of the
         // process (the next headless run, the Backup tab coming back to the
         // foreground) and read as "auto-backup off" until the app was killed.
+        // The caller is told, so the defaults are not mistaken for a choice.
         hydrateP = null;
-        return;
+        set({ locked: true });
+        return "locked";
       }
+      set({ locked: false });
       if (!raw) {
         // Nothing persisted - a fresh install. Keep whatever is in memory
         // (defaults at startup) but mark filters migrated: the one-time card is
         // for upgrades, and a brand new install has nothing to be warned about.
         set({ settings: { ...get().settings, filtersMigrated: true }, hydrated: true });
-        return;
+        return "ready";
       }
       try {
         const parsed = JSON.parse(raw) as Partial<BackupSettings>;
@@ -125,8 +144,9 @@ export const useBackupSettings = create<BackupSettingsState>((set, get) => ({
         // Corrupt value - fall back to defaults.
       }
       set({ hydrated: true });
+      return "ready";
     })());
-    await attempt;
+    return await attempt;
   },
   update: async (patch) => {
     const next = { ...get().settings, ...patch };
@@ -193,20 +213,43 @@ export async function setLastRunAt(unixSeconds: number): Promise<void> {
   }
 }
 
+/**
+ * The app version whose first unbounded run already reset the ledger rows
+ * that platform failures had retired, or null when none has. Unreadable
+ * (locked) reads as null: the heal is idempotent, running it twice costs one
+ * UPDATE.
+ */
+export async function getHealedVersion(): Promise<string | null> {
+  try {
+    return await getItem(HEALED_VERSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export async function setHealedVersion(version: string): Promise<void> {
+  try {
+    await setItem(HEALED_VERSION_KEY, version);
+  } catch {
+    // Best-effort: the next unbounded run heals again, which changes nothing.
+  }
+}
+
 /** Account purge (sign-out): back to defaults, nothing persisted. */
 export async function resetBackupSettings(): Promise<void> {
   // Stays `hydrated: true` - defaults ARE the correct state for a signed-out
   // process, and re-reading the key we just deleted would only flip
   // filtersMigrated back on.
-  useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS }, hydrated: true });
+  useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS }, hydrated: true, locked: false });
   hydrateP = null;
   await deleteItem(SETTINGS_KEY);
   await deleteItem(LAST_RUN_KEY);
+  await deleteItem(HEALED_VERSION_KEY);
 }
 
 // Test hook: lets specs simulate a fresh process (see uploadBlock for the same
 // pattern). Not used in app code.
 export function __resetBackupSettingsHydration(): void {
   hydrateP = null;
-  useBackupSettings.setState({ hydrated: false });
+  useBackupSettings.setState({ hydrated: false, locked: false });
 }

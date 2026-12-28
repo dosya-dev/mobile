@@ -1,4 +1,4 @@
-import { deriveEngineStatus, engineLabel } from "./engineStatus";
+import { deriveEngineStatus, engineLabel, waitingReasonLabel } from "./engineStatus";
 
 describe("deriveEngineStatus", () => {
   it("maps engine state to a status word", () => {
@@ -49,6 +49,7 @@ describe("engineLabel", () => {
     ["paused", "Paused"],
     ["protected", "Protected"],
     ["ready", "Ready"],
+    ["waiting", "Waiting"],
   ] as const)("labels %s as %s", (status, label) => {
     expect(engineLabel(status)).toBe(label);
   });
@@ -56,6 +57,43 @@ describe("engineLabel", () => {
   it("says what a held run is waiting for", () => {
     expect(engineLabel("holding", "waiting for Wi-Fi")).toBe("Paused - waiting for Wi-Fi");
     expect(engineLabel("holding", null)).toBe("Paused");
+  });
+
+  it("names why idle rows are held, in the user's words, never as a raw code", () => {
+    expect(engineLabel("waiting", null, "waiting for Wi-Fi")).toBe("Waiting for Wi-Fi");
+    expect(engineLabel("waiting", null, "waiting for charger")).toBe("Waiting for the charger");
+    expect(engineLabel("waiting", null, "expired_link")).toBe("Upload link expired, we will ask dosya's servers for a new one");
+    expect(engineLabel("waiting", null, "busy")).toBe("Paused by dosya's servers for a moment, retrying");
+    expect(engineLabel("waiting", null, "writes_paused")).toBe("Paused by dosya's servers for a moment, retrying");
+    expect(engineLabel("waiting", null, "some_new_code")).toBe("Waiting");
+    expect(engineLabel("waiting", null, null)).toBe("Waiting");
+    expect(waitingReasonLabel("transport")).toBeNull();
+  });
+});
+
+// "Protected" with a tick, over a library with files still to send, was the
+// single most misleading word on the screen. It is earned by an empty
+// count-down, not by auto-backup being switched on.
+describe("deriveEngineStatus - Protected means nothing is left", () => {
+  const idle = { phase: "idle" as const, hasActiveUploads: false, blocked: false, autoBackup: true, unverified: false };
+  it("is Protected only when pending, queued and waiting are all zero", () => {
+    expect(deriveEngineStatus({ ...idle, pending: 0, queued: 0, waiting: 0 })).toBe("protected");
+    expect(deriveEngineStatus({ ...idle, pending: 1 })).toBe("ready");
+    expect(deriveEngineStatus({ ...idle, queued: 1 })).toBe("ready");
+    expect(deriveEngineStatus({ ...idle, pending: 2, waiting: 2 })).toBe("waiting");
+  });
+  it("keeps the old reading for callers that pass no counts", () => {
+    expect(deriveEngineStatus(idle)).toBe("protected");
+  });
+  it("reads Waiting while idle rows are held, below a block or a stop", () => {
+    expect(deriveEngineStatus({ ...idle, waiting: 3 })).toBe("waiting");
+    expect(deriveEngineStatus({ ...idle, waiting: 3, blocked: true })).toBe("paused");
+    expect(deriveEngineStatus({ ...idle, waiting: 3, stoppedWithPending: true })).toBe("stopped");
+    expect(deriveEngineStatus({ ...idle, waiting: 3, autoBackup: false })).toBe("waiting");
+  });
+  it("lets a run in progress win over Waiting", () => {
+    expect(deriveEngineStatus({ ...idle, phase: "uploading", hasActiveUploads: true, waiting: 3 })).toBe("backing-up");
+    expect(deriveEngineStatus({ ...idle, phase: "scanning", waiting: 3 })).toBe("scanning");
   });
 });
 

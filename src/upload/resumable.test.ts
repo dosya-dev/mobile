@@ -630,3 +630,25 @@ describe("parts at once", () => {
     });
   });
 });
+
+describe("a deadline", () => {
+  const init = { ok: true, session_id: "upl_1", upload_url: "/u", resumable: { part_size: TEN_MB, total_parts: 3, part_upload_url: "/part", complete_url: "/complete", status_url: "/status" } };
+
+  it("starts no part past it, lets the one on its way finish, and does not complete the upload", async () => {
+    (apiRequest as jest.Mock).mockResolvedValueOnce(init).mockResolvedValueOnce({ ok: true, uploaded_parts: [], total_parts: 3 });
+    let deadline = Number.POSITIVE_INFINITY;
+    mockServe = () => { deadline = 0; return { status: 201, body: "{}" }; }; // the window closes during part 1
+    const progress: number[] = [];
+    const e = await failure(uploadResumable(bigItem(), "w1", (p) => progress.push(p), { deadlineAt: () => deadline }));
+    expect(e.name).toBe("UploadWindowClosedError");
+    expect(mockPuts.map((p) => p.part)).toEqual([1]);
+    expect(progress).toEqual([1 / 3]);
+    expect(calls()).not.toContain("/complete");
+    expect(mockDisk.size).toBe(0);
+  });
+
+  it("still completes when every part was up before it", async () => {
+    (apiRequest as jest.Mock).mockResolvedValueOnce(init).mockResolvedValueOnce({ ok: true, uploaded_parts: [1, 2, 3], total_parts: 3 }).mockResolvedValueOnce({ ok: true, file: { id: "file_big" } });
+    await expect(uploadResumable(bigItem(), "w1", () => {}, { deadlineAt: () => 0 })).resolves.toBe("file_big");
+  });
+});
