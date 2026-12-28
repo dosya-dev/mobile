@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Panaudota {usedSize} iš {totalSize}",
   "backup.label.waiting": "Laukiama",
   "backup.label.whatGetsBackedUp": "Kas įtraukiama į kopiją",
+  "backup.label.whileTheAppWasClosed": "Kol programėlė buvo uždaryta",
   "backup.label.wiFiOnly": "Tik per Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktyvi)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Kuriama kopija į {workspaceName}",

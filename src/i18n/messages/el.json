@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Σε χρήση: {usedSize} από {totalSize}",
   "backup.label.waiting": "Σε αναμονή",
   "backup.label.whatGetsBackedUp": "Τι αποθηκεύεται",
+  "backup.label.whileTheAppWasClosed": "Όσο η εφαρμογή ήταν κλειστή",
   "backup.label.wiFiOnly": "Μόνο Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (ενεργός)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Αντίγραφο σε {workspaceName}",

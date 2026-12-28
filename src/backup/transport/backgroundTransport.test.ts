@@ -52,7 +52,7 @@ jest.mock("../directApi", () => {
 jest.mock("../fingerprint", () => ({ computeFingerprint: jest.fn(async (uri: string) => `fp:${uri}`) }));
 jest.mock("../api", () => ({ checkFingerprints: jest.fn(async () => ({})), resignDirect: jest.fn(async () => ({ uploads: [], refused: [] })) }));
 jest.mock("@/lib/keychain", () => ({ getItem: jest.fn(async () => null), setItem: jest.fn(async () => {}), deleteItem: jest.fn(async () => {}) }));
-jest.mock("../folders", () => ({ resolveBackupFolder: jest.fn(async () => "fld_1") }));
+jest.mock("../folders", () => ({ resolveBackupFolder: jest.fn(async () => "fld_1"), forgetFolderIfGone: async () => {} }));
 jest.mock("../livePhoto", () => ({
   livePhotoLedgerId: (id: string) => `${id}#video`,
   isLivePhotoLedgerId: (id: string) => id.endsWith("#video"),
@@ -60,7 +60,7 @@ jest.mock("../livePhoto", () => ({
 }));
 jest.mock("../cleanup", () => ({ queueDeleteAfterBackup: jest.fn() }));
 jest.mock("../scanner", () => ({ hasPhotoAccess: jest.fn(async () => true) }));
-jest.mock("@/upload/controller", () => ({ isFatalUploadError: (m: string) => /storage limit/i.test(m) }));
+jest.mock("@/upload/controller", () => ({ isFatalUploadError: (m: string, code?: string) => code === "quota_exceeded" || /storage limit/i.test(m) }));
 
 import {
   queueNextBatch, settleFinishedJobs, cancelQueuedJobs, reconcileQueuedRows, clearBackgroundUploads,
@@ -294,11 +294,11 @@ describe("queueNextBatch", () => {
       { workspace_id: "w1", local_id: "y", filename: "y.jpg", created_at: 2, attempts: 0 },
     ]);
     native.stage.mockResolvedValueOnce({ staged: [{ localId: "y", kind: "original", path: "/s/y.jpg", size: 1, filename: "y.jpg", mime: "image/jpeg" }], failed: [{ localId: "x", kind: "original", reason: "empty" }] });
-    api.initBatch.mockResolvedValueOnce({ uploads: [], refused: [{ client_ref: "y", error: "You've reached your storage limit", code: "quota" }] });
+    api.initBatch.mockResolvedValueOnce({ uploads: [], refused: [{ client_ref: "y", error: "You've used 10 GB of 10 GB across all your workspaces.", code: "quota_exceeded" }] });
     const out = await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY });
     expect(out.unreadable).toBe(1);
     expect(ledger.setStatus).toHaveBeenCalledWith("w1", "x", "error", { lastError: "This file is empty on this device", incAttempts: true });
-    expect(useUploadBlock.getState().reason).toMatch(/storage limit/);
+    expect(useUploadBlock.getState().reason).toMatch(/10 GB of 10 GB/);
     expect(native.removeStaged).toHaveBeenCalledWith(["/s/y.jpg"]);
   });
 

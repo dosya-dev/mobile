@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{usedSize} / {totalSize} 已使用",
   "backup.label.waiting": "等待中",
   "backup.label.whatGetsBackedUp": "備份內容",
+  "backup.label.whileTheAppWasClosed": "在 App 關閉期間",
   "backup.label.wiFiOnly": "僅限 Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true {（使用中）} other {}}",
   "backup.status.backingUpToWorkspaceName": "備份至 {workspaceName}",

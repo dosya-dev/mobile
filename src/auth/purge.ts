@@ -8,6 +8,7 @@ import { stopBackup } from "@/backup/orchestrator";
 import { clearLedger } from "@/backup/ledger";
 import { clearBackgroundUploads } from "@/backup/transport/backgroundTransport";
 import { forgetHostUpload } from "@/backup/hostUpload";
+import { forgetWorkerLink } from "@/backup/workerLink";
 import { clearHistory } from "@/backup/history";
 import { resetBackupSettings } from "@/backup/settings";
 import { syncBackupReminders } from "@/backup/reminders";
@@ -156,6 +157,9 @@ export async function purgeAccountData(accountId: string | null): Promise<void> 
     // credentials gone. Its token was revoked before the session was dropped
     // (startAutoBackupTriggers), which is too late to do here.
     () => forgetHostUpload(),
+    // Android's backup worker runs without the app as well: its copy of the
+    // settings and its session go before the ledger it reads.
+    () => forgetWorkerLink(),
     // Not implied by stopBackup: this is account state, and a "back up over
     // mobile data this time" grant must never be inherited by the next
     // account signing in on this device.

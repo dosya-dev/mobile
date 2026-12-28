@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Занято {usedSize} из {totalSize}",
   "backup.label.waiting": "Ожидают",
   "backup.label.whatGetsBackedUp": "Что включать в копию",
+  "backup.label.whileTheAppWasClosed": "Пока приложение было закрыто",
   "backup.label.wiFiOnly": "Только Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (активно)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Копирование в {workspaceName}",

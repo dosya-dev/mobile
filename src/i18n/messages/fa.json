@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "مصرف: {usedSize} از {totalSize}",
   "backup.label.waiting": "در انتظار",
   "backup.label.whatGetsBackedUp": "موارد پشتیبان‌گیری",
+  "backup.label.whileTheAppWasClosed": "وقتی برنامه بسته بود",
   "backup.label.wiFiOnly": "فقط Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (فعال)} other {}}",
   "backup.status.backingUpToWorkspaceName": "پشتیبان‌گیری در {workspaceName}",

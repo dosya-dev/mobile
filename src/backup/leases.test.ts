@@ -78,3 +78,15 @@ it("ends ten minutes after the window, or an hour from now without one", () => {
   expect(leases.appLeaseUntil(undefined, 1_000)).toBe(1_000 + 60 * MIN);
   expect(leases.appLeaseUntil(Number.POSITIVE_INFINITY, 1_000)).toBe(1_000 + 60 * MIN);
 });
+
+it("knows a row somebody else has in hand, whoever that is", () => {
+  const { leases } = boot();
+  const row = (status: "pending" | "uploaded", lease_owner: string | null, lease_until: number | null) => ({ status, lease_owner, lease_until }) as never;
+  for (const owner of ["ext", "worker"]) {
+    expect(leases.heldElsewhere(row("pending", owner, 11), 10)).toBe(true);
+    expect(leases.heldElsewhere(row("pending", owner, 10), 10)).toBe(false);
+    expect(leases.heldElsewhere(row("uploaded", owner, 11), 10)).toBe(false);
+  }
+  expect(leases.heldElsewhere(row("pending", "app", 11), 10)).toBe(false);
+  expect(leases.heldElsewhere(row("pending", null, null), 10)).toBe(false);
+});

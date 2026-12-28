@@ -2,7 +2,7 @@ import { useUploadStore } from "@/upload/store";
 import type { UploadItem } from "@/upload/types";
 
 jest.mock("./ledger", () => ({
-  getAsset: jest.fn(async (_ws: string, id: string) => ({ local_id: id, fingerprint: "fp_" + id })),
+  getAsset: jest.fn(async (_ws: string, id: string) => ({ local_id: id, fingerprint: "fp_" + id, created_at: 1_700_000_000 })),
   setStatus: jest.fn(async () => {}),
   requeueToPending: jest.fn(async () => {}),
   isLedgerShared: jest.fn(async () => true),
@@ -25,6 +25,7 @@ jest.mock("@/api", () => ({
   },
 }));
 jest.mock("./cleanup", () => ({ queueDeleteAfterBackup: jest.fn() }));
+jest.mock("./folders", () => ({ forgetFolderIfGone: jest.fn(async () => {}) }));
 // `var` (not const): the factory below is hoisted above the imports, so a
 // const would still be in its temporal dead zone when the module is required.
 // eslint-disable-next-line no-var
@@ -44,6 +45,7 @@ import { registerBackupUpload, ensureBackupCompletionSubscribed, __resetBackupCo
 import { setStatus, requeueToPending, releaseLeases, leaseRows, getAssetsBulk } from "./ledger";
 import { startOfBackupUpload } from "@/upload/backupStart";
 import { recordFingerprint } from "./api";
+import { forgetFolderIfGone } from "./folders";
 import { queueDeleteAfterBackup } from "./cleanup";
 import { discardLivePhotoTemp } from "./livePhoto";
 import { maybeWithdrawPolicyOverride } from "@/upload/pacing";
@@ -135,6 +137,8 @@ describe("backup completion subscription", () => {
     expect(setStatus).toHaveBeenCalledWith("w1", "a2", "error", { lastError: "boom", errorCode: "unknown", incAttempts: true });
     expect(requeueToPending).not.toHaveBeenCalled();
     expect(recordFingerprint).not.toHaveBeenCalled();
+    // The folder may be the reason; ./folders reads the text.
+    expect(forgetFolderIfGone).toHaveBeenCalledWith("w1", 1_700_000_000, "boom");
   });
 
   /**

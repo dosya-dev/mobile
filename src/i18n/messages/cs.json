@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Využito: {usedSize} z {totalSize}",
   "backup.label.waiting": "Čeká",
   "backup.label.whatGetsBackedUp": "Co se zálohuje",
+  "backup.label.whileTheAppWasClosed": "Když byla aplikace zavřená",
   "backup.label.wiFiOnly": "Jen Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktivní)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Zálohování do {workspaceName}",

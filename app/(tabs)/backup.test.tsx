@@ -81,6 +81,7 @@ jest.mock("@/backup/orchestrator", () => ({
   isManuallyStopped: jest.fn(() => false),
 }));
 jest.mock("@/backup/history", () => ({
+  NATIVE_WORKER_WINDOW_KIND: "worker-native",
   getBackupHistory: jest.fn(async () => [
     { id: "run_1", workspace_name: "Personal", uploaded: 3, deduped: 1, skipped_large: 0, failed: 0, at: 1710000500 },
     { id: "run_2", workspace_name: null, uploaded: 0, deduped: 0, skipped_large: 0, failed: 2, at: 1709990000 },
@@ -310,6 +311,17 @@ describe("BackupScreen", () => {
   // A workspace's location is chosen once, when it is created, and every file
   // it holds lives there. The dashboard used to offer a per-run location the
   // server now ignores, so a run names the workspace and nothing else.
+  it("counts what the background worker has in hand among the queued files", async () => {
+    (countByStatus as jest.Mock).mockResolvedValue({ pending: 12, queued: 1, uploaded: 5, skipped_large: 0, error: 0, leasedByWorker: 4 });
+    try {
+      render(<BackupScreen />);
+      expect(await screen.findByTestId("count-queued")).toHaveTextContent("5 queued");
+      await waitFor(() => expect(screen.getByTestId("count-pending")).toHaveTextContent("115"));
+    } finally {
+      (countByStatus as jest.Mock).mockResolvedValue({ pending: 2, queued: 0, uploaded: 5, skipped_large: 0, error: 1 });
+    }
+  });
+
   it("starts a run without naming a location", async () => {
     render(<BackupScreen />);
     fireEvent.press(await screen.findByTestId("backup-now"));

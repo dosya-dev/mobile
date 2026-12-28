@@ -54,7 +54,7 @@ import { writeOnboarding } from "@/onboarding/onboardingState";
 import { byteCount } from "@/lib/format-locale";
 import { useT } from "@/lib/i18n";
 
-type Counts = CoverageCounts;
+type Counts = CoverageCounts & { leasedByWorker?: number };
 const ZERO: Counts = { pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0 };
 
 /** Pending rows whose original is in iCloud, when the ledger counts them (a
@@ -586,7 +586,9 @@ export default function BackupScreen() {
           uploaded={uploadedShown}
           pending={coverage.pending}
           waiting={coverage.waiting}
-          queued={coverage.queued}
+          // Rows the background worker has in hand are still pending in the
+          // ledger, but as much on their way as the queued ones.
+          queued={Math.min(coverage.pending, coverage.queued + (counts.leasedByWorker ?? 0))}
           failed={counts.error}
           skipped={counts.skipped_large}
           onPressFailed={() => router.push("/backup-failed")}

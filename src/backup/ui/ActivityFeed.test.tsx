@@ -48,6 +48,19 @@ describe("ActivityFeed", () => {
     expect(screen.getByTestId("backup-history-empty")).toBeOnTheScreen();
   });
 
+  it("lists a worker run without JS that did something, and says the app was closed", () => {
+    const native = (o: Partial<BackupRunRecord>): BackupRunRecord => ({
+      id: "run_native_1", workspace_name: "Night", uploaded: 0, deduped: 0, skipped_large: 0, failed: 0, at: 1710001000, window_kind: "worker-native", settled: 0, ...o,
+    });
+    const { rerender } = render(<ActivityFeed phase="idle" items={[]} history={[native({ uploaded: 12, settled: 12 }), ...HISTORY.slice(0, 1)]} />);
+    expect(screen.getByText(/Night/)).toBeOnTheScreen();
+    expect(screen.getByText(/12 backed up/)).toBeOnTheScreen();
+    expect(screen.getAllByText("While the app was closed")).toHaveLength(1);
+    rerender(<ActivityFeed phase="idle" items={[]} history={[native({ outcome: "ran" })]} />);
+    expect(screen.queryByText(/Night/)).toBeNull();
+    expect(screen.getByTestId("backup-history-empty")).toBeOnTheScreen();
+  });
+
   it("shows a scanning row while the library scan runs with no uploads yet", () => {
     render(<ActivityFeed phase="scanning" items={[]} history={[]} />);
     expect(screen.getByTestId("backup-active")).toHaveTextContent(/Scanning/);

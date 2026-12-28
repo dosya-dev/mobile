@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Využité: {usedSize} z {totalSize}",
   "backup.label.waiting": "Čaká sa",
   "backup.label.whatGetsBackedUp": "Čo sa zálohuje",
+  "backup.label.whileTheAppWasClosed": "Keď bola aplikácia zatvorená",
   "backup.label.wiFiOnly": "Iba Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktívny)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Zálohuje sa do {workspaceName}",

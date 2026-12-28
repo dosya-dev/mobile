@@ -1,26 +1,28 @@
 import {
   openLedger, upsertAsset, getAsset, getAssetsBulk, setStatus, setMpSession, markPairChecked, seedAssets, healPlatformErrors,
-  bumpAttempts, listOwed, oldestOwedCreatedAt, requeueToPending, retireExhausted, listUnclassified, setClassified,
+  bumpAttempts, listOwed, listOwedIds, listStartedUploads, forgetStartedUpload, holdStartedUpload, listUploadedUnpaired, oldestOwedCreatedAt, requeueToPending, retireExhausted, listUnclassified, setClassified,
   getScanProgress, setScanProgress, clearScanProgress, type LedgerRow,
 } from "./ledger";
 import { backgroundTransportAvailable, queueNextBatch, settleFinishedJobs, cancelQueuedJobs, releaseStagedLarge, queuedJobCount } from "./transport/backgroundTransport";
 import { backgroundUploadNative, classifyAssetsSafe, CLASSIFY_BATCH_SIZE } from "../../modules/dosya-background-upload";
-import { scanAssets, resolveAsset, type ResolvedAsset, type ScannedAsset } from "./scanner";
+import { isWorkerConfigSupported } from "../../modules/dosya-backup-service";
+import { albumOfAsset, scanAssets, resolveAsset, type ResolvedAsset, type ScannedAsset } from "./scanner";
 import { assetPasses } from "./filters";
 import { getWatermark, advanceWatermark, WATERMARK_OVERLAP_S, FULL_RECONCILE_AFTER_S } from "./watermark";
 import { computeFingerprint } from "./fingerprint";
 import { checkFingerprints, recordFingerprint } from "./api";
+import { BATCH_MAX, completeDirect } from "./directApi";
 import { queueDeleteAfterBackup, flushDeleteAfterBackup, clearDeleteQueue } from "./cleanup";
 import { startBackupServiceSoon, updateBackupService, stopBackupService } from "./foregroundService";
 import { useBackupSettings, getHealedVersion, setHealedVersion } from "./settings";
-import { classifyOutcome, HEAL_UNREADABLE_ROWS, PLATFORM_ERROR_PATTERNS, PLATFORM_ERROR_I18N, UNREADABLE_I18N_KEY } from "./transport/outcomes";
+import { classifyOutcome, DEFAULT_BUSY_HOLD_MS, HEAL_UNREADABLE_ROWS, PLATFORM_ERROR_PATTERNS, PLATFORM_ERROR_I18N, UNREADABLE_I18N_KEY } from "./transport/outcomes";
 import { ensureAlbumDefaults } from "./albumDefaults";
 import { mimeForFilename } from "./mime";
 import { resolvePairedVideo, livePhotoLedgerId, discardLivePhotoTemp } from "./livePhoto";
-import { appLeaseUntil, claimForApp, heldByExtension, leaseKeeper, releaseForApp } from "./leases";
+import { appLeaseUntil, claimForApp, heldElsewhere, leaseKeeper, releaseForApp } from "./leases";
 import { UploadWindowClosedError, watchRemoval } from "@/upload/cancel";
 import { uploadResumable, type ResumableSession } from "@/upload/resumable";
-import { resolveBackupFolder } from "./folders";
+import { forgetFolderIfGone, resolveBackupFolder } from "./folders";
 import { ensureBackupCompletionSubscribed, registerBackupUpload, backupLocalIdsInStore, purgeBackupUploadRegistry, releaseBackupUploads, settleRunIfDrained, whenCompletionsRecorded } from "./completion";
 import { useBackupRun } from "./runState";
 import { recordBackupRun } from "./history";
@@ -64,6 +66,10 @@ let LIVE_PHOTO_BACKFILL_PER_RUN = 25;
 export function __setLivePhotoBackfillLimit(n: number): void {
   LIVE_PHOTO_BACKFILL_PER_RUN = n;
 }
+
+/** How long one worker window on Android goes through photos the worker sent
+ * without looking for the video in them (see backfillPairs). */
+const PAIR_BACKFILL_MS = 2 * 60_000;
 
 /** How many unfinished rows an incremental in-process run takes from the
  * ledger, and how many at a time go through the pipeline. */
@@ -517,6 +523,10 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   // the transport plans from there.
   const transport = backgroundTransportAvailable(workspaceId);
   const background = transport && opts.engine !== "in-process";
+  // Android's worker sends what is in the ledger by itself, and only that: it
+  // is this engine that finds the library for it, and picks up what it left.
+  const worker = Platform.OS === "android" && !background && isWorkerConfigSupported();
+  const workerWindow = worker && opts.window === "worker" && !!opts.auto && !opts.targetedAssets;
   if (transport && !opts.settled) {
     // Results first: a relaunch's finished uploads become ledger rows before
     // the planner looks at what is still pending. Not when the wake that
@@ -536,10 +546,16 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   const watermark = opts.auto && !opts.targetedAssets ? await getWatermark(workspaceId) : null;
   // A full reconcile walks the whole library; a bounded window has seconds,
   // and spends them planning. The daily reconcile waits for an unbounded run
-  // (the launch pass, the app open).
+  // (the launch pass, the app open). A worker window has minutes, and with
+  // the app closed for days it is the only place such a look can happen: there
+  // it only fills the ledger, and goes on in the next window where it stopped.
   const fullScan =
     !opts.targetedAssets &&
-    (!opts.auto || (!bounded && (!watermark || nowS - watermark.lastFullScanAt >= FULL_RECONCILE_AFTER_S)));
+    (!opts.auto || ((!bounded || workerWindow) && (!watermark || nowS - watermark.lastFullScanAt >= FULL_RECONCILE_AFTER_S)));
+  /** The look through the library puts rows into the ledger and sends nothing. */
+  const seedsOnly = background || (workerWindow && fullScan);
+  /** That look is under way: what onBatch gets is from the library, not from the ledger. */
+  let seeding = false;
   let newestSeen = 0;
   let livePhotoProbes = 0;
   let planned = 0;
@@ -555,6 +571,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     claimForApp(workspaceId, ids, appLeaseUntil(bounded ? opts.deadline?.hardEndMs ?? deadlineAt() : undefined));
   /** Assets this run took from the ledger, so the scan does not take them again. */
   const fromLedger = new Set<string>();
+  /** Files whose upload the server is still to register: nobody sends them. */
+  const unregistered = new Set<string>();
 
   /**
    * Ask whether a still is a Live Photo and, if so, stage its paired video as
@@ -601,7 +619,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     const pairedId = livePhotoLedgerId(a.id);
     if (active.has(pairedId)) return false;
     const pair = rowsById.get(pairedId);
-    if (pair && heldByExtension(pair)) return false;
+    if (pair && heldElsewhere(pair)) return false;
     // `pending` with nothing in flight: opened by a run whose window closed.
     if (pair) return (pair.status === "error" || pair.status === "pending") && (pair.attempts ?? 0) < MAX_BACKUP_ATTEMPTS;
     return !row.pair_checked;
@@ -622,16 +640,16 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   };
 
   const onBatch = async (assets: ScannedAsset[], owed = false) => {
-    const batch = owed || fromLedger.size === 0 ? assets : assets.filter((a) => !fromLedger.has(a.id));
+    const batch = assets.filter((a) => !unregistered.has(a.id) && (owed || !fromLedger.has(a.id)));
     // Stop dead on cancel OR on a fatal workspace error (storage limit etc.)
     // raised by an earlier batch's uploads - scanning, resolving (iCloud
     // downloads!), fingerprinting, and enqueueing more files is pointless
     // and would just re-fail every batch. The window closing stops it too.
     if (Date.now() >= deadlineAt()) deadlinePassed = true;
     if (cutShort()) return;
-    if (background) {
-      // The background transport plans from the ledger, so a scan only has to
-      // make sure every eligible asset has a row. No materialising here: that
+    if (background || seeding) {
+      // The background transport, and Android's worker, plan from the ledger,
+      // so a scan only has to make sure every eligible asset has a row. No materialising here: that
       // is the staging step, budgeted separately.
       for (const a of batch) { summary.scanned += 1; newestSeen = Math.max(newestSeen, a.createdAt); }
       await seedAssets(workspaceId, batch.map((a) => ({ local_id: a.id, filename: a.filename, created_at: a.createdAt })));
@@ -748,7 +766,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       const pairs: { item: UploadItem; localId: string }[] = [];
       for (const a of pairBackfill) {
         if (cutShort()) break;
-        if (livePhotoProbes >= LIVE_PHOTO_BACKFILL_PER_RUN) break;
+        // A pair that has a row and did not get through is bounded by its tries.
+        if (livePhotoProbes >= LIVE_PHOTO_BACKFILL_PER_RUN && !(workerWindow && owed)) break;
         livePhotoProbes += 1;
         // The still is already uploaded, so the batch item here is a bare
         // ScannedAsset with no uri. iOS resolves the pair by PHAsset id alone;
@@ -868,8 +887,25 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
    */
   const planOwedRows = async (): Promise<void> => {
     await retireExhausted(workspaceId, MAX_BACKUP_ATTEMPTS);
-    const rows = await listOwed(workspaceId, OWED_ROWS_PER_RUN, MAX_BACKUP_ATTEMPTS);
-    const known = new Set(rows.map((r) => r.local_id));
+    if (!worker) {
+      const rows = await listOwed(workspaceId, OWED_ROWS_PER_RUN, MAX_BACKUP_ATTEMPTS);
+      await planRows(rows, new Set(rows.map((r) => r.local_id)));
+      return;
+    }
+    // The whole library can be in the ledger and not sent yet, and no scan
+    // finds it a second time: all of it is this run's, as far as it gets.
+    const ids = await listOwedIds(workspaceId, MAX_BACKUP_ATTEMPTS);
+    const known = new Set(ids);
+    for (let i = 0; i < ids.length; i += OWED_BATCH) {
+      if (cutShort()) return;
+      const chunk = ids.slice(i, i + OWED_BATCH);
+      const rows = await getAssetsBulk(workspaceId, chunk);
+      await planRows(chunk.flatMap((id) => rows.get(id) ?? []), known);
+    }
+  };
+
+  /** `known`: every row this run is going to look at. */
+  const planRows = async (rows: LedgerRow[], known: Set<string>): Promise<void> => {
     const assets: ScannedAsset[] = [];
     for (const r of rows) {
       let row: LedgerRow | null = r;
@@ -881,8 +917,12 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       }
       if (!row) continue;
       // A failed row outlives a change of albums, and the ledger does not
-      // know albums: with a selection in force the scan decides about it.
-      if (row.status === "error" && filters.albumMode === "include") continue;
+      // know albums: with a selection in force the scan decides about it. A
+      // scan that only fills the ledger does not, so there it is looked up.
+      if (row.status === "error" && filters.albumMode === "include") {
+        const album = worker ? await albumOfAsset(row.local_id) : null;
+        if (album === null || !filters.albumIds.includes(album)) continue;
+      }
       const asset: ScannedAsset = {
         id: row.local_id, filename: row.filename, createdAt: row.created_at, modifiedAt: 0,
         mediaType: mimeForFilename(row.filename, "photo").startsWith("video/") ? "video" : "photo",
@@ -894,6 +934,91 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       const chunk = assets.slice(i, i + OWED_BATCH);
       for (const a of chunk) fromLedger.add(a.id);
       await onBatch(chunk, true);
+    }
+  };
+
+  /**
+   * Uploads Android's worker opened and did not see the end of. The server is
+   * asked about them before anything is sent, or every handover in the middle
+   * of a group would send its photos twice. Best effort: what nobody could
+   * tell is sent again.
+   */
+  const finishStartedUploads = async (): Promise<void> => {
+    const rows = await listStartedUploads(workspaceId, BATCH_MAX);
+    const ask: LedgerRow[] = [];
+    for (const row of rows) {
+      // Edited since then, it is another file. One that is gone from the phone
+      // may still be stored whole.
+      const file = (await resolveAsset({
+        id: row.local_id, filename: row.filename, createdAt: row.created_at, modifiedAt: 0,
+        mediaType: mimeForFilename(row.filename, "photo").startsWith("video/") ? "video" : "photo",
+      })).asset;
+      const fp = file ? await computeFingerprint(file.uri, file.size).catch(() => null) : null;
+      if (fp !== null && fp !== row.fingerprint) await forgetStartedUpload(workspaceId, row.local_id, row.session_id as string);
+      else ask.push(row);
+    }
+    if (ask.length === 0) return;
+    let answer: Awaited<ReturnType<typeof completeDirect>>;
+    try {
+      answer = await completeDirect(ask.map((row) => ({
+        session_id: row.session_id as string, fingerprint: row.fingerprint, source_created_at: row.created_at, source_modified_at: row.created_at,
+      })));
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "surface_disabled") throw e;
+      return;
+    }
+    const bySession = new Map(ask.map((row) => [row.session_id as string, row]));
+    for (const c of answer.completed) {
+      const row = bySession.get(c.session_id);
+      if (row) await setStatus(workspaceId, row.local_id, "uploaded", { remoteFileId: c.file_id, fingerprint: row.fingerprint });
+    }
+    for (const r of answer.refused) {
+      const row = bySession.get(r.session_id);
+      if (!row) continue;
+      const o = classifyOutcome({ source: "complete", code: r.code, message: r.error, retryAfterS: r.retry_after_s ?? null });
+      if (r.code === "busy") {
+        unregistered.add(row.local_id);
+        await holdStartedUpload(workspaceId, row.local_id, r.session_id, o.reason, Date.now() + (o.holdMs ?? DEFAULT_BUSY_HOLD_MS));
+      } else if (o.verdict === "wait") {
+        await forgetStartedUpload(workspaceId, row.local_id, r.session_id);
+      } else {
+        await requeueToPending(workspaceId, row.local_id, r.error, { code: o.reason });
+        if (o.verdict === "fatal" && isFatalUploadError(r.error, r.code)) useUploadBlock.getState().setReason(r.error);
+      }
+    }
+  };
+
+  /**
+   * The videos of Motion Photos that Android's worker sent: it knows a photo
+   * without one, and leaves the others to be taken apart here. From the
+   * ledger, because no scan comes back to a photo that is backed up. Every
+   * photo looked at is marked, whatever became of its video, so this ends.
+   */
+  const backfillPairs = async (): Promise<void> => {
+    const until = Math.min(deadlineAt(), Date.now() + PAIR_BACKFILL_MS);
+    while (Date.now() < until && !cutShort()) {
+      const rows = await listUploadedUnpaired(workspaceId, OWED_BATCH, { stillsOnly: true });
+      if (rows.length === 0) return;
+      const paired = await getAssetsBulk(workspaceId, rows.map((r) => livePhotoLedgerId(r.local_id)));
+      const items: { item: UploadItem; localId: string }[] = [];
+      for (const row of rows) {
+        if (Date.now() >= until || cutShort()) break;
+        const pairedId = livePhotoLedgerId(row.local_id);
+        if (paired.has(pairedId) || mimeForFilename(row.filename, "photo").startsWith("video/")) {
+          await markPairChecked(workspaceId, row.local_id);
+          continue;
+        }
+        const still: ScannedAsset = { id: row.local_id, filename: row.filename, createdAt: row.created_at, modifiedAt: 0, mediaType: "photo" };
+        const item = await stageLivePhotoPair({ ...still, uri: (await resolveAsset(still)).asset?.uri });
+        if (item) items.push({ item, localId: pairedId });
+      }
+      const mine = await claimItems(items);
+      if (mine.length > 0) {
+        useUploadStore.getState().enqueue(mine.map((e) => e.item));
+        startUploads();
+        summary.enqueued += mine.length;
+      }
+      await waitForQueueRoom(deadlineAt);
     }
   };
 
@@ -915,7 +1040,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     }
     const startedS = Math.floor((saved?.started_at ?? 0) / 1000);
     // What the cut-off reconcile planned and did not send is behind its place.
-    if (place && !background) await planOwedRows();
+    if (place && !seedsOnly) await planOwedRows();
     const resumeAt = place ? albums.indexOf(place.album) : -1;
     for (let n = 0; n < albums.length; n += 1) {
       const album = albums[n];
@@ -930,17 +1055,18 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         unsaved = false;
       };
       const whole = await scanAssets(async (batch) => {
-        if (batch.length === 0) return;
+        if (batch.length === 0) return true;
         const todo = batch.filter((a) => a.createdAt <= before || a.createdAt > startedS);
         for (const a of batch) newestSeen = Math.max(newestSeen, a.createdAt);
         if (todo.length > 0) await onBatch(todo);
-        if (cutShort()) return;
+        if (cutShort()) return false;
         const reached = batch[batch.length - 1].createdAt;
-        if (reached >= before) return;
+        if (reached >= before) return true;
         before = reached;
         sinceSave += todo.length;
         unsaved = true;
         if (sinceSave >= SCAN_PROGRESS_EVERY) await save();
+        return true;
       }, { filters: album === null ? filters : { ...filters, albumIds: [album] } });
       if (unsaved && (cutShort() || !whole || n < albums.length - 1)) await save();
       if (!whole) return false;
@@ -953,20 +1079,37 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     if (fullScan) await clearScanProgress(workspaceId).catch(() => {});
   };
 
+  // Advance the incremental-scan watermark only when the scan actually ran to
+  // completion - a canceled or blocked run must not skip assets forever. Where
+  // the scan's whole job is to seed ledger rows (the background transport,
+  // Android's worker window), those are in place now; the in-process path's
+  // rows are only "handled" once the pump has uploaded them, so its advance
+  // waits (see below).
+  const seeded = async (): Promise<void> => {
+    await advanceWatermark(workspaceId, newestSeen, { fullScan, now: nowS });
+    await finishReconcile();
+  };
   let scanCompleted: boolean;
   try {
+    if (worker) await finishStartedUploads();
     if (!background && opts.auto && !fullScan && !opts.targetedAssets) await planOwedRows();
     if (opts.targetedAssets) {
       if (opts.targetedAssets.length > 0) await onBatch(opts.targetedAssets);
       scanCompleted = true;
     } else if (fullScan && opts.auto) {
-      scanCompleted = await reconcileLibrary();
+      seeding = workerWindow;
+      try { scanCompleted = await reconcileLibrary(); } finally { seeding = false; }
+      if (workerWindow && scanCompleted && !cutShort()) {
+        await seeded();
+        await planOwedRows();
+      }
     } else {
-      scanCompleted = await scanAssets((batch) => onBatch(batch), {
+      scanCompleted = await scanAssets(async (batch) => { await onBatch(batch); return !cutShort(); }, {
         filters,
         ...(fullScan || !watermark ? {} : { createdAfter: Math.max(0, watermark.newestCreatedAt - WATERMARK_OVERLAP_S) }),
       });
     }
+    if (workerWindow) await backfillPairs();
   } catch (e) {
     // Defense in depth: onBatch already catches a surface_disabled ApiError
     // itself (see above), so this should never actually trigger - but if a
@@ -980,16 +1123,8 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
     }
   }
 
-  // Advance the incremental-scan watermark only when the scan actually ran to
-  // completion - a canceled or blocked run must not skip assets forever. With
-  // the background transport the scan's whole job is to seed ledger rows, and
-  // those are in place now; the in-process path's rows are only "handled"
-  // once the pump has uploaded them, so its advance waits (see below).
   const scanWhole = scanCompleted && !cutShort();
-  if (scanWhole && background) {
-    await advanceWatermark(workspaceId, newestSeen, { fullScan, now: nowS });
-    await finishReconcile();
-  }
+  if (scanWhole && background) await seeded();
 
   // `haltedForMaintenance` gates this the same way it gates the scan above: a
   // paused mobile surface refuses init-batch, so planning and staging another
@@ -1021,6 +1156,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       const budget = {
         get deadlineMs() { return deadlineAt(); },
         get hardEndMs() { return opts.deadline?.hardEndMs; },
+        inWindow,
         allowNetwork: limits ? limits.allowNetwork : defaultAllowNetwork,
         ...(limits?.allowsCellular !== undefined ? { allowsCellular: limits.allowsCellular } : {}),
         ...(limits?.maxFiles !== undefined ? { maxFiles: limits.maxFiles } : {}),
@@ -1161,6 +1297,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
         continue;
       }
       const msg = e instanceof Error ? e.message : t("backup.error.largeUploadFailed");
+      await forgetFolderIfGone(workspaceId, asset.createdAt, msg);
       // The mobile platform switch is off (client.ts already recorded this
       // for MaintenanceScreen the moment the response came back). Not this
       // asset's failure - the server is refusing every gated request right
@@ -1179,7 +1316,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
       // A workspace-fatal failure (quota / membership / permission) blocks the
       // run - the loop's guard exits before the next large file, and auto
       // backups stay paused until a manual retry (same as the small-file path).
-      if (isFatalUploadError(msg)) {
+      if (isFatalUploadError(msg, e instanceof ApiError ? e.code : null)) {
         useUploadBlock.getState().setReason(msg);
       }
       // Failure - KEEP mp_session (do not clear). The asset re-enters the
@@ -1227,7 +1364,7 @@ async function runBackupBody(workspaceId: string, workspaceName?: string, opts: 
   // incremental scan for a day. A run cut short (Stop, a hold, the window,
   // a block) advances nothing, and the watermark never passes a row that
   // failed with tries left, small or large.
-  if (scanWhole && !background && !cutShort()) {
+  if (scanWhole && !seedsOnly && !cutShort()) {
     const generation = cutGeneration;
     const advance = async () => {
       // The queue was emptied by hand (Stop, the window closing) rather than

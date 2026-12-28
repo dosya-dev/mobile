@@ -5,7 +5,7 @@ import {
   setPhotosUploadExtensionEnabledSafe, writeHostCredentialsSafe,
 } from "../../modules/dosya-background-upload";
 import { deviceFolderName } from "./folders";
-import { createHostToken, getHostStatus, HOST_UPLOAD_BASE_URL, HostUploadDisabledError, revokeHostToken } from "./hostApi";
+import { createHostToken, DEFAULT_HOST_MAX_BYTES, getHostStatus, HOST_UPLOAD_BASE_URL, HostUploadDisabledError, revokeHostToken } from "./hostApi";
 import { EXT_STATE_KEYS, getExtensionProgress, isLedgerShared, releaseLeases, setExtState, type ExtensionProgress } from "./ledger";
 import { hasPhotoAccess, isPhotoAccessLimited } from "./scanner";
 import { resolveBackupDestinations, useBackupSettings, type BackupSettings } from "./settings";
@@ -187,15 +187,12 @@ async function syncOnce(mine: number): Promise<HostUploadOutcome> {
   saved.on = true;
   await save(saved);
 
-  const { maxBytes } = settings.filters;
   const written = await writeHostCredentialsSafe({
     token: token.value,
     tokenExpiresAt: token.expiresAt,
     workspaceId,
     baseUrl: HOST_UPLOAD_BASE_URL,
-    // A file over the user's own size limit goes back to the app the way one
-    // over the server's does, and the app then leaves it out.
-    maxBytes: maxBytes == null ? status.maxBytes : Math.min(status.maxBytes, maxBytes),
+    maxBytes: withinUserLimit(status.maxBytes, settings),
     wifiOnly: settings.wifiOnly,
     // The extension adds the year and the month, as resolveBackupFolder does.
     folderPath: ["Mobile Backup", await deviceFolderName(), "Camera Roll"].join("/"),
@@ -212,6 +209,20 @@ async function syncOnce(mine: number): Promise<HostUploadOutcome> {
   await reportOncePerDay(saved);
   if (!signedOut()) await save(saved);
   return "enabled";
+}
+
+/** A file over the user's own size limit goes back to the app the way one over
+ * the server's does, and the app then leaves it out. */
+function withinUserLimit(serverMax: number, settings: BackupSettings): number {
+  const { maxBytes } = settings.filters;
+  return maxBytes == null ? serverMax : Math.min(serverMax, maxBytes);
+}
+
+/** The largest file the extension takes for this workspace, by the server's
+ * last answer. Rejects when the keychain cannot be read. */
+export async function hostSizeLimit(workspaceId: string): Promise<number> {
+  const { status } = await load();
+  return withinUserLimit(status?.workspaceId === workspaceId ? status.maxBytes : DEFAULT_HOST_MAX_BYTES, useBackupSettings.getState().settings);
 }
 
 /** What the settings screen shows of the server's answer. */

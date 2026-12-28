@@ -12,7 +12,8 @@ export interface BackupRunRecord {
    * earlier builds, and runs that do not know, carry null. Counts only. */
   platform?: string | null;
   /** relaunch / processing / charge / refresh / worker / launch / foreground,
-   * or overnight for a session on the overnight screen. */
+   * overnight for a session on the overnight screen, or worker-native
+   * (NATIVE_WORKER_WINDOW_KIND). */
   window_kind?: string | null;
   /** How long the window was, in ms. */
   window_ms?: number | null;
@@ -25,6 +26,11 @@ export interface BackupRunRecord {
   /** How the window ended, one short word. */
   outcome?: string | null;
 }
+
+/** A run of Android's worker without JS. The row is written by native code,
+ * into this table and these columns; it creates neither, so the table has to
+ * be there before the worker's first run (openHistory). */
+export const NATIVE_WORKER_WINDOW_KIND = "worker-native";
 
 /** The columns added after `backup_runs` first shipped, in order. `CREATE
  * TABLE IF NOT EXISTS` leaves an existing table as it was, so each is added
@@ -112,6 +118,32 @@ export async function getBackupHistory(limit = HISTORY_RETAINED * 2): Promise<Ba
   await openHistory();
   const d = await db();
   return d.getAllAsync<BackupRunRecord>(`SELECT * FROM backup_runs ORDER BY at DESC LIMIT ?`, limit);
+}
+
+/** What Android's worker did by itself since JS last had a worker window: the
+ * runs in between ended without telling anyone. Null when there were none. */
+export async function nativeRunsSinceWindow(): Promise<{ uploaded: number; deduped: number; failed: number; ms: number } | null> {
+  await openHistory();
+  const d = await db();
+  const row = await d.getFirstAsync<{ runs: number; uploaded: number; deduped: number; failed: number; ms: number }>(
+    `SELECT COUNT(*) AS runs, COALESCE(SUM(uploaded), 0) AS uploaded, COALESCE(SUM(deduped), 0) AS deduped,
+            COALESCE(SUM(failed), 0) AS failed, COALESCE(SUM(window_ms), 0) AS ms
+       FROM backup_runs
+      WHERE window_kind = ? AND rowid > COALESCE((SELECT MAX(rowid) FROM backup_runs WHERE window_kind = 'worker'), 0)`,
+    NATIVE_WORKER_WINDOW_KIND,
+  );
+  return row && row.runs > 0 ? { uploaded: row.uploaded, deduped: row.deduped, failed: row.failed, ms: row.ms } : null;
+}
+
+/** The kinds of run the history holds, in alphabetical order. Runs without a
+ * kind (the user's own) have none to list. */
+export async function listWindowKinds(): Promise<string[]> {
+  await openHistory();
+  const d = await db();
+  const rows = await d.getAllAsync<{ window_kind: string }>(
+    `SELECT DISTINCT window_kind FROM backup_runs WHERE window_kind IS NOT NULL ORDER BY window_kind`,
+  );
+  return rows.map((r) => r.window_kind);
 }
 
 /** Account purge (sign-out): run history is not account-scoped, so it must

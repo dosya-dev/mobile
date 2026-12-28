@@ -37,17 +37,19 @@ object BackupWindows {
   private var owner: Any? = null
   private var emitter: ((String, Map<String, Any?>) -> Unit)? = null
 
-  /** Opens a window and sends (or buffers) its event. [deadlineMs] is epoch ms. */
-  fun open(deadlineMs: Long, charging: Boolean, source: String): Deferred<End> {
-    val next = Window(
-      deadlineMs,
-      mapOf(
-        "deadlineMs" to deadlineMs.toDouble(),
-        "openedAt" to System.currentTimeMillis().toDouble(),
-        "charging" to charging,
-        "source" to source,
-      ),
+  /**
+   * Opens a window and sends (or buffers) its event. [deadlineMs] is epoch ms.
+   * [nativePass] is what the run did before it (NativePassReport in index.ts),
+   * null when nothing.
+   */
+  fun open(deadlineMs: Long, charging: Boolean, source: String, nativePass: Map<String, Any>? = null): Deferred<End> {
+    val body = mapOf(
+      "deadlineMs" to deadlineMs.toDouble(),
+      "openedAt" to System.currentTimeMillis().toDouble(),
+      "charging" to charging,
+      "source" to source,
     )
+    val next = Window(deadlineMs, if (nativePass == null) body else body + ("nativePass" to nativePass))
     synchronized(lock) {
       // The worker runs one at a time, so there is none to replace.
       window?.ended?.complete(End.ENDED_HERE)

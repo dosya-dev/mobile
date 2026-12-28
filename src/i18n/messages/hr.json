@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Iskorišteno {usedSize} od {totalSize}",
   "backup.label.waiting": "Na čekanju",
   "backup.label.whatGetsBackedUp": "Sadržaj sigurnosne kopije",
+  "backup.label.whileTheAppWasClosed": "Dok je aplikacija bila zatvorena",
   "backup.label.wiFiOnly": "Samo Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktivan)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Sigurnosna kopija: {workspaceName}",

@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{usedSize} af {totalSize} brugt",
   "backup.label.waiting": "Venter",
   "backup.label.whatGetsBackedUp": "Hvad tages der backup af",
+  "backup.label.whileTheAppWasClosed": "Mens appen var lukket",
   "backup.label.wiFiOnly": "Kun Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktivt)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Backup til {workspaceName}",

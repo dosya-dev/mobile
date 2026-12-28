@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{totalSize} 중 {usedSize} 사용",
   "backup.label.waiting": "대기 중",
   "backup.label.whatGetsBackedUp": "백업 항목",
+  "backup.label.whileTheAppWasClosed": "앱이 닫혀 있는 동안",
   "backup.label.wiFiOnly": "Wi-Fi만 사용",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (활성)} other {}}",
   "backup.status.backingUpToWorkspaceName": "{workspaceName}에 백업 중",

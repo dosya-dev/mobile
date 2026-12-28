@@ -14,14 +14,19 @@ jest.mock("./ledger", () => ({
   distinctWorkspaceIds: jest.fn(async () => ["wA", "wB"]),
   deletePending: jest.fn(async () => 0),
   clearScanProgress: jest.fn(async () => {}),
+  setExtState: jest.fn(async () => {}),
+  nativeWatermarkKey: (id: string) => `taken_${id}`, nativeAddedKey: (id: string) => `added_${id}`,
+  WORKER_STATE_KEYS: { jsRequested: "requested" },
 }));
+const mockWorker = { own: false };
+jest.mock("../../modules/dosya-backup-service", () => ({ isWorkerConfigSupported: () => mockWorker.own }));
 jest.mock("./watermark", () => ({ clearWatermarks: jest.fn(async () => {}) }));
 
 import {
   useBackupSettings, DEFAULT_BACKUP_SETTINGS, DEFAULT_REMINDER_HOUR, getLastRunAt, setLastRunAt, __resetBackupSettingsHydration,
   getHealedVersion, setHealedVersion, resetBackupSettings,
 } from "./settings";
-import { clearScanProgress, distinctWorkspaceIds, deletePending } from "./ledger";
+import { clearScanProgress, distinctWorkspaceIds, deletePending, setExtState } from "./ledger";
 import { clearWatermarks } from "./watermark";
 import { DEFAULT_BACKUP_FILTERS } from "./filters";
 
@@ -127,6 +132,18 @@ describe("backup settings store", () => {
     expect(deletePending).not.toHaveBeenCalled();
     expect(clearWatermarks).not.toHaveBeenCalled();
     expect(clearScanProgress).not.toHaveBeenCalled();
+  });
+
+  it("has Android's worker look again as well, and JS go through the library for it", async () => {
+    await useBackupSettings.getState().updateFilters({ albumMode: "include", albumIds: ["7"] });
+    expect(setExtState).not.toHaveBeenCalled(); // no such worker here
+    mockWorker.own = true;
+    try {
+      await useBackupSettings.getState().updateFilters({ albumMode: "include", albumIds: ["7", "8"] });
+    } finally {
+      mockWorker.own = false;
+    }
+    expect((setExtState as jest.Mock).mock.calls).toEqual([["taken_wA", null], ["added_wA", null], ["taken_wB", null], ["added_wB", null], ["requested", "1"]]);
   });
 
   it("still saves the filters when the ledger cannot be tidied", async () => {

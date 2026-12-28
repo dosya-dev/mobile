@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{usedSize} dari {totalSize} digunakan",
   "backup.label.waiting": "Menunggu",
   "backup.label.whatGetsBackedUp": "Yang dicadangkan",
+  "backup.label.whileTheAppWasClosed": "Saat aplikasi tertutup",
   "backup.label.wiFiOnly": "Hanya Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktif)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Mencadangkan ke {workspaceName}",

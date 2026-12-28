@@ -2,7 +2,10 @@ import { Platform } from "react-native";
 import * as Application from "expo-application";
 import { apiRequest, ApiError } from "@/api";
 import { useAnalyticsConsent } from "@/analytics/analytics";
-import { recordBackupRun } from "./history";
+import { decideChainRetirement } from "./chainRetirement";
+import { readChainRetirementInput } from "./extensionStats";
+import { nativeRunsSinceWindow, recordBackupRun } from "./history";
+import type { NativePassReport } from "../../modules/dosya-backup-service";
 
 /**
  * What one background wake managed, as counts. Written to the run history
@@ -33,6 +36,11 @@ export interface WakeReport {
   /** What started an Android worker: periodic, media or boot. Sent as part of
    * the outcome word; the run history keeps the outcome as it is. */
   source?: string;
+  /** What Android's worker had done by itself before it opened this window.
+   * Not part of the counts above. Sent together with its runs since the
+   * window before, which loaded no JS that could have told of them. Not kept:
+   * the worker writes a line of its own into the run history. */
+  nativePass?: NativePassReport | null;
   /** The workspace the dashboard line is about; counts only otherwise. */
   workspaceName?: string | null;
   /** When it happened, in Unix seconds; now when not given. */
@@ -46,6 +54,8 @@ export const TELEMETRY_REMOTE = true;
 export const TELEMETRY_PATH = "/api/backup/telemetry";
 /** A server without the route answers 404; ask again after this long. */
 export const TELEMETRY_DISABLED_MS = 24 * 60 * 60 * 1000;
+/** The server takes no longer time than a day. */
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 let remoteDisabledUntil = 0;
 let now: () => number = () => Date.now();
@@ -53,6 +63,8 @@ let now: () => number = () => Date.now();
 /** Records a wake locally and, when allowed, reports it. Never rejects. */
 export async function reportWake(report: WakeReport): Promise<void> {
   const at = report.at ?? Math.floor(now() / 1000);
+  // Before this window has a row of its own.
+  const alone = report.windowKind === "worker" ? await nativeRunsSinceWindow().catch(() => null) : null;
   try {
     if (report.history !== false) await recordBackupRun({
       workspace_name: report.workspaceName ?? null,
@@ -73,7 +85,34 @@ export async function reportWake(report: WakeReport): Promise<void> {
   } catch {
     // A history row is a nicety; the wake itself is what matters.
   }
-  sendRemote(report, at);
+  if (!telemetryRemoteAllowed()) return;
+  // The pass before this window has a row as well, unless it could not be written.
+  const pass = report.nativePass;
+  const week = report.windowKind === "extension" ? await extensionWeek() : {};
+  sendRemote({
+    ...report,
+    nativePass: alone
+      ? { waited: 0, discovered: 0, ...pass, uploaded: alone.uploaded, deduped: alone.deduped, failed: alone.failed, ms: Math.min(alone.ms, DAY_MS) }
+      : pass,
+  }, at, week);
+}
+
+/** What a day of the extension is sent with: its week beside the app's, and
+ * whether the relaunch chain rests on it. Left out where it cannot be read. */
+interface ExtensionWeek { chain_retired?: boolean; extension_7d?: number; chain_7d?: number }
+
+async function extensionWeek(): Promise<ExtensionWeek> {
+  try {
+    const input = await readChainRetirementInput();
+    if (!input) return {};
+    return {
+      chain_retired: decideChainRetirement(input).retire,
+      extension_7d: count(input.extensionCompletedLast7d),
+      chain_7d: count(input.chainCompletedLast7d),
+    };
+  } catch {
+    return {};
+  }
 }
 
 /** Whether a report may leave the phone right now. */
@@ -100,8 +139,8 @@ function appBuild(): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function sendRemote(report: WakeReport, at: number): void {
-  if (!telemetryRemoteAllowed()) return;
+function sendRemote(report: WakeReport, at: number, week: ExtensionWeek): void {
+  const native = report.nativePass;
   // Fire and forget: a wake has seconds, and nothing waits on the answer.
   void apiRequest<unknown>(TELEMETRY_PATH, {
     method: "POST",
@@ -116,6 +155,17 @@ function sendRemote(report: WakeReport, at: number): void {
       outcome: telemetryWord(report.source ? `${report.outcome}_${report.source}` : report.outcome),
       app_build: appBuild(),
       at,
+      ...(native ? {
+        native_pass: {
+          uploaded: count(native.uploaded),
+          deduped: count(native.deduped),
+          failed: count(native.failed),
+          waited: count(native.waited),
+          discovered: count(native.discovered),
+          ms: count(native.ms),
+        },
+      } : {}),
+      ...week,
     },
   }).catch((e: unknown) => {
     // The server does not have the route (yet): stop asking for a day.

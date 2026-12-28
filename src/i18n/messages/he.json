@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "בשימוש: {usedSize} מתוך {totalSize}",
   "backup.label.waiting": "בהמתנה",
   "backup.label.whatGetsBackedUp": "התוכן לגיבוי",
+  "backup.label.whileTheAppWasClosed": "כשהאפליקציה הייתה סגורה",
   "backup.label.wiFiOnly": "Wi-Fi בלבד",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (פעילה)} other {}}",
   "backup.status.backingUpToWorkspaceName": "גיבוי בסביבה {workspaceName}",

@@ -37,6 +37,20 @@ describe("lastBackgroundRun", () => {
     expect(lastBackgroundRun([run({ at: sec(NOW) - 60, window_kind, settled: 12 })], NOW)?.files).toBe(12);
   });
 
+  it("counts a worker run without JS as background work", () => {
+    expect(lastBackgroundRun([run({ at: sec(NOW) - 60, window_kind: "worker-native", settled: 40, outcome: "ran" })], NOW)?.files).toBe(40);
+  });
+
+  it("adds what the native part sent to the JS window of the same worker run", () => {
+    const js = run({ at: sec(NOW) - 60, window_kind: "worker", window_ms: 300_000, settled: 2, outcome: "ran" });
+    const native = (at: number) => run({ at, window_kind: "worker-native", settled: 40, outcome: "ran" });
+    const upload = run({ at: sec(NOW) - 70, uploaded: 2 });
+    expect(lastBackgroundRun([js, upload, native(sec(NOW) - 90)], NOW)).toEqual({ at: sec(NOW) - 60, files: 42 });
+    // An earlier run of its own is not this one's.
+    expect(lastBackgroundRun([js, native(sec(NOW) - 3600)], NOW)?.files).toBe(2);
+    expect(lastBackgroundRun([js, run({ at: sec(NOW) - 80, window_kind: "worker", settled: 1 }), native(sec(NOW) - 90)], NOW)?.files).toBe(2);
+  });
+
   it("falls back to the uploaded count for rows without a settled figure", () => {
     expect(lastBackgroundRun([run({ at: sec(NOW) - 60, window_kind: "worker", uploaded: 7 })], NOW)?.files).toBe(7);
   });

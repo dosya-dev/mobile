@@ -4,7 +4,8 @@ import { getAssetsBulk, isLedgerShared, leaseRows, releaseLeases, type LedgerRow
  * The app's side of sharing the ledger with the photo library's upload
  * extension, which picks from the same pending rows in a process of its own.
  * Where the ledger is not shared (Android, an older binary) nobody else can
- * take a row, and nothing here writes anything.
+ * take a row, and nothing here writes anything. Android's worker does take
+ * rows, but never while the app has the ledger open (openAtHome in ledger.ts).
  */
 
 /** A lease outlives the window it was taken in by this much: an upload that is
@@ -22,8 +23,10 @@ export function appLeaseUntil(hardEndMs?: number, now = Date.now()): number {
   return hardEndMs !== undefined && Number.isFinite(hardEndMs) ? Math.max(hardEndMs, now) + LEASE_GRACE_MS : now + UNBOUNDED_LEASE_MS;
 }
 
-export function heldByExtension(row: Pick<LedgerRow, "status" | "lease_owner" | "lease_until">, now = Date.now()): boolean {
-  return row.status === "pending" && row.lease_owner === "ext" && (row.lease_until ?? 0) > now;
+/** Whether somebody other than the app has the row in hand: the extension, or
+ * Android's worker. LEASED_ELSEWHERE in ledger.ts, for a row already read. */
+export function heldElsewhere(row: Pick<LedgerRow, "status" | "lease_owner" | "lease_until">, now = Date.now()): boolean {
+  return row.status === "pending" && (row.lease_owner ?? "app") !== "app" && (row.lease_until ?? 0) > now;
 }
 
 /** What an earlier process held died with it. Dropped once, before this one
@@ -46,7 +49,7 @@ export async function claimForApp(workspaceId: string, localIds: string[], until
   const rows = await getAssetsBulk(workspaceId, rest);
   for (const id of rest) {
     const row = rows.get(id);
-    if (row && (row.status === "uploaded" || row.status === "queued" || heldByExtension(row))) mine.delete(id);
+    if (row && (row.status === "uploaded" || row.status === "queued" || heldElsewhere(row))) mine.delete(id);
   }
   return mine;
 }

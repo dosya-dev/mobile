@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Izmantots: {usedSize} no {totalSize}",
   "backup.label.waiting": "Gaida",
   "backup.label.whatGetsBackedUp": "Kas tiek dublēts",
+  "backup.label.whileTheAppWasClosed": "Kamēr lietotne bija aizvērta",
   "backup.label.wiFiOnly": "Tikai Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktīva)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Dublē uz {workspaceName}",

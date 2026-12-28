@@ -1,4 +1,5 @@
 import { parseMotionPhotoOffset, base64ToBytes } from "./motionPhoto";
+import { vectors } from "./testing/motionPhotoVectors.json";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const SOI = new Uint8Array([0xff, 0xd8]);
@@ -13,6 +14,11 @@ function jpegWithXmp(xmp: string): Uint8Array {
 const PIXEL_LEGACY = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:MicroVideo="1" GCamera:MicroVideoVersion="1" GCamera:MicroVideoOffset="4185066" GCamera:MicroVideoPresentationTimestampUs="1234"/></rdf:RDF></x:xmpmeta>`;
 const PIXEL_CONTAINER = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/" xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:MotionPhoto="1"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="0"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="3128172" Item:Padding="0"/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>`;
 const SAMSUNG = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary" Item:Mime="image/jpeg"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="MotionPhoto" Item:Mime="video/mp4" Item:Length="2599183" Item:Padding="8"/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>`;
+
+// Android's worker is held to the same list (MotionPhotoTest in PureTest.kt).
+it.each(vectors)("$name", ({ header, offset }) => {
+  expect(parseMotionPhotoOffset(base64ToBytes(header))).toBe(offset);
+});
 
 describe("parseMotionPhotoOffset", () => {
   it("reads the legacy MicroVideoOffset", () => {

@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{totalSize}のうち{usedSize}を使用中",
   "backup.label.waiting": "待機中",
   "backup.label.whatGetsBackedUp": "バックアップ対象",
+  "backup.label.whileTheAppWasClosed": "アプリを閉じている間に実行",
   "backup.label.wiFiOnly": "Wi-Fiのみ",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true {（アクティブ）} other {}}",
   "backup.status.backingUpToWorkspaceName": "{workspaceName}にバックアップ中",

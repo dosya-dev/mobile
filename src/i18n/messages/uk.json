@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Зайнято {usedSize} із {totalSize}",
   "backup.label.waiting": "Очікують",
   "backup.label.whatGetsBackedUp": "Що входить у бекап",
+  "backup.label.whileTheAppWasClosed": "Поки застосунок був закритий",
   "backup.label.wiFiOnly": "Лише Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (активний)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Бекап у {workspaceName}",

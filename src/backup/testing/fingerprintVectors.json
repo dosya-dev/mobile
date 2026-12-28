@@ -1,0 +1,29 @@
+{
+  "pattern": "byte[i] = (i * 31 + (i >> 8) * 7 + 11) & 0xff",
+  "vectors": [
+    {
+      "size": 0,
+      "sha256": "d0609c4cf79f05d84dc5065a0f8001d14efd6834343440646d05c888c0b147db"
+    },
+    {
+      "size": 1,
+      "sha256": "a70cb9c34d6c1fcd878524e347f8406654a8f0d4e6fb7d0839c8c3d4f755abfe"
+    },
+    {
+      "size": 65535,
+      "sha256": "359cb3858847af51707494a1c354aa52949414a7fbaece6f135443dc4ba718a3"
+    },
+    {
+      "size": 65536,
+      "sha256": "0a0f8c35f8accaf38e4d5f059d80492e6bcb21853e11754e1cdb2639b38888b3"
+    },
+    {
+      "size": 65537,
+      "sha256": "d65f6733b0306cac0986b55836d4fbc310ec77403dce50edd51d54088147ac3b"
+    },
+    {
+      "size": 200000,
+      "sha256": "619e0118c66446d36013e1441483f7da69d89454f1ffc2d8cf868a8a7080382e"
+    }
+  ]
+}

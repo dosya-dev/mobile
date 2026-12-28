@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "ใช้ไป {usedSize} จาก {totalSize}",
   "backup.label.waiting": "กำลังรอ",
   "backup.label.whatGetsBackedUp": "สิ่งที่สำรองข้อมูล",
+  "backup.label.whileTheAppWasClosed": "ขณะที่ปิดแอปอยู่",
   "backup.label.wiFiOnly": "Wi-Fi เท่านั้น",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (ใช้งานอยู่)} other {}}",
   "backup.status.backingUpToWorkspaceName": "สำรองไปยัง {workspaceName}",

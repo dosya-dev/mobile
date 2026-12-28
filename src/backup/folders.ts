@@ -1,9 +1,11 @@
+import { Platform } from "react-native";
 import * as Device from "expo-device";
 import { listFiles } from "@/files/api";
 import { createFolder } from "@/files/mutations";
 import { ensureDeviceId } from "@/lib/deviceId";
 import { t } from "@/lib/i18n";
 import { chooseDeviceFolderName } from "./deviceFolderName";
+import { getCachedFolder, putCachedFolder } from "./ledger";
 
 /** The folder this installation backs up into under "Mobile Backup". */
 export async function deviceFolderName(): Promise<string> {
@@ -28,7 +30,8 @@ async function findOrCreate(workspaceId: string, parentId: string | null, name: 
   return made.id;
 }
 
-export async function resolveBackupFolder(workspaceId: string, captureUnixSeconds: number): Promise<string> {
+/** Where a photo taken at that moment goes, from the workspace's root. */
+async function backupPath(captureUnixSeconds: number): Promise<string[]> {
   const d = new Date(captureUnixSeconds * 1000);
   // Local time, not UTC. A 9am 1 January photo in Sydney or Istanbul is still
   // 31 December in UTC, and the previous version filed it under the wrong
@@ -36,7 +39,18 @@ export async function resolveBackupFolder(workspaceId: string, captureUnixSecond
   // findOrCreate is idempotent by name, so nothing orphans and no migration runs.
   const yyyy = String(d.getFullYear());
   const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const segments = ["Mobile Backup", await deviceFolderName(), "Camera Roll", yyyy, mm];
+  return ["Mobile Backup", await deviceFolderName(), "Camera Roll", yyyy, mm];
+}
+
+export async function resolveBackupFolder(workspaceId: string, captureUnixSeconds: number): Promise<string> {
+  const segments = await backupPath(captureUnixSeconds);
+  const path = segments.join("/");
+  // On Android the ledger remembers the folder too, for this process's
+  // successors and for the worker, which looks there before it asks the server.
+  const shared = Platform.OS === "android";
+  const key = `${workspaceId}/${path}`;
+  const known = cache.get(key) ?? (shared ? await getCachedFolder(workspaceId, path).catch(() => null) : null);
+  if (known) { cache.set(key, known); return known; }
 
   let parentId: string | null = null;
   let pathKey = workspaceId;
@@ -48,7 +62,27 @@ export async function resolveBackupFolder(workspaceId: string, captureUnixSecond
     cache.set(pathKey, id);
     parentId = id;
   }
+  if (shared) await putCachedFolder(workspaceId, path, parentId as string).catch(() => {});
   return parentId as string;
+}
+
+/** The server's answer to an upload whose folder was deleted meanwhile. */
+const FOLDER_GONE = /destination folder not found/i;
+
+/**
+ * After a failed upload: when it failed because its folder is gone, forgets
+ * the folder, so the next try finds or creates it again. Never rejects.
+ */
+export async function forgetFolderIfGone(workspaceId: string, captureUnixSeconds: number, error: string): Promise<void> {
+  if (!FOLDER_GONE.test(error)) return;
+  // A folder above it may be the one that went.
+  for (const key of [...cache.keys()]) if (key.startsWith(`${workspaceId}/`)) cache.delete(key);
+  if (Platform.OS !== "android") return;
+  try {
+    await putCachedFolder(workspaceId, (await backupPath(captureUnixSeconds)).join("/"), null);
+  } catch {
+    // It runs out by itself.
+  }
 }
 
 // Read-only lookup of the contacts backup folder chain. Unlike

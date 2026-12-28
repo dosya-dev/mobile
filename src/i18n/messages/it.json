@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{usedSize} di {totalSize} usati",
   "backup.label.waiting": "In attesa",
   "backup.label.whatGetsBackedUp": "Cosa includere",
+  "backup.label.whileTheAppWasClosed": "Mentre l’app era chiusa",
   "backup.label.wiFiOnly": "Solo Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (attivo)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Copia di sicurezza in corso su {workspaceName}",

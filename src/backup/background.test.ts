@@ -40,6 +40,11 @@ jest.mock("./hostUpload", () => ({
   syncHostUpload: () => mockHostUpload.sync(), syncHostUploadDaily: () => mockHostUpload.daily(),
   signOutHostUpload: () => mockHostUpload.signOut(), watchHostUpload: () => () => { mockHostUpload.stopWatching(); },
 }));
+const mockWorkerLink = { sync: jest.fn(async () => "linked"), forget: jest.fn(async () => {}), stopWatching: jest.fn() };
+jest.mock("./workerLink", () => ({
+  syncWorkerLink: () => mockWorkerLink.sync(), forgetWorkerLink: () => mockWorkerLink.forget(), watchWorkerLink: () => () => { mockWorkerLink.stopWatching(); },
+  workerWindowEnded: async () => {},
+}));
 const mockDrainPump = jest.fn(async (_deadlineMs: number) => {});
 const mockSetPumpDeadline = jest.fn();
 jest.mock("@/upload/controller", () => ({ drainPump: (d: number) => mockDrainPump(d), setBackupPumpDeadline: (d: number | null) => mockSetPumpDeadline(d), closeBackupPumpWindow: jest.fn(), setBackupForegroundSession: jest.fn() }));
@@ -1252,6 +1257,18 @@ describe("headless language", () => {
     ensure.mockRestore();
   });
 });
+describe("what Android's worker runs on without the app", () => {
+  it("is brought up to date by a launch in front, and goes with the session", async () => {
+    await runLaunchBackup();
+    expect(mockWorkerLink.sync).toHaveBeenCalledTimes(1);
+    const dispose = startAutoBackupTriggers();
+    for (const hook of mockBeforeSignOut) await hook();
+    expect(mockWorkerLink.forget).toHaveBeenCalledTimes(1);
+    dispose();
+    expect(mockWorkerLink.stopWatching).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the photo library's own uploads", () => {
   it("are looked at on a launch in front and once a day on return, not in a relaunch's few seconds", async () => {
     const state = Object.getOwnPropertyDescriptor(AppState, "currentState");

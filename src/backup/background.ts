@@ -21,12 +21,13 @@ import {
   STAGING_MAX_FILES, type BackgroundUploadNative, type ChargeWindowEvent,
 } from "../../modules/dosya-background-upload";
 import {
-  armMediaTriggerSafe, cancelWorkerSafe, isBackupWorkerAvailable, onWorkerWindow, scheduleWorkerSafe, workerWindowDoneSafe,
+  armMediaTriggerSafe, cancelWorkerSafe, isBackupWorkerAvailable, onWorkerWindow, readNativePass, scheduleWorkerSafe, workerWindowDoneSafe,
   workerWindowRemainingMsSafe, type WorkerWindowEvent,
 } from "../../modules/dosya-backup-service";
 import { deleteItem, getItem, setItem } from "@/lib/keychain";
 import { countUploads, isOvernightSessionActive } from "./overnight";
 import { signOutHostUpload, syncHostUpload, syncHostUploadDaily, watchHostUpload } from "./hostUpload";
+import { forgetWorkerLink, syncWorkerLink, watchWorkerLink, workerWindowEnded } from "./workerLink";
 import { ensureI18n } from "@/lib/i18n";
 import { useWorkspaceStore } from "@/files/workspaceStore";
 import { getAccessToken, onBeforeSignOut, useAuthStore } from "@/auth/authStore";
@@ -600,9 +601,12 @@ async function slotPass(slot: Slot, stats: SlotStats): Promise<void> {
   // pump has not started by the deadline goes back to the ledger,
   // uncharged, for the next wake.
   await Promise.race([drainPump(deadlineMs()), taken]);
-  const dropped = dropUnstartedBackupItems();
+  let dropped = dropUnstartedBackupItems();
   // Those already on their way may have a little longer.
   if (slot.drainUntilMs) await Promise.race([drainPump(slot.drainUntilMs), taken]);
+  // One the pump put back in the queue after the first drop: it was asking
+  // the ledger when the window closed, and nothing starts it now.
+  dropped += dropUnstartedBackupItems();
   await endsBefore(whenCompletionsRecorded(), Date.now() + RECORD_GRACE_MS);
   if (dropped > 0 || Date.now() >= deadlineMs()) stats.outcome = "deadline";
   if (!hasLiveBackupUploads() && (await queuedJobCount().catch(() => 0)) === 0) {
@@ -826,12 +830,18 @@ const WORKER_CHECK_MS = 500;
  * ledger writes and the report. */
 const WORKER_WINDOW_MARGIN_MS = 30_000;
 
+/** At the end of a worker window, how long bringing the worker's own config
+ * up to date may take: it can need the server. */
+const WORKER_LINK_MS = 15_000;
+
 async function onAndroidWindow(e: WorkerWindowEvent): Promise<void> {
   const openedAt = Date.now();
   const drainUntilMs = e.deadlineMs - WINDOW_CLOSE_MARGIN_MS - RECORD_GRACE_MS;
+  const nativePass = e.nativePass ? readNativePass(e) : null;
   // Off the charger the worker takes less than it is given: battery time is
-  // noticed, and a second wake in the same quota period stays possible.
-  const end = e.charging ? Number.POSITIVE_INFINITY : openedAt + WORKER_BUDGET_BATTERY_MS;
+  // noticed, and a second wake in the same quota period stays possible. What
+  // it did before it loaded us comes out of the same minutes.
+  const end = e.charging ? Number.POSITIVE_INFINITY : openedAt + Math.max(0, WORKER_BUDGET_BATTERY_MS - (nativePass?.ms ?? 0));
   const deadlineMs = Math.min(e.deadlineMs - WORKER_WINDOW_MARGIN_MS, end);
   const w = nativeWindow(deadlineMs, e.deadlineMs);
   const stats = newSlotStats();
@@ -854,6 +864,8 @@ async function onAndroidWindow(e: WorkerWindowEvent): Promise<void> {
       // The worker enqueues itself again with the constraints saved here.
       // With backup off that would go on for good.
       backupOff = (await armBackgroundWindows()) === "off";
+      if (!failed && (stats.outcome === "ran" || stats.outcome === "deadline")) await workerWindowEnded();
+      if (!w.closed()) await Promise.race([endsBefore(syncWorkerLink(), Date.now() + WORKER_LINK_MS), w.taken]);
     },
     async (cut) => {
       finished.stop();
@@ -861,6 +873,7 @@ async function onAndroidWindow(e: WorkerWindowEvent): Promise<void> {
         windowKind: "worker", windowMs: Math.max(0, deadlineMs - openedAt), settled: (stats.settled ?? 0) + finished.count(),
         planned: stats.totals.planned, queued: stats.totals.queued, stagingMs: stats.totals.stagingMs,
         outcome: cut ? "deadline" : stats.outcome, source: e.source,
+        ...(nativePass ? { nativePass } : {}),
       });
     },
     () => {
@@ -1142,6 +1155,7 @@ async function launchBackupPass(): Promise<void> {
       return;
     }
     void syncHostUpload();
+    void syncWorkerLink();
     await settleBackgroundUploads();
     await runBackupIfAllowed();
   } catch {
@@ -1172,9 +1186,11 @@ export function startAutoBackupTriggers(): () => void {
   const disposeMedia = startMediaChangeListener();
   const disposeEvents = startBackgroundUploadEvents();
   const disposeHost = watchHostUpload();
+  const disposeWorker = watchWorkerLink();
   // The token the photo library's extension uploads with can only be revoked
-  // while the session is still there.
-  const offSignOut = onBeforeSignOut(signOutHostUpload);
+  // while the session is still there. Android's worker stops at the same time:
+  // its session is about to end with this one.
+  const offSignOut = onBeforeSignOut(async () => { await Promise.all([signOutHostUpload(), forgetWorkerLink()]); });
   const sub = AppState.addEventListener("change", (state) => {
     // Leaving the foreground with a check still running: start its service
     // now, while Android still allows it, so the run survives a locked screen.
@@ -1188,6 +1204,7 @@ export function startAutoBackupTriggers(): () => void {
     disposeMedia();
     disposeEvents();
     disposeHost();
+    disposeWorker();
     offSignOut();
     sub.remove();
   };

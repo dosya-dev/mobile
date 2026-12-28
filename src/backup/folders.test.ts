@@ -7,6 +7,14 @@ jest.mock("@/files/api", () => ({
   listFiles: jest.fn(async ({ folderId }: any) => ({ folders: created.filter((c) => c.parent === (folderId ?? null)).map((c) => ({ id: `${c.name}#${c.parent}`, name: c.name })), files: [], breadcrumbs: [], pagination: { page: 1, per_page: 100, total_files: 0, total_pages: 1 } })),
 }));
 
+/** The ledger's folder table. */
+const mockKnown = new Map<string, string>();
+jest.mock("./ledger", () => ({
+  getCachedFolder: jest.fn(async (ws: string, path: string) => mockKnown.get(`${ws}:${path}`) ?? null),
+  putCachedFolder: jest.fn(async (ws: string, path: string, id: string | null) => { if (id === null) mockKnown.delete(`${ws}:${path}`); else mockKnown.set(`${ws}:${path}`, id); }),
+}));
+
+import { Platform } from "react-native";
 import { resolveBackupFolder, resolveContactsFolder, findContactsFolder } from "./folders";
 
 beforeEach(() => { created.length = 0; });
@@ -55,6 +63,53 @@ describe("resolveBackupFolder", () => {
     } finally {
       spies.forEach((s) => s.mockRestore());
     }
+  });
+});
+
+describe("the folder ids shared with Android's worker", () => {
+  const march = Math.floor(new Date(2024, 2, 15, 10).getTime() / 1000);
+  const PATH = "w1:Mobile Backup/Pixel/Camera Roll/2024/03";
+  const os = Platform.OS;
+  /** The module as a new process on Android loads it. */
+  const boot = (): typeof import("./folders") => {
+    jest.resetModules();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    Object.defineProperty((require("react-native") as typeof import("react-native")).Platform, "OS", { value: "android", configurable: true });
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("./folders") as typeof import("./folders");
+  };
+  beforeEach(() => { mockKnown.clear(); });
+  afterAll(() => {
+    jest.resetModules();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    Object.defineProperty((require("react-native") as typeof import("react-native")).Platform, "OS", { value: os, configurable: true });
+  });
+
+  it("are written under the full path, and the next process asks nothing", async () => {
+    const id = await boot().resolveBackupFolder("w1", march);
+    expect([...mockKnown]).toEqual([[PATH, id]]);
+    created.length = 0;
+    expect(await boot().resolveBackupFolder("w1", march)).toBe(id);
+    expect(created).toEqual([]);
+  });
+
+  it("are used when the worker found them", async () => {
+    mockKnown.set(PATH, "fld_worker");
+    expect(await boot().resolveBackupFolder("w1", march)).toBe("fld_worker");
+    expect(created).toEqual([]);
+  });
+
+  it("are forgotten once an upload says the folder is gone, and only then", async () => {
+    const folders = boot();
+    mockKnown.set(PATH, "fld_old");
+    await folders.resolveBackupFolder("w1", march);
+    await folders.forgetFolderIfGone("w1", march, "Storage limit reached");
+    expect(await folders.resolveBackupFolder("w1", march)).toBe("fld_old");
+    await folders.forgetFolderIfGone("w1", march, "Destination folder not found");
+    expect(mockKnown.size).toBe(0);
+    const id = await folders.resolveBackupFolder("w1", march);
+    expect(id).not.toBe("fld_old");
+    expect(mockKnown.get(PATH)).toBe(id);
   });
 });
 

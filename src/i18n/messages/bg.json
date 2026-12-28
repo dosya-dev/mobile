@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Използвани са {usedSize} от {totalSize}",
   "backup.label.waiting": "Изчакват",
   "backup.label.whatGetsBackedUp": "Какво се архивира",
+  "backup.label.whileTheAppWasClosed": "Докато приложението беше затворено",
   "backup.label.wiFiOnly": "Само по Wi‑Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (активно)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Към {workspaceName}",

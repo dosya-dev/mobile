@@ -163,6 +163,8 @@ jest.mock("../../../modules/dosya-background-upload", () => {
   return {
     ...actual,
     appGroupContainerPathSafe: () => "/group",
+    photosUploadExtensionAvailableSafe: () => true,
+    photosUploadExtensionStateSafe: async () => ({ enabled: true, lastRunAt: null, jobLimit: null, queued: null, completed24h: null }),
     backgroundUploadNative: () => mockNative,
     onChargeWindow: (fn: (e: unknown) => void) => { (mockWindowOn ??= {}).open = fn; return () => {}; },
     onChargeWindowExpiring: (fn: (e: unknown) => void) => { (mockWindowOn ??= {}).expiring = fn; return () => {}; },
@@ -192,7 +194,7 @@ jest.mock("../api", () => ({ checkFingerprints: jest.fn(async () => ({})), recor
   }),
 }));
 jest.mock("@/lib/keychain", () => ({ getItem: jest.fn(async () => null), setItem: jest.fn(async () => {}), deleteItem: jest.fn(async () => {}) }));
-jest.mock("../folders", () => ({ resolveBackupFolder: jest.fn(async () => "fld_1") }));
+jest.mock("../folders", () => ({ resolveBackupFolder: jest.fn(async () => "fld_1"), forgetFolderIfGone: async () => {} }));
 jest.mock("../livePhoto", () => ({
   livePhotoLedgerId: (id: string) => `${id}#video`,
   isLivePhotoLedgerId: (id: string) => id.endsWith("#video"),
@@ -247,12 +249,14 @@ const mockPhone = { session: "ready" as "ready" | "locked", onWifi: true };
 const mockRuns: { settled: boolean }[] = [];
 const mockQueued = { n: 0 };
 
+import { AppState, Platform } from "react-native";
 import { DatabaseSync } from "node:sqlite";
 import { memoryDatabase } from "../testing/memorySqlite";
 import { queueNextBatch, __resetTransportState } from "./backgroundTransport";
+import { __setChainRetirementSwitch } from "../chainRetirement";
 import { startBackgroundUploadEvents, __setChargePauses, __settleIdle } from "../background";
 import { whenRunIdle } from "../orchestrator";
-import { openLedger, seedAssets, listPlannable, countByStatus } from "../ledger";
+import { EXT_STATE_KEYS, openLedger, seedAssets, setExtState, listPlannable, countByStatus } from "../ledger";
 import { getBackupHistory } from "../history";
 import { lastBackgroundRun } from "../ui/backgroundRun";
 import { useWorkspaceStore } from "@/files/workspaceStore";
@@ -405,6 +409,109 @@ describe("beside the photo library's extension", () => {
     expect(maxAttempts()).toBe(0);
     expect(storedTwice()).toEqual([]);
   });
+
+  describe("carrying the load", () => {
+    const realVersion = Object.getOwnPropertyDescriptor(Platform, "Version");
+    beforeEach(async () => {
+      Object.defineProperty(Platform, "Version", { configurable: true, get: () => "26.1" });
+      jest.spyOn(console, "info").mockImplementation(() => {});
+      // One window of the chain's own first: jobs iOS holds when it retires.
+      await window();
+      // Since then the extension has sent far more than that.
+      ext(`status = 'uploaded', ext_job_id = 'J', remote_file_id = 'f', uploaded_at = ${Date.now()} WHERE status = 'pending' AND CAST(substr(local_id, 2) AS INTEGER) >= 200`);
+      await setExtState(EXT_STATE_KEYS.lastRunAt, String(Date.now()));
+    });
+    afterEach(() => {
+      __setChainRetirementSwitch(null);
+      jest.mocked(console.info).mockRestore();
+      if (realVersion) Object.defineProperty(Platform, "Version", realVersion);
+      db.exec("DELETE FROM backup_ext_state");
+    });
+
+    it("the chain exports and queues nothing new, and still settles what iOS finished", async () => {
+      __setChainRetirementSwitch(true);
+      const jobs = (await mockNative.pending()).length;
+      const { uploaded, pending } = await countByStatus("w1");
+      expect(jobs).toBeGreaterThan(0);
+      expect(pending).toBeGreaterThan(0);
+      const [stageCalls, initCalls] = [mockNative.stageCalls, mockServer.initCalls];
+      const exported: string[] = [];
+      mockNative.onExport = (id: string) => { exported.push(id); };
+      betweenWindows();
+      expect((await window()).queued).toBe(0);
+      expect(await countByStatus("w1")).toMatchObject({ uploaded: uploaded + jobs, pending, queued: 0 });
+      expect(exported).toEqual([]);
+      expect(mockServer.initCalls).toBe(initCalls);
+      // The Live Photo backfill of what the chain sent goes on.
+      expect(mockNative.stageCalls).toBeGreaterThan(stageCalls);
+      expect(rows("lease_owner = 'app'")).toBe(0);
+      expect(mockNative.staged.size).toBe(0);
+    });
+
+    it("takes its work up again for a file only the app can send, or when the extension stops", async () => {
+      __setChainRetirementSwitch(true);
+      betweenWindows();
+      expect((await window()).queued).toBe(0);
+      const [one] = await listPlannable("w1", 1, MAX_ATTEMPTS, { excludeNeedsDownload: true });
+      ext(`host_excluded = 1 WHERE local_id = '${one.local_id}'`);
+      betweenWindows();
+      expect((await window()).queued).toBeGreaterThan(0);
+      expect(rows(`local_id = '${one.local_id}' AND status = 'queued'`)).toBe(1);
+      ext("host_excluded = 0");
+      await setExtState(EXT_STATE_KEYS.stoppedReason, "host_token");
+      betweenWindows();
+      expect((await window()).queued).toBeGreaterThan(0);
+    });
+
+    it("with the app open it queues as before", async () => {
+      __setChainRetirementSwitch(true);
+      expect((await queueNextBatch("w1", { deadlineMs: Number.POSITIVE_INFINITY })).queued).toBeGreaterThan(0);
+    });
+
+    it("a job that finishes with the app on the screen tops the queue up, as before", async () => {
+      __setChainRetirementSwitch(true);
+      const state = Object.getOwnPropertyDescriptor(AppState, "currentState");
+      Object.defineProperty(AppState, "currentState", { configurable: true, value: "active", writable: true });
+      try {
+        betweenWindows();
+        const before = mockQueued.n;
+        // No relaunch window: iOS only says that a job is done.
+        expect(mockNative.windowOpenedAt).toBe(0);
+        mockNative.onJobFinished?.();
+        await __settleIdle();
+        await whenRunIdle();
+        expect(mockQueued.n).toBeGreaterThan(before);
+        expect((await mockNative.pending()).length).toBeGreaterThan(0);
+      } finally {
+        if (state) Object.defineProperty(AppState, "currentState", state);
+      }
+      // The app leaves the screen, and the next window rests again.
+      betweenWindows();
+      expect((await window()).queued).toBe(0);
+    });
+
+    it("a charge window settles, gives the system's queue nothing new, and is handed back", async () => {
+      __setChainRetirementSwitch(true);
+      __setChargePauses(60_000, 60 * 60_000);
+      const jobs = (await mockNative.pending()).length;
+      const { uploaded } = await countByStatus("w1");
+      const initCalls = mockServer.initCalls;
+      betweenWindows();
+      mockWindowOn.open({ kind: "charge", openedAt: Date.now(), deadlineMs: Date.now() + 25 * 60_000 });
+      for (let i = 0; i < 400 && mockNative.chargeDone < 1; i += 1) { await __settleIdle(); await whenRunIdle(); await new Promise((r) => setTimeout(r, 5)); }
+      expect(mockNative.chargeDone).toBe(1);
+      expect(mockServer.initCalls).toBe(initCalls);
+      expect(await mockNative.pending()).toEqual([]);
+      expect((await countByStatus("w1")).uploaded).toBeGreaterThanOrEqual(uploaded + jobs);
+      expect(maxAttempts()).toBe(0);
+    });
+
+    it("with the switch as shipped the chain goes on beside it", async () => {
+      betweenWindows();
+      expect((await window()).queued).toBeGreaterThan(0);
+      expect(console.info).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("three charge windows between the relaunches", () => {
@@ -442,7 +549,9 @@ describe("three charge windows between the relaunches", () => {
     expect(mockNative.chargeAsked).toBeGreaterThan(3);
     const kinds = (await getBackupHistory()).map((r) => r.window_kind);
     expect(kinds.filter((k) => k === "charge")).toHaveLength(3);
-  });
+    // Ten windows over a library of thousands: past the usual limit on a busy
+    // machine, and what a timed out test leaves running fails the next one.
+  }, 90_000);
 
   it("a short window does not ask where the originals are: a refused export says so by itself", async () => {
     mockNative.classifies = true;

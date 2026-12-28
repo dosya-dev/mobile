@@ -117,12 +117,18 @@ export const PLATFORM_ERROR_I18N: ReadonlyArray<{ key: string; values?: Record<s
   { key: "backup.label.httpHttpStatus", values: { httpStatus: "0" } },
 ];
 
+/** The refusals that are the workspace's: they may stop its other files too.
+ * The code decides, for what the server writes beside it may name neither a
+ * limit nor a quota ("You've used 10 GB of 10 GB"). `quota` is what
+ * complete-direct answers, `quota_exceeded` the calls that open an upload. */
+export const WORKSPACE_CODES = ["quota_exceeded", "quota", "storage_limit", "not_a_member", "upload_permission"] as const;
+
 /** Server refusals no retry can change, by code and by text: the workspace's
  * (quota, membership, permission) and the file's own (a type or a size the
  * server will not take). Only the first kind may stop other files, and that
  * is the caller's decision: it blocks on `isFatalUploadError`
- * (`src/upload/controller.ts` FATAL_MARKERS), never on this verdict alone. */
-export const FATAL_CODES = ["quota_exceeded", "storage_limit", "not_a_member", "upload_permission", "forbidden", "file_too_large", "forbidden_type"] as const;
+ * (`src/upload/controller.ts`), never on this verdict alone. */
+export const FATAL_CODES = ["quota_exceeded", "quota", "storage_limit", "not_a_member", "upload_permission", "forbidden", "file_too_large", "forbidden_type"] as const;
 export const FATAL_PATTERNS = ["storage limit", "quota", "not a member", "upload permission", "too large", "forbidden", "file type", "not allowed"] as const;
 
 const WAIT_PATTERNS: readonly string[] = PLATFORM_ERROR_PATTERNS;

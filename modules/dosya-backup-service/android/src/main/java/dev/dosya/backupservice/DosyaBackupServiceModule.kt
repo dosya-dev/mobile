@@ -7,10 +7,14 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /** ScheduleWorkerOptions in index.ts. */
 class ScheduleWorkerOptions : Record {
@@ -40,17 +44,27 @@ class DosyaBackupServiceModule : Module() {
   // must not flash the service into existence just to tear it down.
   @Volatile private var started = false
 
+  @Volatile private var destroyed = false
+
+  /** For ledgerHandoff: scheduleWorker blocks the queue the others share. */
+  private val handoffs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
   override fun definition() = ModuleDefinition {
     Name("DosyaBackupService")
 
     Events(BackupWindows.WINDOW_EVENT)
 
     OnCreate {
+      // JS is starting and will want the ledger: a run that has it ends now
+      // rather than when JS asks.
+      LedgerGate.shared.stopRun()
       BackupWindows.attach(this@DosyaBackupServiceModule) { name, body -> sendEvent(name, body) }
     }
 
     OnDestroy {
       BackupWindows.detach(this@DosyaBackupServiceModule)
+      destroyed = true
+      LedgerGate.shared.giveBack(this@DosyaBackupServiceModule)
     }
 
     OnStartObserving(BackupWindows.WINDOW_EVENT) {
@@ -87,6 +101,27 @@ class DosyaBackupServiceModule : Module() {
         false
       }
     }
+
+    AsyncFunction("setWorkerConfig") { json: String ->
+      WorkerConfigStore.vault(context).set(json)
+    }
+
+    AsyncFunction("clearWorkerConfig") {
+      LedgerGate.shared.stopRun()
+      WorkerConfigStore.vault(context).clear()
+    }
+
+    Function("workerConfigPresent") { WorkerConfigStore.vault(context).read() != null }
+
+    AsyncFunction("workerSessionState") {
+      val state = WorkerConfigStore.vault(context).sessionState()
+      mapOf("present" to state.present, "endedAt" to state.endedAt?.toDouble())
+    }
+
+    val handoff = AsyncFunction("ledgerHandoff") Coroutine { ->
+      LedgerGate.shared.take(this@DosyaBackupServiceModule) { destroyed }
+    }
+    handoff.runOnQueue(handoffs)
 
     Function("workerWindowRemainingMs") { BackupWindows.remainingMs() }
 

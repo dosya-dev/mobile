@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{usedSize} din {totalSize} folosiți",
   "backup.label.waiting": "În așteptare",
   "backup.label.whatGetsBackedUp": "Ce se copiază",
+  "backup.label.whileTheAppWasClosed": "Cât timp aplicația era închisă",
   "backup.label.wiFiOnly": "Doar Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (activ)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Copiere în {workspaceName}",

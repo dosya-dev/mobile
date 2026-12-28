@@ -129,7 +129,7 @@ jest.mock("../fingerprint", () => ({ computeFingerprint: async (uri: string) => 
 jest.mock("../api", () => ({ checkFingerprints: async () => ({}), recordFingerprint: async () => {}, resignDirect: async () => ({ uploads: [], refused: [] }) }));
 jest.mock("@/lib/keychain", () => ({ getItem: async () => null, setItem: async () => {}, deleteItem: async () => {} }));
 jest.mock("../scanner", () => ({ hasPhotoAccess: async () => true }));
-jest.mock("../folders", () => ({ resolveBackupFolder: async () => "fld_1" }));
+jest.mock("../folders", () => ({ resolveBackupFolder: async () => "fld_1", forgetFolderIfGone: async () => {} }));
 jest.mock("../cleanup", () => ({ queueDeleteAfterBackup: jest.fn(), flushDeleteAfterBackup: async () => 0, clearDeleteQueue: jest.fn() }));
 
 import { mkdtempSync, rmSync } from "node:fs";

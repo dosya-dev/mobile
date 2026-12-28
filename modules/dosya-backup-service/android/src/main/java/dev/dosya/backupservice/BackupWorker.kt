@@ -21,10 +21,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Backs up with the app closed. One run is one window: the JS host is loaded
- * in this process ([BackupHost]), JS gets the window ([BackupWindows]) and
- * does the work, and the run ends when JS says so or at [CAP_MS]. Every run
- * then enqueues the next ([BackupSchedule]).
+ * Backs up with the app closed. One run is one window. The worker first does
+ * what it can by itself ([NativeRun]). When JS is needed the JS host is loaded
+ * in this process ([BackupHost]), JS gets the rest of the window
+ * ([BackupWindows]), and the run ends when JS says so or at
+ * [RunPlan.CAP_MS]. Every run then enqueues the next ([BackupSchedule]).
  *
  * Never starts a service, foreground or not: the foreground service belongs
  * to a backup the user can see running.
@@ -64,11 +65,47 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
   }
 
   private suspend fun runWindow(source: String) {
-    val deadlineMs = System.currentTimeMillis() + WINDOW_MS
-    val ended = BackupWindows.open(deadlineMs, isPluggedIn(applicationContext), source)
+    val plan = RunPlan(System.currentTimeMillis(), isPluggedIn(applicationContext))
+    val native = nativePass(plan, source)
+    if (native.js == null) {
+      Log.i(TAG, "JS not loaded: nothing for it source=$source")
+      return
+    }
+    val report = native.report
+    if (report != null) {
+      // Opened while the pass was running: the app is up and backs up by itself.
+      if (inForeground()) {
+        Log.i(TAG, "JS window skipped: app in the foreground source=$source")
+        return
+      }
+      if (!plan.leavesTimeForJs(System.currentTimeMillis())) {
+        Log.i(TAG, "JS window left to a later run: no time why=${native.js} source=$source")
+        return
+      }
+    }
+    Log.i(TAG, "JS window why=${native.js} source=$source")
+    jsWindow(source, plan.windowEnd, plan.startedAt + RunPlan.CAP_MS - System.currentTimeMillis(), report)
+  }
+
+  /** A pass that breaks costs the run nothing but the pass. */
+  private suspend fun nativePass(plan: RunPlan, source: String): PassResult {
+    val result = try {
+      NativeRun(applicationContext).run(plan.nativeDeadline, plan.earlyDeadline)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (t: Throwable) {
+      Log.w(TAG, "native pass failed source=$source", t)
+      PassResult("native-pass-failed", null, "failed")
+    }
+    Log.i(TAG, "native pass outcome=${result.outcome} report=${result.report} source=$source")
+    return result
+  }
+
+  private suspend fun jsWindow(source: String, deadlineMs: Long, capMs: Long, report: NativePassReport?) {
+    val ended = BackupWindows.open(deadlineMs, isPluggedIn(applicationContext), source, report?.toMap())
     val host = BackupHost(applicationContext)
     try {
-      val how = withTimeoutOrNull(CAP_MS) { hostWindow(host, ended) } ?: BackupWindows.End.ENDED_HERE
+      val how = withTimeoutOrNull(capMs) { hostWindow(host, ended) } ?: BackupWindows.End.ENDED_HERE
       Log.i(TAG, "window ended how=$how source=$source")
     } finally {
       withContext(NonCancellable) {
@@ -126,12 +163,6 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
   companion object {
     private const val TAG = "DosyaBackupWork"
-
-    /** WorkManager stops a run at 10 min; this leaves time to end it properly. */
-    private const val CAP_MS = 9 * 60_000L
-
-    /** What JS is told it has: the rest up to [CAP_MS] is for its last writes. */
-    private const val WINDOW_MS = CAP_MS - 30_000L
 
     /** A cold start on a slow phone takes some 20 s. Past this nobody is
      * going to listen, and waiting on would only use up the app's job quota. */

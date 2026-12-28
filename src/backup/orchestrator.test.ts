@@ -114,7 +114,7 @@ jest.mock("./foregroundService", () => ({
   stopBackupService: jest.fn(),
 }));
 jest.mock("@/upload/resumable", () => ({ uploadResumable: jest.fn(async () => "file_big") }));
-jest.mock("./folders", () => ({ resolveBackupFolder: jest.fn(async () => "backup_folder_1") }));
+jest.mock("./folders", () => ({ resolveBackupFolder: jest.fn(async () => "backup_folder_1"), forgetFolderIfGone: jest.fn(async () => {}) }));
 jest.mock("./completion", () => ({
   ensureBackupCompletionSubscribed: jest.fn(),
   registerBackupUpload: jest.fn(),
@@ -233,7 +233,7 @@ import { useWorkspaceStore } from "@/files/workspaceStore";
 import { scanAssets } from "./scanner";
 import { checkFingerprints, recordFingerprint } from "./api";
 import { computeFingerprint } from "./fingerprint";
-import { resolveBackupFolder } from "./folders";
+import { forgetFolderIfGone, resolveBackupFolder } from "./folders";
 import { uploadResumable } from "@/upload/resumable";
 import { UploadCancelledError, UploadWindowClosedError } from "@/upload/cancel";
 import { backupLocalIdsInStore } from "./completion";
@@ -1891,6 +1891,8 @@ describe("runBackup with the background transport", () => {
     expect(summary.largeFailed).toBe(1);
     expect(summary.largeUploaded).toBe(0);
     expect(native.removeStaged.mock.calls.flatMap((c) => c[0]).sort()).toEqual(["file:///staged/b1.mov", "file:///staged/b2.mov"]);
+    // The folder may be the reason; ./folders reads the text.
+    expect(forgetFolderIfGone).toHaveBeenLastCalledWith("w1", expect.any(Number), "Workspace storage limit reached");
   });
 
   it("stopBackup cancels the workspace's queued jobs", () => {

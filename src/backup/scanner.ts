@@ -43,8 +43,12 @@ function nativeMediaTypes(f: BackupFilters): MediaLibrary.MediaTypeValue[] {
   );
 }
 
+/**
+ * Pages through what the filters let through, newest first. False when it did
+ * not get to the end: no access to the library, or `onBatch` answered false.
+ */
 export async function scanAssets(
-  onBatch: (assets: ScannedAsset[]) => Promise<void>,
+  onBatch: (assets: ScannedAsset[]) => Promise<void | boolean>,
   opts: ScanOptions = {},
 ): Promise<boolean> {
   const perm = await MediaLibrary.requestPermissionsAsync();
@@ -61,6 +65,8 @@ export async function scanAssets(
   // twice. iOS albums overlap; Android buckets do not, so this costs nothing
   // there.
   const emitted = new Set<string>();
+
+  let stopped = false;
 
   // Pages one scope to exhaustion. This pass does NO file access - just ids +
   // metadata - so it stays fast even for a 1 TB / iCloud library.
@@ -94,8 +100,8 @@ export async function scanAssets(
         emitted.add(a.id);
         batch.push(mapped);
       }
-      if (batch.length > 0) await onBatch(batch);
-      if (!pageResult.hasNextPage) break;
+      if (batch.length > 0 && (await onBatch(batch)) === false) stopped = true;
+      if (stopped || !pageResult.hasNextPage) break;
       after = pageResult.endCursor;
     }
   };
@@ -103,11 +109,21 @@ export async function scanAssets(
   if (filters.albumMode === "include") {
     // An empty selection scans nothing. That is a choice the user made in the
     // folder picker, not an error, so the run still reports success.
-    for (const id of filters.albumIds) await pump(id);
+    for (const id of filters.albumIds) if (!stopped) await pump(id);
   } else {
     await pump();
   }
-  return true;
+  return !stopped;
+}
+
+/** The album (MediaStore bucket) an asset is in, null when it is gone or the
+ * library does not say. */
+export async function albumOfAsset(id: string): Promise<string | null> {
+  try {
+    return (await MediaLibrary.getAssetInfoAsync(id))?.albumId ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**

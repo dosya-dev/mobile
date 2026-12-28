@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Toplam {totalSize} alanın {usedSize} kadarı kullanılıyor",
   "backup.label.waiting": "Bekliyor",
   "backup.label.whatGetsBackedUp": "Yedeklenenler",
+  "backup.label.whileTheAppWasClosed": "Uygulama kapalıyken",
   "backup.label.wiFiOnly": "Yalnızca Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (etkin)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Yedekleniyor: {workspaceName}",

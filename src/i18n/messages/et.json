@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "Kasutatud {usedSize} / {totalSize}",
   "backup.label.waiting": "Ootel",
   "backup.label.whatGetsBackedUp": "Mida varundatakse",
+  "backup.label.whileTheAppWasClosed": "Kui rakendus oli suletud",
   "backup.label.wiFiOnly": "Ainult Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktiivne)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Varundamine: {workspaceName}",

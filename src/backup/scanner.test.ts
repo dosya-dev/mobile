@@ -51,6 +51,13 @@ describe("scanAssets", () => {
     expect(seen[0].size).toBeUndefined();
   });
 
+  it("pages no further once the caller has had enough, and says that it is not the whole library", async () => {
+    const seen: string[] = [];
+    expect(await scanAssets(async (batch) => { seen.push(...batch.map((a) => a.id)); return false; })).toBe(false);
+    expect(MediaLibrary.getAssetsAsync).toHaveBeenCalledTimes(1);
+    expect(seen.length).toBeGreaterThan(0);
+  });
+
   it("asks the library only for the selected media types", async () => {
     mockGetAssets.mockResolvedValue(page([]));
     await scanAssets(async () => {}, { filters: { ...DEFAULT_BACKUP_FILTERS, mediaTypes: ["photo"] } });

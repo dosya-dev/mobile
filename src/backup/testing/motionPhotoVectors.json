@@ -1,0 +1,74 @@
+{
+  "vectors": [
+    {
+      "name": "a plain photo",
+      "header": "/9j/4AAQSkZJRgABAQAAAQABAAD/2gAC",
+      "offset": null
+    },
+    {
+      "name": "the older dialect",
+      "header": "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAKRXhpZgAATU3/4QBdaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8eCBHQ2FtZXJhOk1pY3JvVmlkZW89IjEiIEdDYW1lcmE6TWljcm9WaWRlb09mZnNldD0iNDAwMzEyMyIvPv/aAAI=",
+      "offset": 4003123
+    },
+    {
+      "name": "the container dialect",
+      "header": "/9j/4QAKRXhpZgAATU3/4QDIaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8Q29udGFpbmVyOkl0ZW0gSXRlbTpNaW1lPSJ4IiBJdGVtOlNlbWFudGljPSJQcmltYXJ5IiBJdGVtOkxlbmd0aD0iMCIgSXRlbTpQYWRkaW5nPSIwIi8+PENvbnRhaW5lcjpJdGVtIEl0ZW06TWltZT0ieCIgSXRlbTpTZW1hbnRpYz0iTW90aW9uUGhvdG8iIEl0ZW06TGVuZ3RoPSIyNTAwMDAwIi8+/9oAAg==",
+      "offset": 2500000
+    },
+    {
+      "name": "with padding after the picture",
+      "header": "/9j/4QC7aHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8Q29udGFpbmVyOkl0ZW0gSXRlbTpNaW1lPSJ4IiBJdGVtOlNlbWFudGljPSJQcmltYXJ5Ii8+PENvbnRhaW5lcjpJdGVtIEl0ZW06TWltZT0ieCIgSXRlbTpTZW1hbnRpYz0iTW90aW9uUGhvdG8iIEl0ZW06TGVuZ3RoPSIyNTAwMDAwIiBJdGVtOlBhZGRpbmc9IjEwMjQiLz7/2gAC",
+      "offset": 2501024
+    },
+    {
+      "name": "only a primary picture and a gain map",
+      "header": "/9j/4QCgaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8Q29udGFpbmVyOkl0ZW0gSXRlbTpNaW1lPSJ4IiBJdGVtOlNlbWFudGljPSJQcmltYXJ5Ii8+PENvbnRhaW5lcjpJdGVtIEl0ZW06TWltZT0ieCIgSXRlbTpTZW1hbnRpYz0iR2Fpbk1hcCIgSXRlbTpMZW5ndGg9IjkwMDAiLz7/2gAC",
+      "offset": null
+    },
+    {
+      "name": "a video without a length",
+      "header": "/9j/4QCRaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8Q29udGFpbmVyOkl0ZW0gSXRlbTpNaW1lPSJ4IiBJdGVtOlNlbWFudGljPSJQcmltYXJ5Ii8+PENvbnRhaW5lcjpJdGVtIEl0ZW06TWltZT0ieCIgSXRlbTpTZW1hbnRpYz0iTW90aW9uUGhvdG8iLz7/2gAC",
+      "offset": null
+    },
+    {
+      "name": "a length of nothing",
+      "header": "/9j/4QBAaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8eCBHQ2FtZXJhOk1pY3JvVmlkZW9PZmZzZXQ9IjAiLz7/2gAC",
+      "offset": null
+    },
+    {
+      "name": "the packet behind the picture",
+      "header": "/9j/4AAQSkZJRgABAQAAAQABAAD/2gAC/+EAQWh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8APHggR0NhbWVyYTpNaWNyb1ZpZGVvT2Zmc2V0PSI3NyIvPg==",
+      "offset": null
+    },
+    {
+      "name": "cut off inside the packet",
+      "header": "/9j/4AAQSkZJRgABAQAAAQABAAD/4QBBaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8eCBHQ2FtZXJhOk1pY3JvVmlkZW9PZmZzZQ==",
+      "offset": null
+    },
+    {
+      "name": "a segment that is too short",
+      "header": "/9j/4AABAAAAAAAAAAA=",
+      "offset": null
+    },
+    {
+      "name": "no segment where one should be",
+      "header": "/9gAESIzRFU=",
+      "offset": null
+    },
+    {
+      "name": "bytes above 127 in the packet",
+      "header": "/9j/4QBIaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wLwA8eCBkPSLp/yIgR0NhbWVyYTpNaWNyb1ZpZGVvT2Zmc2V0PSI3NyIvPv/aAAI=",
+      "offset": 77
+    },
+    {
+      "name": "a HEIC",
+      "header": "AAAAGGZ0eXBoZWljAAAAAG1pZjFoZWlj",
+      "offset": null
+    },
+    {
+      "name": "nothing",
+      "header": "",
+      "offset": null
+    }
+  ]
+}

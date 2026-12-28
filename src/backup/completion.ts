@@ -5,6 +5,7 @@ import { getAsset, setStatus, requeueToPending } from "./ledger";
 import { classifyOutcome, type Outcome } from "./transport/outcomes";
 import { appLeaseUntil, claimForApp, leaseKeeper, releaseForApp } from "./leases";
 import { recordFingerprint } from "./api";
+import { forgetFolderIfGone } from "./folders";
 import { queueDeleteAfterBackup } from "./cleanup";
 import { useBackupRun } from "./runState";
 import { isLivePhotoLedgerId, discardLivePhotoTemp } from "./livePhoto";
@@ -213,6 +214,8 @@ async function handleError(uploadId: string, info: BackupUploadInfo, error: stri
       await releaseForApp(info.workspaceId, [info.localId]);
     } else {
       await setStatus(info.workspaceId, info.localId, "error", { lastError: error, errorCode: o.reason, incAttempts: true });
+      const row = await getAsset(info.workspaceId, info.localId);
+      if (row) await forgetFolderIfGone(info.workspaceId, row.created_at, error);
     }
   } finally {
     // In a finally for the same reason handleDone's is: a rejected ledger write

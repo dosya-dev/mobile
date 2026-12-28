@@ -9,7 +9,7 @@ import { useUploadBlock } from "./uploadBlock";
 import { NoAnswerError, UploadHttpError } from "./uploadError";
 import { t } from "@/lib/i18n";
 import { getConcurrencyCap, getBackupConcurrencyCap, startPacingMonitor } from "./pacing";
-import { classifyOutcome, type Outcome } from "@/backup/transport/outcomes";
+import { classifyOutcome, WORKSPACE_CODES, type Outcome } from "@/backup/transport/outcomes";
 
 
 // Server says the workspace is at its concurrent-upload cap → wait and retry,
@@ -51,7 +51,10 @@ export type BackupPauseReasonCode =
  */
 export function fatalReasonCode(msg: string): BackupPauseReasonCode {
   const m = (msg ?? "").toLowerCase();
-  return FATAL_MARKERS.find(([marker]) => m.includes(marker))?.[1] ?? "other";
+  const named = FATAL_MARKERS.find(([marker]) => m.includes(marker))?.[1];
+  // What a full account is told ("You've used 10 GB of 10 GB ... Empty the
+  // trash to free up space") names no limit.
+  return named ?? (/free up space|space is full/.test(m) ? "storage_limit" : "other");
 }
 // Transient failures - retry a bounded number of times before giving up.
 const TRANSIENT_MARKERS = ["network", "nsurlerror", "timed out", "timeout", "connection", "upload failed (5"];
@@ -122,9 +125,12 @@ function invalidateFilesCoalesced(): void {
 /**
  * Workspace-wide (fatal) upload error - quota / membership / permission.
  * Exposed so the backup orchestrator's large-file loop can halt the run on the
- * same errors that abort the small-file batch here.
+ * same errors that abort the small-file batch here. `code` is the server's,
+ * where a backup upload has it: it decides before the words, which may name no
+ * marker.
  */
-export function isFatalUploadError(msg: string): boolean {
+export function isFatalUploadError(msg: string, code?: string | null): boolean {
+  if (code && (WORKSPACE_CODES as readonly string[]).includes(code.toLowerCase())) return true;
   return classifyUploadError(msg) === "fatal";
 }
 
@@ -170,7 +176,7 @@ export function classifyBackupUploadError(msg: string, err?: unknown): ErrorKind
   // Only a refusal of the workspace may abort the queue (the user's own picks
   // are in it too) and raise the persisted block. A file refused for its type
   // or its size fails alone.
-  if (isFatalUploadError(msg)) return "fatal";
+  if (isFatalUploadError(msg, err instanceof ApiError ? err.code : null)) return "fatal";
   return backupOutcome(msg, err).verdict === "wait" ? "transient" : "hard";
 }
 
@@ -221,8 +227,14 @@ export function setBackupForegroundSession(on: boolean): void {
 
 /** Backup items still on the pump's hands: queued or mid-upload. */
 function backupItemsInFlight(): boolean {
+  // Past a deadline in force the pump starts nothing more, so a queued backup
+  // item is not on its way: it goes back to the ledger (the orchestrator's
+  // dropUnstartedBackupItems), it is not waited for. runItem puts one back in
+  // the queue when the window closed while it was asking the ledger; without
+  // this, that item would hold the drain until its limit.
+  const past = isBackupPumpPastDeadline();
   return useUploadStore.getState().items.some(
-    (i) => isBackupItem(i.id) && (i.status === "queued" || i.status === "uploading"),
+    (i) => isBackupItem(i.id) && (i.status === "uploading" || (i.status === "queued" && !past)),
   );
 }
 

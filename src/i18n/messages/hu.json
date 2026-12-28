@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{usedSize} / {totalSize} felhasználva",
   "backup.label.waiting": "Várakozik",
   "backup.label.whatGetsBackedUp": "Mentendő adatok",
+  "backup.label.whileTheAppWasClosed": "Amíg az alkalmazás be volt zárva",
   "backup.label.wiFiOnly": "Csak Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktív)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Mentés: {workspaceName}",

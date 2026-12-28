@@ -134,11 +134,16 @@ internal class BackupHost(private val context: Context) {
     }
   }
 
-  private fun reactHost(): ReactHost? = (context as? ReactApplication)?.reactHost
+  private fun reactHost(): ReactHost? = reactHost(context)
 
   private fun loader(): HeadlessAppLoader? = AppLoaderProvider.getLoader(LOADER, context)
 
   companion object {
+    private fun reactHost(context: Context): ReactHost? = (context as? ReactApplication)?.reactHost
+
+    /** A JS host exists in the process, whoever loaded it. */
+    fun isUp(context: Context): Boolean = reactHost(context)?.currentReactContext != null
+
     private const val TAG = "DosyaBackupWork"
     private const val LOADER = "react-native-headless"
 

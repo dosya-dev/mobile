@@ -29,10 +29,10 @@ jest.mock("expo-network", () => ({
   addNetworkStateListener: jest.fn(() => ({ remove() {} })),
 }));
 jest.mock("@/auth/authStore", () => ({ getAccessToken: () => "dosm_tok", useAuthStore: { getState: () => ({ hydrateForBackground: async () => "ready" }) } }));
-jest.mock("./folders", () => ({ resolveBackupFolder: jest.fn(async () => "fld_1") }));
+jest.mock("./folders", () => ({ resolveBackupFolder: jest.fn(async () => "fld_1"), forgetFolderIfGone: jest.fn(async () => {}) }));
 jest.mock("./livePhoto", () => ({
   livePhotoLedgerId: (id: string) => `${id}#video`, isLivePhotoLedgerId: (id: string) => id.endsWith("#video"),
-  resolvePairedVideo: jest.fn(async () => null), discardLivePhotoTemp: jest.fn(),
+  resolvePairedVideo: jest.fn(async (a: { id: string }) => (a.id.startsWith("motion") ? { uri: `file://${a.id}.mp4`, size: 1_000, name: `${a.id}#video.jpg` } : null)), discardLivePhotoTemp: jest.fn(),
 }));
 jest.mock("./cleanup", () => ({ queueDeleteAfterBackup: jest.fn(), flushDeleteAfterBackup: jest.fn(async () => 0), clearDeleteQueue: jest.fn() }));
 jest.mock("./albumDefaults", () => ({ ensureAlbumDefaults: jest.fn(async () => {}) }));
@@ -44,18 +44,20 @@ jest.mock("./api", () => ({ checkFingerprints: jest.fn(async () => ({})), record
 jest.mock("./reminders", () => ({ syncBackupReminders: jest.fn(async () => {}) }));
 
 /** The photo library, newest first. */
-const mockLibrary = { photos: [] as { id: string; createdAt: number }[], onPage: null as null | ((n: number) => void) };
+const mockLibrary = { photos: [] as { id: string; createdAt: number }[], onPage: null as null | ((n: number) => void), msPerPage: 0, albums: {} as Record<string, string> };
 const mockAsset = (p: { id: string; createdAt: number }) => ({ id: p.id, filename: `${p.id}.jpg`, createdAt: p.createdAt, modifiedAt: 0, mediaType: "photo" as const });
 jest.mock("./scanner", () => ({
   hasPhotoAccess: jest.fn(async () => true),
-  scanAssets: jest.fn(async (onBatch: (a: unknown[]) => Promise<void>, o: { createdAfter?: number }) => {
+  scanAssets: jest.fn(async (onBatch: (a: unknown[]) => Promise<void | boolean>, o: { createdAfter?: number }) => {
     const photos = mockLibrary.photos.filter((p) => o.createdAfter === undefined || p.createdAt > o.createdAfter);
     for (let i = 0; i < photos.length; i += 100) {
       mockLibrary.onPage?.(i / 100);
-      await onBatch(photos.slice(i, i + 100).map(mockAsset));
+      if (mockLibrary.msPerPage) await new Promise((r) => setTimeout(r, mockLibrary.msPerPage));
+      if ((await onBatch(photos.slice(i, i + 100).map(mockAsset))) === false) return false;
     }
     return true;
   }),
+  albumOfAsset: jest.fn(async (id: string) => mockLibrary.albums[id] ?? null),
   resolveAsset: jest.fn(async (a: { id: string }) => ({ asset: { ...a, uri: `file://${a.id}`, size: 1_000 } })),
 }));
 
@@ -76,11 +78,22 @@ jest.mock("@/upload/runner", () => ({
 jest.mock("@/upload/resumable", () => ({ uploadResumable: jest.fn(async () => "file_big"), UploadWindowClosedError: class extends Error {} }));
 jest.mock("@/files/posterOnUpload", () => ({ startPosterOnUpload: jest.fn() }));
 let mockSession = 0;
+/** Uploads the worker opened, and what the server says of them. Null: none. */
+let mockStored = null as null | { asked: string[]; refused: Record<string, string> };
 jest.mock("@/api", () => ({
   ApiError: jest.requireActual("@/api/errors").ApiError,
   apiRequest: jest.fn(async (path: string, o: { body: { files?: { client_ref: string }[]; sessions?: { session_id: string }[] } }) => {
     if (path === "/api/upload/init-batch") {
       return { ok: true, refused: [], uploads: o.body.files!.map((f) => { mockSession += 1; return { client_ref: f.client_ref, session_id: `upl_${mockSession}`, url: "https://storage.test/x", headers: {}, expires_at: Math.floor(Date.now() / 1000) + 86_400 }; }) };
+    }
+    if (path === "/api/upload/complete-direct" && mockStored) {
+      mockStored.asked.push(...o.body.sessions!.map((s) => s.session_id));
+      const code = (s: string): string | undefined => mockStored!.refused[s];
+      return {
+        ok: true,
+        completed: o.body.sessions!.filter((s) => !code(s.session_id)).map((s) => ({ session_id: s.session_id, file_id: `f_${s.session_id}`, version: 1, size_bytes: 1 })),
+        refused: o.body.sessions!.filter((s) => code(s.session_id)).map((s) => ({ session_id: s.session_id, code: code(s.session_id), error: "You've used 10 GB of 10 GB across all your workspaces." })),
+      };
     }
     if (path === "/api/upload/complete-direct") return { ok: true, completed: [], refused: o.body.sessions!.map((s) => ({ session_id: s.session_id, code: "not_uploaded", error: "" })) };
     return { ok: true };
@@ -121,20 +134,23 @@ jest.mock("../../modules/dosya-background-upload", () => ({
   onChargeWindowExpiring: (fn: (e: unknown) => void) => { (mockOn ??= {}).expiring = fn; return () => {}; },
   chargeWindowDoneSafe: () => { mockIos.done += 1; }, scheduleChargeWindowSafe: async () => true, scheduleRefreshSafe: async () => true, classifyAssetsSafe: async () => null,
 }));
-const mockWorker = { present: false, answers: [] as string[] };
+/** `opened`: windows handed to the engine; each answers exactly once. */
+const mockWorker = { present: false, own: false, opened: 0, answers: [] as string[] };
 jest.mock("../../modules/dosya-backup-service", () => ({
+  isWorkerConfigSupported: () => mockWorker.own,
+  readNativePass: (e: { nativePass: unknown }) => e.nativePass,
   isBackupWorkerAvailable: () => mockWorker.present, scheduleWorkerSafe: async () => true, cancelWorkerSafe: async () => {}, armMediaTriggerSafe: async () => true,
   workerWindowRemainingMsSafe: () => 60_000, workerWindowDoneSafe: (r: string) => { mockWorker.answers.push(r); },
   onWorkerWindow: (fn: (e: unknown) => void) => { (mockOn ??= {}).worker = fn; return () => {}; },
 }));
 
 import { DatabaseSync } from "node:sqlite";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { memoryDatabase } from "./testing/memorySqlite";
 import { startBackgroundUploadEvents, runBackupIfAllowed, __setChargePauses, __settleIdle } from "./background";
 import { __resetBackupCompletion, whenCompletionsRecorded } from "./completion";
 import { getBackupHistory } from "./history";
-import { countByStatus, getScanProgress, openLedger, seedAssets } from "./ledger";
+import { countByStatus, getScanProgress, openLedger, seedAssets, setStatus } from "./ledger";
 import { clearManualStop, runBackup, stopBackup, whenRunIdle } from "./orchestrator";
 import { runOvernightSession, __setOvernightPauses } from "./overnight";
 import { DEFAULT_BACKUP_SETTINGS, useBackupSettings } from "./settings";
@@ -144,6 +160,7 @@ import { useWorkspaceStore } from "@/files/workspaceStore";
 import { drainPump, setBackupPumpDeadline } from "@/upload/controller";
 import { useUploadStore } from "@/upload/store";
 import { useUploadBlock } from "@/upload/uploadBlock";
+import { setItem } from "@/lib/keychain";
 
 const db = new DatabaseSync(":memory:");
 mockDb.current = memoryDatabase(db);
@@ -163,6 +180,8 @@ const charged = (): string[] => rows("attempts > 0 OR status = 'error'");
 const front = AppState.currentState;
 beforeEach(async () => {
   (AppState as { currentState: string }).currentState = "background";
+  // A window the last test gave up on still answers: not into this test's count.
+  await until(() => mockWorker.answers.length >= mockWorker.opened, 60_000);
   await whenRunIdle();
   setBackupPumpDeadline(null);
   __resetTransportState();
@@ -174,10 +193,13 @@ beforeEach(async () => {
   Object.assign(mockIos, { present: false, stagedIds: [], done: 0 });
   mockIos.jobs.clear();
   mockIos.staged.clear();
-  Object.assign(mockWorker, { present: false, answers: [] });
+  Object.assign(mockWorker, { present: false, own: false, opened: 0, answers: [] });
+  mockStored = null;
   Object.assign(mockPhone, { charging: true, onWifi: true });
   mockLibrary.photos = [];
   mockLibrary.onPage = null;
+  mockLibrary.msPerPage = 0;
+  mockLibrary.albums = {};
   useUploadStore.setState({ items: [] });
   useUploadBlock.setState({ reason: null });
   useWorkspaceStore.setState({ activeId: "w1", hydrated: true } as never);
@@ -189,10 +211,10 @@ afterAll(() => { (AppState as { currentState: string }).currentState = front; })
 describe("the Android worker", () => {
   /** A window with `ms` of it for starting uploads. */
   const window = async (ms: number, charging = true): Promise<number> => {
-    const before = mockWorker.answers.length;
     const openedAt = Date.now();
+    mockWorker.opened += 1;
     mockOn.worker({ openedAt, deadlineMs: openedAt + 30_000 + ms, charging, source: "periodic" });
-    await until(() => mockWorker.answers.length > before);
+    await until(() => mockWorker.answers.length >= mockWorker.opened);
     return openedAt + ms;
   };
 
@@ -231,6 +253,170 @@ describe("the Android worker", () => {
     useBackupSettings.setState({ settings: { ...DEFAULT_BACKUP_SETTINGS, autoBackup: true } });
     await window(5_000, false);
     expect(mockSent.ids).toHaveLength(5);
+  });
+});
+
+describe("after a pass of the worker's own", () => {
+  it("sends what is left: not what the worker has uploaded, holds or put off", async () => {
+    mockWorker.present = true;
+    mockLibrary.photos = photos(4);
+    await seedAssets("w1", ["p0", "p1", "held", "waits", "owed"].map((id, i) => ({ local_id: id, filename: `${id}.jpg`, created_at: NEWEST - i })));
+    const hour = Date.now() + 3_600_000;
+    db.exec(`UPDATE backup_assets SET status = 'uploaded', remote_file_id = 'f0' WHERE local_id = 'p0'`);
+    db.exec(`UPDATE backup_assets SET lease_owner = 'worker', lease_until = ${hour} WHERE local_id = 'held'`);
+    db.exec(`UPDATE backup_assets SET waiting_reason = 'server_error', waiting_until = ${hour}, wait_count = 1 WHERE local_id = 'waits'`);
+    const openedAt = Date.now();
+    mockWorker.opened += 1;
+    mockOn.worker({ openedAt, deadlineMs: openedAt + 50_000, charging: true, source: "periodic" });
+    await until(() => mockWorker.answers.length >= mockWorker.opened);
+    expect([...mockSent.ids].sort()).toEqual(["owed", "p1", "p2", "p3"]);
+    expect(rows("status = 'pending'")).toEqual(["held", "waits"]);
+    expect(rows(`lease_owner = 'worker' AND lease_until = ${hour}`)).toEqual(["held"]);
+    expect((await countByStatus("w1")).leasedByWorker).toBe(1);
+    expect(charged()).toEqual([]);
+  });
+});
+
+describe("beside a worker that backs up by itself", () => {
+  const os = Platform.OS;
+  beforeAll(() => { Object.defineProperty(Platform, "OS", { value: "android", configurable: true }); });
+  afterAll(() => { Object.defineProperty(Platform, "OS", { value: os, configurable: true }); });
+  beforeEach(() => { Object.assign(mockWorker, { present: true, own: true }); });
+  const window = async (ms: number, extra: Record<string, unknown> = {}): Promise<void> => {
+    const openedAt = Date.now();
+    mockWorker.opened += 1;
+    mockOn.worker({ openedAt, deadlineMs: openedAt + 30_000 + ms, charging: true, source: "periodic", ...extra });
+    await until(() => mockWorker.answers.length >= mockWorker.opened);
+    await whenCompletionsRecorded();
+  };
+  const put = async (id: string, change = "1 = 1"): Promise<void> => {
+    await seedAssets("w1", [{ local_id: id, filename: `${id}.jpg`, created_at: NEWEST }]);
+    if (change !== "1 = 1") db.exec(`UPDATE backup_assets SET ${change} WHERE local_id = '${id}'`);
+  };
+  /** The library has been looked through a moment ago. */
+  const lookedAt = async (): Promise<void> => {
+    await setItem("dosya.backup.watermarks", JSON.stringify({ w1: { newestCreatedAt: NEWEST, lastFullScanAt: Math.floor(Date.now() / 1000) } }));
+  };
+
+  it("a first backup with the app closed: windows put the whole library into the ledger, each from where the last one stopped", async () => {
+    mockLibrary.photos = photos(1_200);
+    mockLibrary.msPerPage = 60;
+    mockSent.ms = 1;
+    await window(400);
+    const first = rows("1 = 1").length;
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(1_200);
+    // The time was for looking: nothing was sent, and the place is kept.
+    expect(mockSent.ids).toEqual([]);
+    expect(JSON.parse((await getScanProgress("w1"))!.cursor!).before).toBeLessThan(NEWEST);
+    expect(await getWatermark("w1")).toBeNull();
+
+    mockLibrary.msPerPage = 0;
+    await window(20_000);
+    expect(rows("1 = 1")).toHaveLength(1_200);
+    expect(await getScanProgress("w1")).toBeNull();
+    expect((await getWatermark("w1"))?.newestCreatedAt).toBe(NEWEST);
+    // The rest of the window sends them, from the ledger: more than one page.
+    expect(rows("status = 'uploaded'")).toHaveLength(1_200);
+    sentOnce();
+    expect(charged()).toEqual([]);
+  }, 40_000);
+
+  it("the library known, a window cut short leaves the rest to the worker and to the next one", async () => {
+    mockLibrary.photos = photos(60);
+    mockSent.ms = 100;
+    await window(600);
+    expect(rows("1 = 1")).toHaveLength(60);
+    expect(await getWatermark("w1")).not.toBeNull();
+    const sent = mockSent.ids.length;
+    expect(sent).toBeLessThan(60);
+    mockSent.ms = 1;
+    await window(20_000);
+    expect(mockSent.ids).toHaveLength(60);
+    sentOnce();
+  });
+
+  it("an upload the worker had to leave between the file and its registration is asked about, not sent again", async () => {
+    await lookedAt();
+    const opened = (s: string, uri: string) => `session_id = '${s}', fingerprint = 'fp:file://${uri}'`;
+    await put("there", opened("s1", "there"));
+    await put("lost", opened("s2", "lost"));
+    await put("edited", opened("s3", "other"));
+    await put("busy", opened("s4", "busy"));
+    mockStored = { asked: [], refused: { s2: "not_uploaded", s4: "busy" } };
+    await window(5_000);
+    expect(mockStored.asked.sort()).toEqual(["s1", "s2", "s4"]);
+    expect(mockSent.ids.sort()).toEqual(["edited", "lost"]);
+    expect(rows("remote_file_id = 'f_s1' AND status = 'uploaded'")).toEqual(["there"]);
+    // Registered by the server another time: held, with its upload.
+    expect(rows("status = 'pending' AND session_id = 's4' AND waiting_until IS NOT NULL")).toEqual(["busy"]);
+    expect(charged()).toEqual([]);
+  });
+
+  it("an account that is full says so there as well, and stops the backup", async () => {
+    await lookedAt();
+    await put("there", "session_id = 's1', fingerprint = 'fp:file://there'");
+    await put("other");
+    mockStored = { asked: [], refused: { s1: "quota" } };
+    await window(5_000);
+    expect(mockSent.ids).toEqual([]);
+    expect(useUploadBlock.getState().reason).toMatch(/10 GB of 10 GB/);
+    expect(charged()).toEqual(["there"]);
+  });
+
+  it("takes the video out of every Motion Photo the worker sent, and looks at each photo once", async () => {
+    await lookedAt();
+    for (let i = 0; i < 70; i += 1) await put(`motion${i}`);
+    for (const id of ["still", "clip"]) await put(id);
+    db.exec("UPDATE backup_assets SET status = 'uploaded', remote_file_id = 'f'");
+    db.exec("UPDATE backup_assets SET filename = 'clip.mp4' WHERE local_id = 'clip'");
+    await window(20_000);
+    expect(rows("pair_checked = 0 AND local_id NOT LIKE '%#video'")).toEqual(["clip"]);
+    expect(rows("local_id LIKE '%#video' AND status = 'uploaded'")).toHaveLength(70);
+    const sent = mockSent.ids.length;
+    expect(sent).toBe(70);
+    await window(5_000);
+    expect(mockSent.ids).toHaveLength(sent);
+  });
+
+  it("a failed file is tried again when its album is still chosen", async () => {
+    await lookedAt();
+    const settings = useBackupSettings.getState().settings;
+    useBackupSettings.setState({ settings: { ...settings, filters: { ...settings.filters, albumMode: "include", albumIds: ["7"] } } });
+    for (const id of ["in", "out", "gone"]) { await put(id); await setStatus("w1", id, "error", { lastError: "x", incAttempts: true }); }
+    mockLibrary.albums = { in: "7", out: "8" };
+    await window(5_000);
+    expect(mockSent.ids).toEqual(["in"]);
+    expect(rows("status = 'error'")).toEqual(["gone", "out"]);
+  });
+
+  it("what the worker did before it loaded us comes out of the same few minutes on battery", async () => {
+    await lookedAt();
+    mockLibrary.photos = photos(20);
+    await seedAssets("w1", mockLibrary.photos.map((p) => ({ local_id: p.id, filename: `${p.id}.jpg`, created_at: p.createdAt })));
+    mockSent.ms = 100;
+    const nativePass = { uploaded: 3, deduped: 0, failed: 0, waited: 0, discovered: 0, ms: 4 * 60_000 - 500 };
+    const openedAt = Date.now();
+    await window(200_000, { charging: false, nativePass });
+    expect(mockSent.ids.length).toBeGreaterThan(0);
+    expect(mockSent.ids.length).toBeLessThan(20);
+    expect(Math.max(...mockSent.startedAt) - openedAt).toBeLessThan(700);
+    // On the charger the pass costs it nothing.
+    mockSent.ms = 1;
+    await window(20_000, { nativePass });
+    expect(mockSent.ids).toHaveLength(20);
+  });
+
+  it("on a binary without such a worker a window looks for new photos only, as before", async () => {
+    mockWorker.own = false;
+    await put("motion1", "status = 'uploaded', remote_file_id = 'f'");
+    await put("s", "session_id = 's1', fingerprint = 'fp:file://s'");
+    mockStored = { asked: [], refused: {} };
+    await window(5_000);
+    expect(mockStored.asked).toEqual([]);
+    expect(await getScanProgress("w1")).toBeNull();
+    expect((await getWatermark("w1"))?.lastFullScanAt).toBe(0);
+    expect(rows("pair_checked = 0")).toContain("motion1");
   });
 });
 

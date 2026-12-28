@@ -49,6 +49,7 @@ jest.mock("../../modules/dosya-background-upload", () => ({
 }));
 jest.mock("@/backup/reminders", () => ({ syncBackupReminders: jest.fn(async () => {}) }));
 jest.mock("@/backup/hostUpload", () => ({ forgetHostUpload: jest.fn(async () => {}) }));
+jest.mock("@/backup/workerLink", () => ({ forgetWorkerLink: jest.fn(async () => {}) }));
 jest.mock("@/backup/history", () => ({ clearHistory: jest.fn(async () => {}) }));
 jest.mock("@/contacts/backupContacts", () => ({ clearContactsBackupState: jest.fn(async () => {}) }));
 jest.mock("@/backup/completion", () => ({ resetBackupCompletionState: jest.fn() }));
@@ -81,6 +82,7 @@ import { stopBackup } from "@/backup/orchestrator";
 import { clearLedger } from "@/backup/ledger";
 import { clearHistory } from "@/backup/history";
 import { forgetHostUpload } from "@/backup/hostUpload";
+import { forgetWorkerLink } from "@/backup/workerLink";
 import { clearContactsBackupState } from "@/contacts/backupContacts";
 import { resetBackupCompletionState } from "@/backup/completion";
 import { clearWidgetLastStats } from "@/backup/statusBridge";
@@ -129,6 +131,13 @@ describe("purgeAccountData", () => {
     await purgeAccountData("acct-1");
     expect(forgetHostUpload).toHaveBeenCalledTimes(1);
     expect((forgetHostUpload as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan((clearLedger as jest.Mock).mock.invocationCallOrder[0]);
+  });
+
+  it("stops Android's backup worker and takes its settings and session away before the ledger", async () => {
+    (clearLedger as jest.Mock).mockClear();
+    await purgeAccountData("u1");
+    expect(forgetWorkerLink).toHaveBeenCalledTimes(1);
+    expect((forgetWorkerLink as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan((clearLedger as jest.Mock).mock.invocationCallOrder[0]);
   });
 
   it("leaves no account-scoped state behind", async () => {

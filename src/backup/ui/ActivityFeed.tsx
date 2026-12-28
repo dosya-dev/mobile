@@ -9,10 +9,25 @@ import { formatWhen } from "@/lib/format";
 import { byteCount } from "@/lib/format-locale";
 import { rtlLine, t, useT } from "@/lib/i18n";
 import type { BackupPhase } from "@/backup/runState";
-import type { BackupRunRecord } from "@/backup/history";
+import { NATIVE_WORKER_WINDOW_KIND, type BackupRunRecord } from "@/backup/history";
 import type { UploadItem } from "@/upload/types";
 import { itemErrorText } from "@/upload/uploadError";
 import { InlineEmptyState } from "@/ui/EmptyState";
+
+function ranWithoutJs(r: BackupRunRecord): boolean {
+  return r.window_kind != null && r.window_kind === NATIVE_WORKER_WINDOW_KIND;
+}
+
+/** The rows the list shows. A background wake is recorded too, but it is not
+ * an upload run: what it did is the "Last background run" line, and listed here
+ * a quiet night would read as dozens of runs that found nothing. A worker run
+ * without JS has one row for both, so it is listed when it did something, the
+ * same rule a JS run is recorded by. */
+function isListedRun(r: BackupRunRecord): boolean {
+  if (r.window_kind == null) return true;
+  return ranWithoutJs(r) && r.uploaded + r.deduped + r.skipped_large + r.failed > 0;
+}
+
 function historySubline(r: BackupRunRecord): string {
   if (r.uploaded === 0 && r.deduped === 0 && r.failed === 0) return t("backup.status.nothingNew");
   // One message: each language joins the parts its own way, and the deduped
@@ -60,10 +75,7 @@ export function ActivityFeed({
 }) {
   const t = useT();
   const { tokens } = useColorTheme();
-  // A background wake is recorded too, but it is not an upload run: what it
-  // did is the "Last background run" line, and listed here a quiet night
-  // would read as dozens of runs that found nothing.
-  const runs = useMemo(() => history.filter((r) => r.window_kind == null), [history]);
+  const runs = useMemo(() => history.filter(isListedRun), [history]);
   const pager = usePager(runs.length, HISTORY_PAGE_SIZE);
   const shown = runs.slice(pager.from, pager.to);
   const uploading = items.filter((i) => i.status === "uploading");
@@ -144,6 +156,11 @@ export function ActivityFeed({
                 </Text>
               </View>
               <Text className="mt-0.5 ps-6 text-xs text-muted-foreground">{historySubline(r)}</Text>
+              {ranWithoutJs(r) ? (
+                <Text testID={`backup-run-closed-${r.id}`} className="mt-0.5 ps-6 text-xs text-muted-foreground">
+                  {t("backup.label.whileTheAppWasClosed")}
+                </Text>
+              ) : null}
             </View>
         ))}
       </View>

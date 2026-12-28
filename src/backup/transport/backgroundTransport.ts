@@ -14,6 +14,8 @@ import {
   type InitBatchEntry,
 } from "../directApi";
 import { classifyOutcome, isCompletedElsewhere, type Outcome } from "./outcomes";
+import { chainRetirementSwitch, decideChainRetirement } from "../chainRetirement";
+import { readChainRetirementInput } from "../extensionStats";
 import { appLeaseUntil, claimForApp, releaseForApp } from "../leases";
 import { computeFingerprint } from "../fingerprint";
 import { checkFingerprints, resignDirect } from "../api";
@@ -138,6 +140,9 @@ export interface StageBudget {
   signal?: AbortSignal;
   /** At most this many rows in this batch, below the staging room. */
   maxFiles?: number;
+  /** Whether the OS gave this window. A run with the app on the screen can
+   * have a deadline too, and is still the user's. */
+  inWindow?: boolean;
 }
 
 /** A staged file too big for one PUT: the caller uploads it in-process from
@@ -212,6 +217,10 @@ let nospaceHold: { until: number; bytes: number } | null = null;
 
 /** When the re-sign route answered 404, it is not asked again before this. */
 let resignDisabledUntil = 0;
+
+/** Whether the window that ends at `until` leaves a workspace's rows to the
+ * photo library's extension. Asked once per window, not per batch. */
+const chainRests = new Map<string, { until: number; retire: boolean }>();
 
 /** Smoothed staging time per file kind, in ms, loaded once per process. */
 const stageTiming = { photoMs: DEFAULT_PHOTO_STAGE_MS, videoMs: DEFAULT_VIDEO_STAGE_MS };
@@ -289,6 +298,7 @@ export function __resetTransportState(): void {
   heldLargePaths.clear();
   initFailures.clear();
   workspaceHolds.clear();
+  chainRests.clear();
   nospaceHold = null;
   resignDisabledUntil = 0;
   stageTiming.photoMs = DEFAULT_PHOTO_STAGE_MS;
@@ -486,6 +496,23 @@ export function queueNextBatch(workspaceId: string, budget: StageBudget): Promis
   return run;
 }
 
+/**
+ * True when this window exports and queues no pending row: the photo library's
+ * extension sends them. Everything that finishes work already under way goes
+ * on, and so does the Live Photo backfill. Any doubt keeps the chain going.
+ */
+async function chainRestsUntil(workspaceId: string, windowEndMs: number): Promise<boolean> {
+  if (!chainRetirementSwitch()) return false;
+  const known = chainRests.get(workspaceId);
+  if (known && Date.now() < known.until) return known.retire;
+  const input = await readChainRetirementInput(workspaceId).catch(() => null);
+  if (!input) return false;
+  const { retire, reason } = decideChainRetirement(input);
+  chainRests.set(workspaceId, { until: windowEndMs, retire });
+  console.info(`[backup] relaunch chain ${retire ? "rests" : "queues"}: ${reason}`);
+  return retire;
+}
+
 async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<BatchOutcome> {
   const out: BatchOutcome = { queued: 0, deduped: 0, unreadable: 0, skippedLarge: 0, large: [], exhausted: false };
   const native = backgroundUploadNative();
@@ -615,7 +642,9 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
     // photo from going out on both paths at once.
     const uploading = backupLocalIdsInStore(workspaceId);
     const asked = requested + uploading.size;
-    const fetched = await listPlannable(workspaceId, asked, MAX_BACKUP_ATTEMPTS, {
+    // Only in a window: a run with the app open queues as it always did.
+    const resting = isBounded && budget.inWindow === true && (await chainRestsUntil(workspaceId, hardEndMs));
+    const fetched = resting ? [] : await listPlannable(workspaceId, asked, MAX_BACKUP_ATTEMPTS, {
       excludeVideos: videoSlotFull,
       // An original that is not on the device needs a download first, which
       // a short window cannot wait for.
@@ -1014,7 +1043,7 @@ async function planNextBatch(workspaceId: string, budget: StageBudget): Promise<
             await requeueToPending(workspaceId, key, r.error, waitOptions(o));
           } else {
             await setStatus(workspaceId, key, "error", { lastError: r.error, errorCode: o.reason, incAttempts: true, size: f.size });
-            if (o.verdict === "fatal" && isFatalUploadError(r.error)) useUploadBlock.getState().setReason(r.error);
+            if (o.verdict === "fatal" && isFatalUploadError(r.error, r.code)) useUploadBlock.getState().setReason(r.error);
           }
           discard.push(f.path);
         }

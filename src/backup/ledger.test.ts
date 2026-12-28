@@ -566,7 +566,7 @@ describe("countByStatus", () => {
     await seed("other-ws", "uploaded");
     (mockRows.get("w1:other-ws") as any).workspace_id = "w2";
 
-    await expect(countByStatus("w1")).resolves.toEqual({ pending: 1, queued: 0, uploaded: 1, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0 });
+    await expect(countByStatus("w1")).resolves.toEqual({ pending: 1, queued: 0, uploaded: 1, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0, leasedByWorker: 0 });
   });
 
   it("still surfaces a paired video that failed or was too large", async () => {
@@ -575,7 +575,7 @@ describe("countByStatus", () => {
     await seed("c", "uploaded");
     await seed("c#video", "skipped_large");
 
-    await expect(countByStatus("w1")).resolves.toEqual({ pending: 0, queued: 0, uploaded: 2, skipped_large: 1, error: 1, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0 });
+    await expect(countByStatus("w1")).resolves.toEqual({ pending: 0, queued: 0, uploaded: 2, skipped_large: 1, error: 1, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0, leasedByWorker: 0 });
   });
 
   it("names the reason most held rows share, and counts the originals that need a download", async () => {
@@ -597,7 +597,7 @@ describe("countByStatus", () => {
   });
 
   it("answers zeros without a workspace", async () => {
-    await expect(countByStatus(null)).resolves.toEqual({ pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0 });
+    await expect(countByStatus(null)).resolves.toEqual({ pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0, leasedByWorker: 0 });
   });
 });
 

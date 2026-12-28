@@ -237,7 +237,18 @@ export function passwordMatchesEmail(password: string, email: string): boolean {
  * passed the "required" check because `trim()` strips only U+FEFF.
  */
 // eslint-disable-next-line no-control-regex
-const INVISIBLE_CHARS = /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]/;
+/**
+ * Beyond the BMP controls and format characters: the Hangul fillers and the
+ * braille blank render as nothing or as pure blank, and plane 14 holds the
+ * tag characters (plus reserved default-ignorable space around them), all of
+ * which passed as "visible" and let a name or a share password look empty or
+ * like another one (bounty report 2026-12-28). The variation selectors
+ * (U+FE00-FE0F, U+E0100-E01EF) and Mongolian FVS stay out on purpose: they
+ * choose the glyph of a REAL neighbouring character (emoji presentation, CJK
+ * ideograph variants in Japanese names), so removing them changes what a
+ * legitimate name looks like.
+ */
+const INVISIBLE_CHARS = /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E00FF}\u{E01F0}-\u{E0FFF}]/u;
 
 /** Combining marks: visible only when attached to a base character. */
 const COMBINING_MARK = /[\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u0610-\u061A\u064B-\u065F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE00-\uFE0F\uFE20-\uFE2F]/;
@@ -539,7 +550,7 @@ export interface UploadLimits {
 const GB_BYTES = 1_073_741_824;
 
 /** Invisible characters and line breaks, wherever they stand in a text. */
-const UNSEEN = new RegExp(`${INVISIBLE_CHARS.source}|[\\u2028\\u2029]`, "g");
+const UNSEEN = new RegExp(`${INVISIBLE_CHARS.source}|[\\u2028\\u2029]`, "gu");
 
 /**
  * A name as it can read once the file is saved: Windows drops the dots and
@@ -669,7 +680,9 @@ export function visiblePasswordLength(password: string): number {
     // that gets a copy of this file runs it unchanged.
     let kept = "";
     for (const c of password) if (!INVISIBLE_CHARS.test(c)) kept += c;
-    return kept.trim().length;
+    // Code points, not UTF-16 units: four astral characters are four, not
+    // eight, so they cannot meet an eight-character floor by themselves.
+    return Array.from(kept.trim()).length;
 }
 
 /**

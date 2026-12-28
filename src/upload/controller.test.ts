@@ -344,6 +344,17 @@ describe("isFatalUploadError", () => {
     expect(isFatalUploadError("Storage limit reached for this workspace")).toBe(true);
     expect(isFatalUploadError("You are not a member of this workspace")).toBe(true);
   });
+  it("goes by the server's code where the words name no limit", () => {
+    const { fatalReasonCode } = require("./controller");
+    const full = "You've used 10 GB of 10 GB across all your workspaces. Empty the trash to free up space, or upgrade your plan for more storage.";
+    expect(isFatalUploadError(full)).toBe(false); // the user's own upload: that file's
+    for (const code of ["quota", "quota_exceeded"]) expect(isFatalUploadError(full, code)).toBe(true);
+    for (const code of ["file_too_large", "forbidden_type", "busy", null]) expect(isFatalUploadError("no", code)).toBe(false);
+    expect(classifyBackupUploadError(full, new ApiError(full, 400, "quota_exceeded"))).toBe("fatal");
+    expect(fatalReasonCode(full)).toBe("storage_limit");
+    expect(fatalReasonCode("This person's reserved space is full. Ask for more.")).toBe("storage_limit");
+    expect(fatalReasonCode("Something else")).toBe("other");
+  });
   it("does not classify transient/hard errors as fatal", () => {
     expect(isFatalUploadError("network dropped")).toBe(false);
     expect(isFatalUploadError("Upload failed (500)")).toBe(false);
@@ -568,6 +579,28 @@ describe("drainPump", () => {
     const start = Date.now();
     await drainPump(start - 1);
     expect(Date.now() - start).toBeLessThan(500);
+  });
+
+  it("past the backup pump's deadline, a queued item does not hold the drain: nothing would start it", async () => {
+    // The pump put it back in the queue when the window closed while it was
+    // asking the ledger; the orchestrator drops it, the drain must not wait.
+    setBackupPumpDeadline(Date.now() - 1);
+    useUploadStore.getState().enqueue([bk("a")]);
+    const start = Date.now();
+    await drainPump(Date.now() + 10_000);
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(useUploadStore.getState().items[0].status).toBe("queued");
+  });
+
+  it("past the deadline, one still uploading is waited for", async () => {
+    mockUploadOne.mockImplementation(async (_i, _w, onP) => { await new Promise((r) => setTimeout(r, 60)); onP(1); return { fileId: "f", sizeBytes: null }; });
+    useUploadStore.getState().enqueue([bk("a")]);
+    startUploads();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(useUploadStore.getState().items[0].status).toBe("uploading");
+    setBackupPumpDeadline(Date.now() - 1);
+    await drainPump(Date.now() + 10_000);
+    expect(useUploadStore.getState().items[0].status).toBe("done");
   });
 });
 

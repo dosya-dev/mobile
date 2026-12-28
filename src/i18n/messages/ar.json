@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "المستخدم: {usedSize} من {totalSize}",
   "backup.label.waiting": "قيد الانتظار",
   "backup.label.whatGetsBackedUp": "محتوى النسخ الاحتياطي",
+  "backup.label.whileTheAppWasClosed": "أثناء إغلاق التطبيق",
   "backup.label.wiFiOnly": "Wi-Fi فقط",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (نشطة)} other {}}",
   "backup.status.backingUpToWorkspaceName": "نسخ إلى {workspaceName}",

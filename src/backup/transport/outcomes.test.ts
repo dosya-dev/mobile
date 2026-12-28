@@ -15,6 +15,7 @@ jest.mock("@/api", () => ({
 }));
 
 import { ApiError } from "@/api";
+import { vectors } from "../testing/outcomeVectors.json";
 import { WritesPausedError } from "../directApi";
 import {
   classifyOutcome, isCompletedElsewhere, SERVER_ERROR_HOLD_MS, DEFAULT_BUSY_HOLD_MS, PLATFORM_ERROR_PATTERNS, PLATFORM_ERROR_I18N,
@@ -90,6 +91,13 @@ describe("classifyOutcome", () => {
   it("isCompletedElsewhere names only the server's own completion", () => {
     expect(isCompletedElsewhere("completed")).toBe(true);
     for (const code of ["not_pending", "expired", "", null, undefined]) expect(isCompletedElsewhere(code)).toBe(false);
+  });
+
+  // Android's worker is held to the same list (OutcomesTest.kt).
+  it("reads every failure Android's worker knows as it does", () => {
+    for (const { want, status, ...input } of vectors as { want: unknown; status?: number; source: OutcomeInput["source"] }[]) {
+      expect({ input, status, got: JSON.parse(JSON.stringify(classifyOutcome({ ...input, httpStatus: status }))) }).toEqual({ input, status, got: want });
+    }
   });
 
   it("explicit fields win over what the error carries", () => {

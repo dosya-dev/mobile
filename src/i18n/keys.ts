@@ -615,6 +615,7 @@ export type MessageKey =
   | "backup.label.usedsizeOfTotalSizeUsed"
   | "backup.label.waiting"
   | "backup.label.whatGetsBackedUp"
+  | "backup.label.whileTheAppWasClosed"
   | "backup.label.wiFiOnly"
   | "backup.label.workspacenameIsActiveSelectTrueActiveOther"
   | "backup.status.backingUpToWorkspaceName"

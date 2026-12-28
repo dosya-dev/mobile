@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{usedSize} / {totalSize} käytössä",
   "backup.label.waiting": "Odottaa",
   "backup.label.whatGetsBackedUp": "Varmuuskopioitava sisältö",
+  "backup.label.whileTheAppWasClosed": "Sovelluksen ollessa suljettuna",
   "backup.label.wiFiOnly": "Vain Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (aktiivinen)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Varmuuskopioidaan: {workspaceName}",

@@ -12,6 +12,9 @@ android {
     versionCode 1
     versionName '1.0.0'
   }
+  testOptions {
+    unitTests.returnDefaultValues = true
+  }
 }
 
 dependencies {
@@ -24,4 +27,11 @@ dependencies {
   implementation 'androidx.work:work-runtime-ktx:2.9.1'
   // ProcessLifecycleOwner: the worker skips runs while the app is in front.
   implementation 'androidx.lifecycle:lifecycle-process:2.6.2'
+  // WorkerApi: the version React Native ships, as in dosya-files-provider.
+  implementation 'com.squareup.okhttp3:okhttp:4.9.2'
+
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'com.squareup.okhttp3:mockwebserver:4.9.2'
+  // The stub android.jar of JVM tests has an org.json that parses nothing.
+  testImplementation 'org.json:json:20230227'
 }

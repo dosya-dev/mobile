@@ -1,13 +1,16 @@
 import * as SQLite from "expo-sqlite";
 import * as FileSystem from "expo-file-system/legacy";
+import { Platform } from "react-native";
 import { t, stripBidi } from "@/lib/i18n";
 import { appGroupContainerPathSafe, photosUploadExtensionAvailableSafe, withLedgerAwake } from "../../modules/dosya-background-upload";
+import { ledgerHandoffSafe } from "../../modules/dosya-backup-service/ledgerHandoff";
 
 export type AssetStatus = "pending" | "queued" | "uploaded" | "skipped_large" | "error";
 
-/** Who is working on a pending row: the app, or the photo library's upload
- * extension, which runs in a process of its own. */
-export type LeaseOwner = "app" | "ext";
+/** Who is working on a pending row: the app, the photo library's upload
+ * extension on iOS, which runs in a process of its own, or the native part of
+ * Android's backup worker. */
+export type LeaseOwner = "app" | "ext" | "worker";
 
 export interface LedgerRow {
   workspace_id: string;
@@ -98,6 +101,8 @@ export type StatusCounts = Record<AssetStatus, number> & {
   /** Pending rows the upload extension has handed to the system; counted
    * inside `pending` too. */
   leasedByExtension: number;
+  /** Pending rows Android's worker has in hand; counted inside `pending` too. */
+  leasedByWorker: number;
 };
 
 const DB_NAME = "backup.db";
@@ -137,10 +142,29 @@ export async function isLedgerShared(): Promise<boolean> {
   return shared;
 }
 
+/**
+ * Where Android's worker finds the ledger, as a plain path. Null on iOS, where
+ * nothing but this file needs to know, and when expo-sqlite does not say.
+ */
+export function androidLedgerPath(): string | null {
+  if (Platform.OS !== "android") return null;
+  const dir = SQLite.defaultDatabaseDirectory as string | null | undefined;
+  return dir ? `${dir.replace(/^file:\/\//, "").replace(/\/+$/, "")}/${DB_NAME}` : null;
+}
+
 async function openAtHome(): Promise<SQLite.SQLiteDatabase> {
   shared = false;
+  // Android's worker opens the same file with the system's SQLite, a second
+  // copy of the library in this process. Either copy closing the file drops
+  // the other's locks, which can damage it, so the two never have it open at
+  // the same time: this waits until the worker has closed it for good.
+  const handedOver = await ledgerHandoffSafe();
   const container = appGroupContainerPathSafe();
-  if (!container) return await SQLite.openDatabaseAsync(DB_NAME);
+  if (!container) {
+    const d = await SQLite.openDatabaseAsync(DB_NAME);
+    if (handedOver) await dropWorkerLeases(d);
+    return d;
+  }
   const dir = `${container.replace(/\/+$/, "")}/${APP_GROUP_LEDGER_DIR}`;
   // Outside the fallback on purpose: once the ledger has moved, opening the
   // old place instead would start a second, empty one. It moves only on a
@@ -162,6 +186,17 @@ async function openAtHome(): Promise<SQLite.SQLiteDatabase> {
   });
   shared = true;
   return keptAwake(d);
+}
+
+/** The worker is not running once the file is ours, so a lease it still has is
+ * from a run that was killed, and would hide its rows from the app for
+ * minutes. */
+async function dropWorkerLeases(d: SQLite.SQLiteDatabase): Promise<void> {
+  try {
+    await d.runAsync(`UPDATE backup_assets SET lease_owner = NULL, lease_until = NULL WHERE lease_owner = 'worker'`);
+  } catch {
+    // No table or no such column yet: nothing is leased.
+  }
 }
 
 const STATEMENTS: ReadonlySet<PropertyKey> = new Set(["execAsync", "runAsync", "getAllAsync", "getFirstAsync"]);
@@ -285,11 +320,20 @@ const SCAN_PROGRESS_SCHEMA = `CREATE TABLE IF NOT EXISTS backup_scan_progress (
   total INTEGER
 );`;
 
-/** What the upload extension remembers between its runs, and reports. */
+/** What the upload extension remembers between its runs, and reports; and
+ * what Android's worker and the app tell each other (WORKER_STATE_KEYS). */
 const EXT_STATE_SCHEMA = `CREATE TABLE IF NOT EXISTS backup_ext_state (key TEXT PRIMARY KEY, value TEXT);`;
 
-/** A row the extension has in hand right now. One bound value: now. */
-const LEASED_BY_EXT = `(COALESCE(lease_owner, '') = 'ext' AND COALESCE(lease_until, 0) > ?)`;
+/** The ids of the folders backups go into, so that Android's worker does not
+ * have to look one up. `path` is the full path from the workspace's root. */
+const FOLDER_CACHE_SCHEMA = `CREATE TABLE IF NOT EXISTS backup_folder_cache (
+  workspace_id TEXT, path TEXT, folder_id TEXT, checked_at INTEGER,
+  PRIMARY KEY (workspace_id, path)
+);`;
+
+/** A row somebody other than the app has in hand right now. One bound value:
+ * now. */
+const LEASED_ELSEWHERE = `(COALESCE(lease_owner, 'app') <> 'app' AND COALESCE(lease_until, 0) > ?)`;
 
 /** How long a classification is trusted: the phone moves originals to iCloud
  * and back on its own. */
@@ -360,6 +404,12 @@ export async function openLedger(): Promise<void> {
   } catch {
     // Same: without it the dashboard does not know about the extension's runs.
   }
+  try {
+    await d.execAsync(FOLDER_CACHE_SCHEMA);
+  } catch {
+    // Same: without it each folder is looked up again, and Android's worker
+    // leaves its run to the app.
+  }
 }
 
 /**
@@ -417,7 +467,8 @@ export async function setStatus(
   // `error_code` is written like `last_error`: what the caller passes, or
   // nothing. A hold ends with any status change, a lease when the row leaves
   // `pending`. A finished row does not become pending again this way: the
-  // extension may have sent the file while the caller was reading it.
+  // extension, or Android's worker, may have sent the file while the caller
+  // was reading it.
   await d.runAsync(
     `UPDATE backup_assets
        SET status = ?, remote_file_id = COALESCE(?, remote_file_id),
@@ -439,7 +490,7 @@ export async function setMpSession(workspaceId: string, localId: string, json: s
 }
 
 export async function countByStatus(workspaceId: string | null, now = Date.now()): Promise<StatusCounts> {
-  const out: StatusCounts = { pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0 };
+  const out: StatusCounts = { pending: 0, queued: 0, uploaded: 0, skipped_large: 0, error: 0, waiting: 0, waitingReason: null, needsDownload: 0, leasedByExtension: 0, leasedByWorker: 0 };
   if (!workspaceId) return out;
   await openLedger(); // ensure backup_assets exists (Backup tab can open before any backup run)
   const d = await db();
@@ -482,13 +533,17 @@ export async function countByStatus(workspaceId: string | null, now = Date.now()
       workspaceId,
     );
     out.needsDownload = dl[0]?.n ?? 0;
-    const ext = await d.getAllAsync<{ leased: number }>(
-      `SELECT COUNT(*) AS leased FROM backup_assets
-        WHERE workspace_id = ? AND status = 'pending' AND ${LEASED_BY_EXT}
-          AND local_id NOT LIKE '%#video'`,
+    const held = await d.getAllAsync<{ owner: string; leased: number }>(
+      `SELECT lease_owner AS owner, COUNT(*) AS leased FROM backup_assets
+        WHERE workspace_id = ? AND status = 'pending' AND ${LEASED_ELSEWHERE}
+          AND local_id NOT LIKE '%#video'
+        GROUP BY lease_owner`,
       workspaceId, now,
     );
-    out.leasedByExtension = ext[0]?.leased ?? 0;
+    for (const h of held) {
+      if (h.owner === "ext") out.leasedByExtension = h.leased;
+      else if (h.owner === "worker") out.leasedByWorker = h.leased;
+    }
   }
   return out;
 }
@@ -571,11 +626,11 @@ export async function listPlannable(
   // Rows that already have a staged copy come first whatever their attempt
   // count: the export was paid for by an earlier window, queueing them costs
   // nothing. A row under a timed hold is left out until its time passes, and
-  // so is one the extension has in hand.
+  // so is one the extension or Android's worker has in hand.
   return await d.getAllAsync<LedgerRow>(
     `SELECT * FROM backup_assets
       WHERE workspace_id = ? AND status = 'pending' AND attempts < ?
-        AND (waiting_until IS NULL OR waiting_until <= ?) AND NOT ${LEASED_BY_EXT} ${downloadFilter} ${videoFilter}
+        AND (waiting_until IS NULL OR waiting_until <= ?) AND NOT ${LEASED_ELSEWHERE} ${downloadFilter} ${videoFilter}
       ORDER BY (staged_path IS NOT NULL) DESC, attempts ASC, created_at ASC, local_id ASC LIMIT ?`,
     workspaceId, maxAttempts, now, now, ...(opts.excludeVideos ? VIDEO_EXTENSIONS.map((e) => `%.${e}`) : []), limit,
   );
@@ -622,8 +677,8 @@ export async function oldestOwedCreatedAt(workspaceId: string, upTo: number, max
 
 /**
  * Rows the in-process engine still owes, oldest first: pending, or failed
- * with tries left, and neither under a timed hold nor in the extension's
- * hands. An incremental scan looks only
+ * with tries left, and neither under a timed hold nor in the hands of the
+ * extension or Android's worker. An incremental scan looks only
  * past its watermark, so a row an earlier run opened and did not finish (the
  * window closed, the pump failed it) is found here rather than there.
  */
@@ -633,9 +688,60 @@ export async function listOwed(workspaceId: string, limit: number, maxAttempts: 
   return await d.getAllAsync<LedgerRow>(
     `SELECT * FROM backup_assets
       WHERE workspace_id = ? AND status IN ('pending', 'error') AND attempts < ?
-        AND (waiting_until IS NULL OR waiting_until <= ?) AND NOT ${LEASED_BY_EXT}
+        AND (waiting_until IS NULL OR waiting_until <= ?) AND NOT ${LEASED_ELSEWHERE}
       ORDER BY attempts ASC, created_at ASC, local_id ASC LIMIT ?`,
     workspaceId, maxAttempts, now, now, limit,
+  );
+}
+
+/** The ids of every row listOwed would list, in its order. For a run that means
+ * to go through all of them: a library can have a hundred thousand. */
+export async function listOwedIds(workspaceId: string, maxAttempts: number, now = Date.now()): Promise<string[]> {
+  await openLedger();
+  const d = await db();
+  const rows = await d.getAllAsync<{ local_id: string }>(
+    `SELECT local_id FROM backup_assets
+      WHERE workspace_id = ? AND status IN ('pending', 'error') AND attempts < ?
+        AND (waiting_until IS NULL OR waiting_until <= ?) AND NOT ${LEASED_ELSEWHERE}
+      ORDER BY attempts ASC, created_at ASC, local_id ASC`,
+    workspaceId, maxAttempts, now, now,
+  );
+  return rows.map((r) => r.local_id);
+}
+
+/**
+ * Pending rows whose upload Android's worker opened and did not see the end
+ * of: the app was opened, or Android stopped the worker, between the file and
+ * its registration. The bytes may be stored already.
+ */
+export async function listStartedUploads(workspaceId: string, limit: number, now = Date.now()): Promise<LedgerRow[]> {
+  await openLedger();
+  const d = await db();
+  return await d.getAllAsync<LedgerRow>(
+    `SELECT * FROM backup_assets
+      WHERE workspace_id = ? AND status = 'pending' AND session_id IS NOT NULL AND fingerprint IS NOT NULL AND job_id IS NULL
+        AND (waiting_until IS NULL OR waiting_until <= ?) AND NOT ${LEASED_ELSEWHERE}
+      ORDER BY created_at ASC, local_id ASC LIMIT ?`,
+    workspaceId, now, now, limit,
+  );
+}
+
+/** Nothing of that upload is left to finish: the file is sent as a new one. */
+export async function forgetStartedUpload(workspaceId: string, localId: string, sessionId: string): Promise<void> {
+  const d = await db();
+  await d.runAsync(
+    `UPDATE backup_assets SET session_id = NULL, expires_at = NULL WHERE workspace_id = ? AND local_id = ? AND status = 'pending' AND session_id = ?`,
+    workspaceId, localId, sessionId,
+  );
+}
+
+/** The server has the bytes and registers them another time. The upload stays
+ * on the row, which nobody sends until then. */
+export async function holdStartedUpload(workspaceId: string, localId: string, sessionId: string, reason: string, until: number): Promise<void> {
+  const d = await db();
+  await d.runAsync(
+    `UPDATE backup_assets SET waiting_reason = ?, waiting_until = ? WHERE workspace_id = ? AND local_id = ? AND status = 'pending' AND session_id = ?`,
+    reason, until, workspaceId, localId, sessionId,
   );
 }
 
@@ -647,15 +753,17 @@ export async function listOwed(workspaceId: string, limit: number, maxAttempts: 
  * rows: an `uploaded` still is finished as far as the planner is concerned, so
  * without this pass the motion half of every Live Photo backed up before
  * pairing existed is lost for good. Paired-video rows are excluded - a `#video`
- * row is the pair, it does not have one of its own.
+ * row is the pair, it does not have one of its own. Ordinary videos are among
+ * them unless `stillsOnly`: nobody asks those, so not every one is marked.
  */
-export async function listUploadedUnpaired(workspaceId: string, limit: number): Promise<LedgerRow[]> {
+export async function listUploadedUnpaired(workspaceId: string, limit: number, opts: { stillsOnly?: boolean } = {}): Promise<LedgerRow[]> {
   await openLedger();
   const d = await db();
+  const stills = opts.stillsOnly ? `AND NOT (${VIDEO_EXTENSIONS.map((e) => `lower(filename) LIKE '%.${e}'`).join(" OR ")})` : "";
   return await d.getAllAsync<LedgerRow>(
     `SELECT * FROM backup_assets
       WHERE workspace_id = ? AND status = 'uploaded' AND pair_checked = 0
-        AND local_id NOT LIKE '%#video'
+        AND local_id NOT LIKE '%#video' ${stills}
       ORDER BY created_at DESC LIMIT ?`,
     workspaceId, limit,
   );
@@ -665,8 +773,9 @@ export async function listUploadedUnpaired(workspaceId: string, limit: number): 
  * is the upload link's life (epoch seconds, from init-batch); a hold the row
  * was under is over, the job is what it was waiting for.
  *
- * False when the row is not to be sent: the extension has it or has finished
- * it (the app was suspended for longer than its own lease), or it is gone.
+ * False when the row is not to be sent: the extension or Android's worker has
+ * it or has finished it (the app was suspended for longer than its own lease),
+ * or it is gone.
  * The job must not be enqueued then. */
 export async function markQueued(
   workspaceId: string, localId: string,
@@ -677,7 +786,7 @@ export async function markQueued(
     `UPDATE backup_assets SET status = 'queued', session_id = ?, job_id = ?, staged_path = ?,
         fingerprint = COALESCE(?, fingerprint), size = ?, expires_at = ?, content_type = ?,
         waiting_reason = NULL, waiting_until = NULL, lease_owner = NULL, lease_until = NULL, ext_job_id = NULL
-      WHERE workspace_id = ? AND local_id = ? AND status <> 'uploaded' AND NOT (status = 'pending' AND ${LEASED_BY_EXT})`,
+      WHERE workspace_id = ? AND local_id = ? AND status <> 'uploaded' AND NOT (status = 'pending' AND ${LEASED_ELSEWHERE})`,
     q.sessionId, q.jobId, q.stagedPath, q.fingerprint, q.size, q.expiresAt ?? null, q.contentType ?? null, workspaceId, localId, Date.now(),
   );
   return res.changes !== 0;
@@ -748,7 +857,47 @@ export const EXT_STATE_KEYS = {
 } as const;
 export type ExtStateKey = (typeof EXT_STATE_KEYS)[keyof typeof EXT_STATE_KEYS];
 
-export async function getExtState(key: ExtStateKey): Promise<string | null> {
+/**
+ * What the app and the native part of Android's backup worker tell each other,
+ * kept in the same table. Not in EXT_STATE_KEYS: the iOS extension knows none
+ * of these.
+ */
+export const WORKER_STATE_KEYS = {
+  /** When JS last had a worker window (epoch ms). Without one for
+   * JS_WINDOW_MAX_AGE_MS the worker loads JS whatever is left to do. */
+  lastJsWindowAt: "android_js_last_window_at",
+  /** "1" once the worker met something only JS can do. */
+  jsRequested: "android_js_requested",
+} as const;
+/** How long the worker may go on without JS: the full look through the
+ * library is JS's alone, and JS takes it in a worker window. */
+export const JS_WINDOW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** The key of how far the worker has looked for new photos and videos in a
+ * workspace: MediaStore's DATE_TAKEN, in ms. */
+export function nativeWatermarkKey(workspaceId: string): `android_native_watermark_ms_${string}` {
+  return `android_native_watermark_ms_${workspaceId}`;
+}
+
+/** The same for its second look, by when a file came to the phone: MediaStore's
+ * DATE_ADDED, in ms. */
+export function nativeAddedKey(workspaceId: string): `android_native_added_ms_${string}` {
+  return `android_native_added_ms_${workspaceId}`;
+}
+
+/** The key of until when (epoch ms) the worker leaves a workspace to JS: its
+ * server answered that it takes no direct uploads for it. */
+export function nativeUnavailableKey(workspaceId: string): `android_native_unavailable_until_${string}` {
+  return `android_native_unavailable_until_${workspaceId}`;
+}
+
+export type WorkerStateKey =
+  | (typeof WORKER_STATE_KEYS)[keyof typeof WORKER_STATE_KEYS]
+  | ReturnType<typeof nativeWatermarkKey>
+  | ReturnType<typeof nativeAddedKey>
+  | ReturnType<typeof nativeUnavailableKey>;
+
+export async function getExtState(key: ExtStateKey | WorkerStateKey): Promise<string | null> {
   await openLedger();
   try {
     const d = await db();
@@ -760,11 +909,69 @@ export async function getExtState(key: ExtStateKey): Promise<string | null> {
 }
 
 /** Null removes the key. */
-export async function setExtState(key: ExtStateKey, value: string | null): Promise<void> {
+export async function setExtState(key: ExtStateKey | WorkerStateKey, value: string | null): Promise<void> {
   await openLedger();
   const d = await db();
   if (value === null) await d.runAsync(`DELETE FROM backup_ext_state WHERE key = ?`, key);
   else await d.runAsync(`INSERT INTO backup_ext_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value);
+}
+
+/** At the end of a worker window that did its work: whatever the worker asked
+ * JS for has been looked at. One that did not leaves the request standing. */
+export async function clearJsWindowRequest(): Promise<void> {
+  await setExtState(WORKER_STATE_KEYS.jsRequested, null);
+}
+
+export async function isJsWindowRequested(): Promise<boolean> {
+  return (await getExtState(WORKER_STATE_KEYS.jsRequested)) === "1";
+}
+
+/** At the end of a worker window: the worker's day without JS runs from `now`. */
+export async function markJsWindow(now = Date.now()): Promise<void> {
+  await setExtState(WORKER_STATE_KEYS.lastJsWindowAt, String(now));
+}
+
+export async function getLastJsWindowAt(): Promise<number | null> {
+  const n = Number(await getExtState(WORKER_STATE_KEYS.lastJsWindowAt));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** How long a cached folder id is used without asking the server again: the
+ * folder may have been deleted or renamed meanwhile. */
+export const FOLDER_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** The id of the folder at `path` ("Mobile Backup/Pixel 9 a1b2c3/Camera
+ * Roll/2026/12"), null when it is not known or not known recently. */
+export async function getCachedFolder(workspaceId: string, path: string, now = Date.now()): Promise<string | null> {
+  await openLedger();
+  try {
+    const d = await db();
+    const rows = await d.getAllAsync<{ folder_id: string | null }>(
+      `SELECT folder_id FROM backup_folder_cache WHERE workspace_id = ? AND path = ? AND checked_at > ?`,
+      workspaceId, path, now - FOLDER_CACHE_MAX_AGE_MS,
+    );
+    return rows[0]?.folder_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Null forgets the folder: the server no longer knows it. Best effort: a
+ * lost entry costs one lookup. */
+export async function putCachedFolder(workspaceId: string, path: string, folderId: string | null, now = Date.now()): Promise<void> {
+  await openLedger();
+  try {
+    const d = await db();
+    if (folderId === null) await d.runAsync(`DELETE FROM backup_folder_cache WHERE workspace_id = ? AND path = ?`, workspaceId, path);
+    else {
+      await d.runAsync(
+        `INSERT OR REPLACE INTO backup_folder_cache (workspace_id, path, folder_id, checked_at) VALUES (?, ?, ?, ?)`,
+        workspaceId, path, folderId, now,
+      );
+    }
+  } catch {
+    // See above.
+  }
 }
 
 export interface ExtensionProgress {
@@ -1169,7 +1376,7 @@ export async function clearLedger(): Promise<void> {
   await openLedger();
   const d = await db();
   await d.runAsync(`DELETE FROM backup_assets`);
-  for (const table of ["backup_scan_progress", "backup_ext_state"]) {
+  for (const table of ["backup_scan_progress", "backup_ext_state", "backup_folder_cache"]) {
     try {
       await d.runAsync(`DELETE FROM ${table}`);
     } catch {

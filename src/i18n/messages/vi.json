@@ -466,6 +466,7 @@
   "backup.label.usedsizeOfTotalSizeUsed": "{usedSize} / {totalSize} đã dùng",
   "backup.label.waiting": "Đang chờ",
   "backup.label.whatGetsBackedUp": "Nội dung được sao lưu",
+  "backup.label.whileTheAppWasClosed": "Khi ứng dụng đang đóng",
   "backup.label.wiFiOnly": "Chỉ Wi-Fi",
   "backup.label.workspacenameIsActiveSelectTrueActiveOther": "{workspaceName}{isActive, select, true { (đang dùng)} other {}}",
   "backup.status.backingUpToWorkspaceName": "Đang sao lưu vào {workspaceName}",

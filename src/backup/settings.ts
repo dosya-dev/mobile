@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { getItem, setItem, deleteItem } from "@/lib/keychain";
 import { DEFAULT_BACKUP_FILTERS, type BackupFilters } from "./filters";
-import { clearScanProgress, distinctWorkspaceIds, deletePending } from "./ledger";
+import { isWorkerConfigSupported } from "../../modules/dosya-backup-service";
+import { clearScanProgress, distinctWorkspaceIds, deletePending, nativeAddedKey, nativeWatermarkKey, setExtState, WORKER_STATE_KEYS } from "./ledger";
 import { clearWatermarks } from "./watermark";
 
 /** What Android's scheduler waits for before it starts the backup worker. */
@@ -226,11 +227,19 @@ export const useBackupSettings = create<BackupSettingsState>((set, get) => ({
  */
 async function resetSeededWork(): Promise<void> {
   try {
+    const worker = isWorkerConfigSupported();
     for (const workspaceId of await distinctWorkspaceIds()) {
       await deletePending(workspaceId);
+      if (!worker) continue;
+      // How far Android's worker has looked, too: what an album added now
+      // holds is older than that.
+      await setExtState(nativeWatermarkKey(workspaceId), null);
+      await setExtState(nativeAddedKey(workspaceId), null);
     }
     await clearWatermarks();
     await clearScanProgress();
+    // Only JS looks through the whole library, so the next run is JS's.
+    if (worker) await setExtState(WORKER_STATE_KEYS.jsRequested, "1");
   } catch {
     // Worst case the next scan re-seeds over rows it did not need to.
   }
